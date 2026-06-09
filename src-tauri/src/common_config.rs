@@ -5,6 +5,9 @@ use flate2::read::GzDecoder;
 use pbkdf2::pbkdf2_hmac;
 use sha2::Sha256;
 use std::io::Read;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
 
 // 与 lingmiao-ai-dev-helper/src/utils/cryptoHelper.ts 严格一致
 const SALT: &[u8] = b"lingmiao-rainbow-bridge-2024";
@@ -15,6 +18,29 @@ const AUTH_TAG_LENGTH: usize = 16;
 
 // GCM 使用 16 字节 nonce（非标准 12），需自定义类型
 type Aes256Gcm16 = AesGcm<Aes256, aes_gcm::aead::consts::U16>;
+
+const OSS_BASE: &str = "https://lingmiao-download.oss-cn-beijing.aliyuncs.com/ccs";
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+pub struct LingmiaoCredentials {
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default)]
+    pub serial: String,
+}
+
+fn nezha_dir() -> Result<PathBuf, String> {
+    let home = crate::platform::home_dir().ok_or_else(|| "找不到用户目录".to_string())?;
+    Ok(home.join(".nezha"))
+}
+
+fn credentials_path() -> Result<PathBuf, String> {
+    Ok(nezha_dir()?.join("lingmiao.json"))
+}
+
+fn common_configs_cache_path() -> Result<PathBuf, String> {
+    Ok(nezha_dir()?.join("common_configs.json"))
+}
 
 fn derive_key(serial: &str) -> [u8; KEY_LENGTH] {
     let mut key = [0u8; KEY_LENGTH];
@@ -48,6 +74,86 @@ pub fn decrypt_and_decompress(enc: &[u8], serial: &str) -> Result<Vec<u8>, Strin
     let mut out = Vec::new();
     gz.read_to_end(&mut out).map_err(|e| format!("解压失败: {e}"))?;
     Ok(out)
+}
+
+#[tauri::command]
+pub async fn save_lingmiao_credentials(api_key: String, serial: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let dir = nezha_dir()?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let creds = LingmiaoCredentials { api_key, serial };
+        let raw = serde_json::to_string_pretty(&creds).map_err(|e| e.to_string())?;
+        std::fs::write(credentials_path()?, raw).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn load_lingmiao_credentials() -> Result<LingmiaoCredentials, String> {
+    tokio::task::spawn_blocking(|| {
+        let path = credentials_path()?;
+        if !path.exists() {
+            return Ok(LingmiaoCredentials::default());
+        }
+        let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        serde_json::from_str(&raw).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+async fn download_enc(serial: &str, file: &str) -> Result<Vec<u8>, String> {
+    if serial.is_empty()
+        || !serial
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err("序列号格式非法".to_string());
+    }
+    let url = format!("{OSS_BASE}/{serial}/{file}");
+    let resp = reqwest::Client::new()
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| format!("下载失败: {e}"))?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err("序列号无效或配置不存在".to_string());
+    }
+    if !resp.status().is_success() {
+        return Err(format!("下载失败：HTTP {}", resp.status()));
+    }
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    Ok(bytes.to_vec())
+}
+
+#[tauri::command]
+pub async fn fetch_common_configs(serial: String) -> Result<serde_json::Value, String> {
+    let enc = download_enc(&serial, "commonConfigs.enc").await?;
+    let value = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let json_bytes = decrypt_and_decompress(&enc, &serial)?;
+        let value: serde_json::Value =
+            serde_json::from_slice(&json_bytes).map_err(|e| format!("解析失败: {e}"))?;
+        let cache = common_configs_cache_path()?;
+        if let Some(dir) = cache.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&cache, serde_json::to_string_pretty(&value).unwrap_or_default());
+        Ok(value)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(value)
+}
+
+#[tauri::command]
+pub async fn fetch_api_configs(serial: String) -> Result<serde_json::Value, String> {
+    let enc = download_enc(&serial, "apiConfigs.enc").await?;
+    let json_bytes = tokio::task::spawn_blocking(move || decrypt_and_decompress(&enc, &serial))
+        .await
+        .map_err(|e| e.to_string())??;
+    serde_json::from_slice(&json_bytes).map_err(|e| format!("解析失败: {e}"))
 }
 
 #[cfg(test)]
