@@ -104,7 +104,7 @@ fn wait_port(port: u16, attempts: u32) -> bool {
 #[tauri::command]
 pub async fn ensure_acemcp_running() -> Result<ServiceStatus, String> {
     tokio::task::spawn_blocking(|| {
-        let url = format!("http://localhost:{ACEMCP_PORT}");
+        let url = format!("http://127.0.0.1:{ACEMCP_PORT}");
         if port_in_use(ACEMCP_PORT) {
             return Ok(ServiceStatus {
                 running: true,
@@ -135,7 +135,7 @@ pub async fn ensure_acemcp_running() -> Result<ServiceStatus, String> {
 #[tauri::command]
 pub async fn ensure_claude_mem_running() -> Result<ServiceStatus, String> {
     tokio::task::spawn_blocking(|| {
-        let url = format!("http://localhost:{CLAUDE_MEM_PORT}");
+        let url = format!("http://127.0.0.1:{CLAUDE_MEM_PORT}");
         if port_in_use(CLAUDE_MEM_PORT) {
             return Ok(ServiceStatus {
                 running: true,
