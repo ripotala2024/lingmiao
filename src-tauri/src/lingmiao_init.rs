@@ -126,6 +126,11 @@ pub struct PluginAction {
     pub action: String, // install | uninstall | enable | disable
 }
 
+/// plugin 名只允许 [A-Za-z0-9._@-]，防命令注入。空串返回 false。
+pub(crate) fn is_valid_plugin_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c))
+}
+
 /// 对单个插件执行 install / uninstall / enable / disable 操作。
 /// plugin 名做字符白名单校验，action 做枚举白名单校验，防命令注入。
 #[tauri::command]
@@ -137,12 +142,111 @@ pub async fn lingmiao_plugin_action(req: PluginAction) -> Result<CmdResult, Stri
     if req.plugin.is_empty() {
         return Err("插件名不能为空".to_string());
     }
-    // plugin 名只允许 [A-Za-z0-9._@-]，防命令注入
-    if !req.plugin.chars().all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c)) {
+    if !is_valid_plugin_name(&req.plugin) {
         return Err("插件名非法".to_string());
     }
     let line = format!("claude plugin {} {}", req.action, req.plugin);
     tokio::task::spawn_blocking(move || run_shell(&line))
         .await
         .map_err(|e| e.to_string())
+}
+
+// ─── Tauri 命令：分步系统初始化 ───────────────────────────────────────────────
+
+const RTK_INSTALL_SCRIPT_URL: &str =
+    "https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh";
+
+/// 步骤：清理 ~/.claude 的 git 残留（仅删 .git 目录和 .gitignore，不递归整个 .claude）
+#[tauri::command]
+pub async fn lingmiao_init_cleanup_git() -> Result<CmdResult, String> {
+    tokio::task::spawn_blocking(|| {
+        let home = match crate::platform::home_dir() {
+            Some(h) => h,
+            None => return CmdResult { ok: false, stdout: String::new(), stderr: "无 home".into() },
+        };
+        let claude = home.join(".claude");
+        let mut detail = String::new();
+        for p in [claude.join(".git"), claude.join(".gitignore")] {
+            if p.exists() {
+                let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+                detail.push_str(&format!("removed {}\n", p.display()));
+            }
+        }
+        CmdResult { ok: true, stdout: detail, stderr: String::new() }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// 步骤：检测+安装 npm 全局包（已存在则 update，否则 install）
+#[tauri::command]
+pub async fn lingmiao_init_npm_packages(app: tauri::AppHandle) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        for pkg in NPM_PACKAGES {
+            let check = run_shell(&format!("npm list -g {pkg} --depth=0"));
+            let line = if check.ok && check.stdout.contains(pkg) {
+                format!("npm update -g {pkg}")
+            } else {
+                format!("npm install -g {pkg}")
+            };
+            let r = run_shell(&line);
+            emit(&app, "lingmiao-init-progress", &format!("npm {pkg}"), r.ok,
+                 if r.ok { &r.stdout } else { &r.stderr });
+        }
+        emit(&app, "lingmiao-init-progress", "npm 全局包", true, "完成");
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// 步骤：agent-browser（npm 安装 + 下载 Chromium）
+#[tauri::command]
+pub async fn lingmiao_init_agent_browser() -> Result<CmdResult, String> {
+    tokio::task::spawn_blocking(|| {
+        let install = run_shell("npm install -g agent-browser");
+        if !install.ok {
+            return install;
+        }
+        run_shell("agent-browser install")
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// 步骤：RTK Token 压缩 CLI（curl 安装脚本，计划既定行为）
+#[tauri::command]
+pub async fn lingmiao_init_rtk() -> Result<CmdResult, String> {
+    let line = format!("curl -fsSL {RTK_INSTALL_SCRIPT_URL} | sh");
+    tokio::task::spawn_blocking(move || run_shell(&line))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 步骤：LSP 环境（TypeScript LSP via npm + Python LSP via pip）
+#[tauri::command]
+pub async fn lingmiao_init_lsp(app: tauri::AppHandle) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let ts = run_shell("npm install -g typescript-language-server typescript");
+        emit(&app, "lingmiao-init-progress", "TypeScript LSP", ts.ok,
+             if ts.ok { &ts.stdout } else { &ts.stderr });
+        let py = run_shell("pip install python-lsp-server");
+        emit(&app, "lingmiao-init-progress", "Python LSP", py.ok,
+             if py.ok { &py.stdout } else { &py.stderr });
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_valid_plugin_name;
+
+    #[test]
+    fn test_plugin_name_validation() {
+        assert!(is_valid_plugin_name("aib@lingmiaoai"));
+        assert!(is_valid_plugin_name("claude-hud@claude-hud"));
+        assert!(!is_valid_plugin_name("foo; rm -rf /"));
+        assert!(!is_valid_plugin_name("a && b"));
+        assert!(!is_valid_plugin_name("")); // 空串也非法
+    }
 }
