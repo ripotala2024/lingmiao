@@ -40,11 +40,15 @@ function PromptEditorHarness({
         isEmpty={false}
         mentionItems={mentionItems}
         mentionIndex={0}
+        skillItems={[]}
+        skillIndex={0}
         onSetIsEmpty={vi.fn()}
         onUpdateMention={vi.fn()}
         onSelectFile={vi.fn()}
         onSelectProject={vi.fn<(project: Project) => void>()}
+        onSelectSkill={vi.fn()}
         onSetMentionIndex={vi.fn()}
+        onSetSkillIndex={vi.fn()}
         sendShortcut={sendShortcut}
         onSubmit={onSubmit}
         onContentChange={onContentChange}

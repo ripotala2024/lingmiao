@@ -483,7 +483,6 @@ function App() {
       immediate: boolean;
       launchMode: "local" | "worktree";
       baseBranch: string;
-      preloadSkills: string[];
       useHappy: boolean;
     },
   ) {

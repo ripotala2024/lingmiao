@@ -50,7 +50,7 @@ export function AboutPanel() {
 
         <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 14 }}>
           <div>
-            <div style={{ fontSize: 16, fontWeight: 700, color: "var(--text-primary)" }}>NeZha</div>
+            <div style={{ fontSize: 16, fontWeight: 700, color: "var(--text-primary)" }}>灵妙</div>
             <div style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 4 }}>
               {t("appSettings.nezhaDescription")}
             </div>

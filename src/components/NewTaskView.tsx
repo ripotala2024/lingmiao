@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { TriangleAlert, Sparkles } from "lucide-react";
-import type { Project, AgentType, PermissionMode } from "../types";
+import type { Project, AgentType, PermissionMode, ClaudeSkillInfo } from "../types";
 import { useToast } from "./Toast";
 import {
   MentionPopover,
@@ -19,6 +19,7 @@ import { TextAttachments, type PastedText } from "./new-task/TextAttachments";
 import { AgentPermSelector } from "./new-task/AgentPermSelector";
 import { LaunchModeSelector, type LaunchMode } from "./new-task/LaunchModeSelector";
 import { SkillSelector } from "./new-task/SkillSelector";
+import { SkillMentionPopover } from "./new-task/SkillMentionPopover";
 import { useI18n } from "../i18n";
 import { APP_PLATFORM } from "../platform";
 import {
@@ -45,7 +46,6 @@ export interface NewTaskDraft {
   pastedTexts?: PastedText[];
   launchMode?: LaunchMode;
   baseBranch?: string;
-  preloadSkills?: string[];
   useHappy?: boolean;
 }
 
@@ -85,7 +85,6 @@ export function NewTaskView({
     immediate: boolean;
     launchMode: LaunchMode;
     baseBranch: string;
-    preloadSkills: string[];
     useHappy: boolean;
   }) => void;
   initialDraft?: NewTaskDraft | null;
@@ -98,7 +97,7 @@ export function NewTaskView({
   const [planMode, setPlanMode] = useState(initialDraft?.planMode ?? false);
   const [launchMode, setLaunchMode] = useState<LaunchMode>(initialDraft?.launchMode ?? "local");
   const [baseBranch, setBaseBranch] = useState<string>(initialDraft?.baseBranch ?? "");
-  const [preloadSkills, setPreloadSkills] = useState<string[]>(initialDraft?.preloadSkills ?? []);
+  const [skills, setSkills] = useState<ClaudeSkillInfo[]>([]);
   const [useHappy, setUseHappy] = useState<boolean>(initialDraft?.useHappy ?? true);
   const [happyAvailable, setHappyAvailable] = useState(false);
 
@@ -109,6 +108,8 @@ export function NewTaskView({
 
   const [mentionSearch, setMentionSearch] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
+  const [slashSearch, setSlashSearch] = useState<string | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
   const [pastedImages, setPastedImages] = useState<PastedImage[]>(
     initialDraft?.pastedImages ?? [],
   );
@@ -146,10 +147,10 @@ export function NewTaskView({
   // Cache draft on unmount so reopening the new-task view restores work in progress.
   // Cleared after submit to avoid re-restoring the just-sent prompt.
   const submittedRef = useRef(false);
-  const draftDataRef = useRef({ agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch, preloadSkills, useHappy });
+  const draftDataRef = useRef({ agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch, useHappy });
   useEffect(() => {
-    draftDataRef.current = { agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch, preloadSkills, useHappy };
-  }, [agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch, preloadSkills, useHappy]);
+    draftDataRef.current = { agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch, useHappy };
+  }, [agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch, useHappy]);
   useEffect(() => {
     return () => {
       if (!onCacheDraft) return;
@@ -172,7 +173,6 @@ export function NewTaskView({
         pastedTexts: data.pastedTexts,
         launchMode: data.launchMode,
         baseBranch: data.baseBranch,
-        preloadSkills: data.preloadSkills,
         useHappy: data.useHappy,
       });
     };
@@ -196,6 +196,13 @@ export function NewTaskView({
       .then(setHappyAvailable)
       .catch(() => setHappyAvailable(false));
   }, []);
+
+  useEffect(() => {
+    if (!project.path) return;
+    invoke<ClaudeSkillInfo[]>("list_claude_skills", { projectPath: project.path })
+      .then(setSkills)
+      .catch(() => setSkills([]));
+  }, [project.path]);
 
   // Load default agent and permission mode from project config when project changes
   useEffect(() => {
@@ -308,19 +315,55 @@ export function NewTaskView({
   const isCrossMode = activeCrossProject !== null;
   const isCrossLoading = isCrossMode && !crossProjectFiles.has(activeCrossProject!.id);
 
+  const slashItems = useMemo((): ClaudeSkillInfo[] => {
+    if (slashSearch === null) return [];
+    const q = slashSearch.trim().toLowerCase();
+    const list = !q
+      ? skills
+      : skills.filter(
+          (s) =>
+            s.name.toLowerCase().includes(q) ||
+            s.slashName.toLowerCase().includes(q) ||
+            (s.description ?? "").toLowerCase().includes(q),
+        );
+    return list.slice(0, 8);
+  }, [slashSearch, skills]);
+
   function updateMentionState() {
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0) {
       setMentionSearch(null);
+      setSlashSearch(null);
       return;
     }
     const range = sel.getRangeAt(0);
     if (!range.collapsed || range.startContainer.nodeType !== Node.TEXT_NODE) {
       setMentionSearch(null);
+      setSlashSearch(null);
       return;
     }
     const textNode = range.startContainer as Text;
     const textBefore = textNode.textContent!.substring(0, range.startOffset);
+
+    // `/` 技能触发：仅在行首（`/` 之前同行只有空白）生效，且仅 claude
+    const slashIdx = textBefore.lastIndexOf("/");
+    if (agent === "claude" && slashIdx !== -1) {
+      const lineStart = textBefore.lastIndexOf("\n") + 1;
+      const slashQuery = textBefore.substring(slashIdx + 1);
+      if (
+        textBefore.substring(lineStart, slashIdx).trim() === "" &&
+        !slashQuery.includes(" ") &&
+        !slashQuery.includes("\n") &&
+        !slashQuery.includes("/")
+      ) {
+        setSlashSearch(slashQuery);
+        setSlashIndex(0);
+        setMentionSearch(null);
+        return;
+      }
+    }
+    setSlashSearch(null);
+
     const atIdx = textBefore.lastIndexOf("@");
     if (atIdx === -1) {
       setMentionSearch(null);
@@ -348,7 +391,6 @@ export function NewTaskView({
       immediate: true,
       launchMode: "local",
       baseBranch: "",
-      preloadSkills: [],
       useHappy,
     });
   }
@@ -361,10 +403,8 @@ export function NewTaskView({
       return;
     }
     submittedRef.current = true;
-    const skillPrefix =
-      agent === "claude" && preloadSkills.length > 0 ? `${preloadSkills.join(" ")}\n\n` : "";
     const planSuffix = planMode && text ? `\n\nPlease use plan mode.` : "";
-    const finalPrompt = `${skillPrefix}${text}${planSuffix}`;
+    const finalPrompt = `${text}${planSuffix}`;
     onSubmit({
       prompt: finalPrompt,
       agent,
@@ -374,15 +414,14 @@ export function NewTaskView({
       immediate,
       launchMode,
       baseBranch,
-      preloadSkills,
       useHappy,
     });
     editorHandle.clear();
     setIsEmpty(true);
     setMentionSearch(null);
+    setSlashSearch(null);
     setPastedImages([]);
     setPastedTexts([]);
-    setPreloadSkills([]);
   }
 
   // Handle image paste at this level (PromptEditor delegates image items up)
@@ -487,6 +526,16 @@ export function NewTaskView({
           />
         )}
 
+        {/* Skill dropdown (`/` 行首触发) */}
+        {slashSearch !== null && slashItems.length > 0 && (
+          <SkillMentionPopover
+            skills={slashItems}
+            index={slashIndex}
+            onSelect={() => setSlashSearch(null)}
+            onSetIndex={setSlashIndex}
+          />
+        )}
+
         {/* Inline editor */}
         <PromptEditor
           editorRef={editorRef}
@@ -494,6 +543,8 @@ export function NewTaskView({
           isEmpty={isEmpty}
           mentionItems={mentionSearch !== null ? mentionItems : []}
           mentionIndex={mentionIndex}
+          skillItems={slashSearch !== null ? slashItems : []}
+          skillIndex={slashIndex}
           onSetIsEmpty={setIsEmpty}
           onUpdateMention={updateMentionState}
           onSelectFile={() => setMentionSearch(null)}
@@ -501,7 +552,9 @@ export function NewTaskView({
             setMentionSearch(`${proj.name}/`);
             setMentionIndex(0);
           }}
+          onSelectSkill={() => setSlashSearch(null)}
           onSetMentionIndex={setMentionIndex}
+          onSetSkillIndex={setSlashIndex}
           sendShortcut={sendShortcut}
           onSubmit={handleSubmit}
           onContentChange={(content) => {
@@ -586,9 +639,8 @@ export function NewTaskView({
         />
         {agent === "claude" && (
           <SkillSelector
-            projectPath={project.path}
-            selected={preloadSkills}
-            onChange={setPreloadSkills}
+            skills={skills}
+            onPick={(slashName) => editorHandle.insertSkill(slashName)}
           />
         )}
         {happyAvailable && (
@@ -598,17 +650,17 @@ export function NewTaskView({
               alignItems: "center",
               gap: 6,
               fontSize: 12,
-              color: "var(--text)",
+              color: "var(--text-primary)",
               cursor: "pointer",
             }}
-            title="经 happy CLI 启动 agent"
+            title="经 happy CLI 同步任务到移动端"
           >
             <input
               type="checkbox"
               checked={useHappy}
               onChange={(e) => setUseHappy(e.target.checked)}
             />
-            happy
+            同步到移动端
           </label>
         )}
       </div>
