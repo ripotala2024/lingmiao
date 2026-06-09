@@ -29,7 +29,7 @@ export function LingmiaoInitPanel() {
   useEffect(() => {
     const handlers = ["lingmiao-init-progress", "lingmiao-market-progress"].map((ev) =>
       listen<{ label: string; ok: boolean; detail: string }>(ev, (e) => {
-        setLogs((l) => [...l, `${e.payload.ok ? "✓" : "✗"} ${e.payload.label}`]);
+        setLogs((l) => [...l, `${e.payload.ok ? "✓" : "✗"} ${e.payload.label}${e.payload.detail ? `: ${e.payload.detail.slice(0, 200)}` : ""}`]);
       })
     );
     return () => { handlers.forEach((h) => h.then((f) => f())); };
@@ -40,6 +40,7 @@ export function LingmiaoInitPanel() {
     try {
       if (step.emitsProgress) {
         await invoke(step.command);
+        // 事件流步骤：后端 Result 仅在崩溃时 reject，子步骤失败不影响此处状态；具体成败见下方日志
         setStatus((s) => ({ ...s, [step.key]: "ok" }));
         return true;
       }
@@ -49,7 +50,8 @@ export function LingmiaoInitPanel() {
       return r.ok;
     } catch (e) {
       setStatus((s) => ({ ...s, [step.key]: "error" }));
-      setLogs((l) => [...l, `✗ ${step.label}: ${e}`]);
+      const msg = e instanceof Error ? e.message : String(e);
+      setLogs((l) => [...l, `✗ ${step.label}: ${msg}`]);
       return false;
     }
   };
