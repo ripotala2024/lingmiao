@@ -152,6 +152,7 @@ pub fn run() {
             skills::uninstall_skill,
             skills::cleanup_installations_for_project,
             skills::delete_skill,
+            skills::list_claude_skills,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
