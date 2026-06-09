@@ -18,6 +18,7 @@ import { ImageAttachments } from "./new-task/ImageAttachments";
 import { TextAttachments, type PastedText } from "./new-task/TextAttachments";
 import { AgentPermSelector } from "./new-task/AgentPermSelector";
 import { LaunchModeSelector, type LaunchMode } from "./new-task/LaunchModeSelector";
+import { SkillSelector } from "./new-task/SkillSelector";
 import { useI18n } from "../i18n";
 import { APP_PLATFORM } from "../platform";
 import {
@@ -44,6 +45,8 @@ export interface NewTaskDraft {
   pastedTexts?: PastedText[];
   launchMode?: LaunchMode;
   baseBranch?: string;
+  preloadSkills?: string[];
+  useHappy?: boolean;
 }
 
 type CrossProjectFileMap = Map<string, FileEntry[]>;
@@ -82,6 +85,8 @@ export function NewTaskView({
     immediate: boolean;
     launchMode: LaunchMode;
     baseBranch: string;
+    preloadSkills: string[];
+    useHappy: boolean;
   }) => void;
   initialDraft?: NewTaskDraft | null;
   onCacheDraft?: (draft: NewTaskDraft | null) => void;
@@ -93,6 +98,9 @@ export function NewTaskView({
   const [planMode, setPlanMode] = useState(initialDraft?.planMode ?? false);
   const [launchMode, setLaunchMode] = useState<LaunchMode>(initialDraft?.launchMode ?? "local");
   const [baseBranch, setBaseBranch] = useState<string>(initialDraft?.baseBranch ?? "");
+  const [preloadSkills, setPreloadSkills] = useState<string[]>(initialDraft?.preloadSkills ?? []);
+  const [useHappy, setUseHappy] = useState<boolean>(initialDraft?.useHappy ?? true);
+  const [happyAvailable, setHappyAvailable] = useState(false);
 
   const [allFiles, setAllFiles] = useState<FileEntry[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
@@ -138,10 +146,10 @@ export function NewTaskView({
   // Cache draft on unmount so reopening the new-task view restores work in progress.
   // Cleared after submit to avoid re-restoring the just-sent prompt.
   const submittedRef = useRef(false);
-  const draftDataRef = useRef({ agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch });
+  const draftDataRef = useRef({ agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch, preloadSkills, useHappy });
   useEffect(() => {
-    draftDataRef.current = { agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch };
-  }, [agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch]);
+    draftDataRef.current = { agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch, preloadSkills, useHappy };
+  }, [agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch, preloadSkills, useHappy]);
   useEffect(() => {
     return () => {
       if (!onCacheDraft) return;
@@ -164,6 +172,8 @@ export function NewTaskView({
         pastedTexts: data.pastedTexts,
         launchMode: data.launchMode,
         baseBranch: data.baseBranch,
+        preloadSkills: data.preloadSkills,
+        useHappy: data.useHappy,
       });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -179,6 +189,12 @@ export function NewTaskView({
     loadSendShortcut();
     window.addEventListener("nezha:app-settings-changed", loadSendShortcut);
     return () => window.removeEventListener("nezha:app-settings-changed", loadSendShortcut);
+  }, []);
+
+  useEffect(() => {
+    invoke<boolean>("check_happy_available")
+      .then(setHappyAvailable)
+      .catch(() => setHappyAvailable(false));
   }, []);
 
   // Load default agent and permission mode from project config when project changes
@@ -332,6 +348,8 @@ export function NewTaskView({
       immediate: true,
       launchMode: "local",
       baseBranch: "",
+      preloadSkills: [],
+      useHappy,
     });
   }
 
@@ -343,7 +361,10 @@ export function NewTaskView({
       return;
     }
     submittedRef.current = true;
-    const finalPrompt = planMode && text ? `${text}\n\nPlease use plan mode.` : text;
+    const skillPrefix =
+      agent === "claude" && preloadSkills.length > 0 ? `${preloadSkills.join(" ")}\n\n` : "";
+    const planSuffix = planMode && text ? `\n\nPlease use plan mode.` : "";
+    const finalPrompt = `${skillPrefix}${text}${planSuffix}`;
     onSubmit({
       prompt: finalPrompt,
       agent,
@@ -353,12 +374,15 @@ export function NewTaskView({
       immediate,
       launchMode,
       baseBranch,
+      preloadSkills,
+      useHappy,
     });
     editorHandle.clear();
     setIsEmpty(true);
     setMentionSearch(null);
     setPastedImages([]);
     setPastedTexts([]);
+    setPreloadSkills([]);
   }
 
   // Handle image paste at this level (PromptEditor delegates image items up)
@@ -560,6 +584,33 @@ export function NewTaskView({
           onSetLaunchMode={setLaunchMode}
           onSetBaseBranch={setBaseBranch}
         />
+        {agent === "claude" && (
+          <SkillSelector
+            projectPath={project.path}
+            selected={preloadSkills}
+            onChange={setPreloadSkills}
+          />
+        )}
+        {happyAvailable && (
+          <label
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              fontSize: 12,
+              color: "var(--text)",
+              cursor: "pointer",
+            }}
+            title="经 happy CLI 启动 agent"
+          >
+            <input
+              type="checkbox"
+              checked={useHappy}
+              onChange={(e) => setUseHappy(e.target.checked)}
+            />
+            happy
+          </label>
+        )}
       </div>
     </div>
   );

@@ -453,6 +453,7 @@ function App() {
       texts,
       cols: tm.terminalSizeRef.current.cols,
       rows: tm.terminalSizeRef.current.rows,
+      useHappy: task.useHappy ?? false,
       onOutput: tm.createOutputChannel(task.id),
     }).catch((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);
@@ -472,6 +473,7 @@ function App() {
       immediate,
       launchMode,
       baseBranch,
+      useHappy,
     }: {
       prompt: string;
       agent: AgentType;
@@ -481,6 +483,8 @@ function App() {
       immediate: boolean;
       launchMode: "local" | "worktree";
       baseBranch: string;
+      preloadSkills: string[];
+      useHappy: boolean;
     },
   ) {
     const taskId = `${Date.now()}`;
@@ -501,6 +505,7 @@ function App() {
       permissionMode,
       status: immediate ? "pending" : "todo",
       createdAt: Date.now(),
+      useHappy,
     };
     setTasks((prev) => {
       const next = [baseTask, ...prev];
@@ -662,6 +667,7 @@ function App() {
       permissionMode: task.permissionMode,
       cols: tm.terminalSizeRef.current.cols,
       rows: tm.terminalSizeRef.current.rows,
+      useHappy: task.useHappy ?? false,
       onOutput: tm.createOutputChannel(task.id),
     }).catch((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);
