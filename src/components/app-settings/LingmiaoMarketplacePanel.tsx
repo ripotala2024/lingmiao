@@ -49,6 +49,7 @@ export function LingmiaoMarketplacePanel() {
           {progress.map((p, i) => (
             <div key={i} style={{ fontSize: 12, color: p.ok ? "var(--text-success, #3fb950)" : "var(--text-error, #f85149)" }}>
               {p.ok ? "✓" : "✗"} {p.label}
+              {!p.ok && p.detail ? <span style={{ opacity: 0.8 }}>：{p.detail.slice(0, 200)}</span> : null}
             </div>
           ))}
         </div>
