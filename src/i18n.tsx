@@ -49,7 +49,7 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "appSettings.version": "Version",
     "appSettings.github": "GitHub",
     "appSettings.starHint":
-      "If you think NeZha is helpful, please consider starring this project on GitHub.",
+      "LingMiao APP is developed based on the nezha project. Thanks to the author!",
     "appSettings.syntaxHighlightUnavailable":
       "Syntax highlighting is unavailable. Showing plain text instead.",
     "appSettings.configFileNotFound": "Config file not found: {path}",
@@ -498,7 +498,7 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "appSettings.nezhaDescription": "轻量级跨平台 AI IDE",
     "appSettings.version": "版本",
     "appSettings.github": "GitHub",
-    "appSettings.starHint": "如果你觉得 NeZha 有帮助，欢迎在 GitHub 上给 NeZha 点个 Star。",
+    "appSettings.starHint": "灵妙 APP 基于 nezha 项目二次开发而来，感谢作者！",
     "appSettings.syntaxHighlightUnavailable": "语法高亮暂不可用，正在显示纯文本。",
     "appSettings.configFileNotFound": "未找到配置文件：{path}",
     "appSettings.sendMessage": "发送消息",

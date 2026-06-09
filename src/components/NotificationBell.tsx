@@ -159,6 +159,11 @@ export function NotificationBell() {
     }
   }
 
+  // 默认隐藏：仅在有未读通知 / 加载中 / 出错时才显示铃铛
+  if (!isActive && !open) {
+    return null;
+  }
+
   return (
     <>
       <button

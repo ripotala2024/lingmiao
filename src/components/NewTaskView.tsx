@@ -32,6 +32,11 @@ import claudeGif from "../assets/gif/claude.gif";
 import codexGif from "../assets/gif/codex.gif";
 import s from "../styles";
 
+// happy「同步到移动端」暂时默认隐藏：happy 包装层下 nezha 无法可靠捕获 claude
+// 真实 session id（/status 注入被拦截），导致任务完成后无法点开会话、happy 侧也恢复不了。
+// 待该集成修复后将此开关恢复为 true。
+const HAPPY_SYNC_ENABLED = false;
+
 interface PastedImage {
   id: string;
   dataUrl: string;
@@ -98,7 +103,9 @@ export function NewTaskView({
   const [launchMode, setLaunchMode] = useState<LaunchMode>(initialDraft?.launchMode ?? "local");
   const [baseBranch, setBaseBranch] = useState<string>(initialDraft?.baseBranch ?? "");
   const [skills, setSkills] = useState<ClaudeSkillInfo[]>([]);
-  const [useHappy, setUseHappy] = useState<boolean>(initialDraft?.useHappy ?? true);
+  const [useHappy, setUseHappy] = useState<boolean>(
+    HAPPY_SYNC_ENABLED ? (initialDraft?.useHappy ?? true) : false
+  );
   const [happyAvailable, setHappyAvailable] = useState(false);
 
   const [allFiles, setAllFiles] = useState<FileEntry[]>([]);
@@ -192,6 +199,7 @@ export function NewTaskView({
   }, []);
 
   useEffect(() => {
+    if (!HAPPY_SYNC_ENABLED) return;
     invoke<boolean>("check_happy_available")
       .then(setHappyAvailable)
       .catch(() => setHappyAvailable(false));
@@ -643,7 +651,7 @@ export function NewTaskView({
             onPick={(slashName) => editorHandle.insertSkill(slashName)}
           />
         )}
-        {happyAvailable && (
+        {HAPPY_SYNC_ENABLED && happyAvailable && (
           <label
             style={{
               display: "inline-flex",
