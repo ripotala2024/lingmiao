@@ -155,6 +155,9 @@ pub fn run() {
             skills::cleanup_installations_for_project,
             skills::delete_skill,
             skills::list_claude_skills,
+            lingmiao_init::lingmiao_marketplace_list,
+            lingmiao_init::lingmiao_sync_marketplaces,
+            lingmiao_init::lingmiao_plugin_action,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
