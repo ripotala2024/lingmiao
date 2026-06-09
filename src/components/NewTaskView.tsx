@@ -89,7 +89,7 @@ export function NewTaskView({
   const { t } = useI18n();
   const { showToast } = useToast();
   const [agent, setAgent] = useState<AgentType>(initialDraft?.agent ?? "claude");
-  const [permMode, setPermMode] = useState<PermissionMode>(initialDraft?.permMode ?? "ask");
+  const [permMode, setPermMode] = useState<PermissionMode>(initialDraft?.permMode ?? "full_access");
   const [planMode, setPlanMode] = useState(initialDraft?.planMode ?? false);
   const [launchMode, setLaunchMode] = useState<LaunchMode>(initialDraft?.launchMode ?? "local");
   const [baseBranch, setBaseBranch] = useState<string>(initialDraft?.baseBranch ?? "");
