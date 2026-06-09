@@ -19,6 +19,7 @@ import { FileSearchDialog } from "./file-explorer/SearchPanel";
 import { FileViewer } from "./FileViewer";
 import { GitChanges } from "./GitChanges";
 import { GitHistory } from "./GitHistory";
+import { DevToolPanel } from "./DevToolPanel";
 import { GitDiffViewer } from "./GitDiffViewer";
 import { ProjectRail } from "./ProjectRail";
 import { SettingsDialog } from "./SettingsDialog";
@@ -509,6 +510,16 @@ export function ProjectPage({
                 onFileClick={handleCommitFileClick}
                 width={rightPanelWidth}
               />
+            </ErrorBoundary>
+          )}
+          {rightPanel === "code-index" && (
+            <ErrorBoundary label="代码索引">
+              <DevToolPanel command="ensure_acemcp_running" title="代码索引" width={rightPanelWidth} />
+            </ErrorBoundary>
+          )}
+          {rightPanel === "memory" && (
+            <ErrorBoundary label="记忆管理">
+              <DevToolPanel command="ensure_claude_mem_running" title="记忆管理" width={rightPanelWidth} />
             </ErrorBoundary>
           )}
         </div>
