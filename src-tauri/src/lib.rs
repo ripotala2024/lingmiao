@@ -19,6 +19,7 @@ mod skills;
 mod storage;
 mod subprocess;
 mod usage;
+mod lingmiao_init;
 
 use session::{ClaudeSessionInfo, CodexSessionInfo};
 
