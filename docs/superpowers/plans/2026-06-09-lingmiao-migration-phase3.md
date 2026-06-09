@@ -32,6 +32,7 @@
 | `src/hooks/useProjectPanels.ts` | RightPanel 类型加两项 | Modify |
 | `src/components/RightToolbar.tsx` | 加两个工具图标 | Modify |
 | `src/components/DevToolPanel.tsx` | iframe 嵌服务 Web UI 的通用面板 | Create |
+| `src-tauri/tauri.conf.json` | 放开 CSP frame-src（嵌 localhost） | Modify |
 | `src/components/ProjectPage.tsx` | 渲染两个 DevToolPanel | Modify |
 
 ---
@@ -80,14 +81,33 @@ fn write_acemcp_settings(base_url: &str, token: &str) -> Result<(), String> {
     let home = crate::platform::home_dir().ok_or("无 home")?;
     let dir = home.join(".acemcp");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let toml = format!(
-        "BATCH_SIZE = 100\nMAX_LINES_PER_BLOB = 500\nBASE_URL = \"{base_url}\"\nTOKEN = \"{token}\"\n"
-    );
+    let toml = acemcp_toml(base_url, token);
     crate::storage::atomic_write(&dir.join("settings.toml"), &toml)
+}
+
+/// 与插件 acemcpSetup.ts 的 TOML_CONFIG 完全一致
+fn acemcp_toml(base_url: &str, token: &str) -> String {
+    const TEXT_EXTENSIONS: &[&str] = &[
+        ".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".go", ".rs", ".cpp", ".c", ".h",
+        ".hpp", ".cs", ".rb", ".php", ".md", ".txt", ".json", ".yaml", ".yml", ".toml",
+        ".xml", ".html", ".css", ".scss", ".sql", ".sh", ".bash",
+    ];
+    const EXCLUDE_PATTERNS: &[&str] = &[
+        ".venv", "venv", ".env", "env", "node_modules", ".git", ".svn", ".hg", "__pycache__",
+        ".pytest_cache", ".mypy_cache", ".tox", ".eggs", "*.egg-info", "dist", "build", ".idea",
+        ".vscode", ".DS_Store", "*.pyc", "*.pyo", "*.pyd", ".Python", "pip-log.txt",
+        "pip-delete-this-directory.txt", ".coverage", "htmlcov", ".gradle", "target", "bin", "obj",
+    ];
+    let join = |arr: &[&str]| arr.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(", ");
+    format!(
+        "BATCH_SIZE = 10\nMAX_LINES_PER_BLOB = 800\nBASE_URL = \"{base_url}\"\nTOKEN = \"{token}\"\nTEXT_EXTENSIONS = [{}]\nEXCLUDE_PATTERNS = [{}]\n",
+        join(TEXT_EXTENSIONS),
+        join(EXCLUDE_PATTERNS),
+    )
 }
 ```
 
-> 注：插件原 toml 还含 `TEXT_EXTENSIONS`/`EXCLUDE_PATTERNS` 长列表。MVP 先写核心 4 项；若 acemcp-node 要求这两项必填，从插件 `acemcpSetup.ts` 的 `TOML_CONFIG` 原样补全为常量字符串拼入。
+> acemcp toml 字段/数值（BATCH_SIZE=10、MAX_LINES_PER_BLOB=800、TEXT_EXTENSIONS、EXCLUDE_PATTERNS）已与插件 `acemcpSetup.ts` 的 `TOML_CONFIG` 逐一对齐。
 
 - [ ] **Step 2: 追加 ensure 命令（后台启动 + 等待端口）**
 
@@ -157,8 +177,15 @@ pub async fn ensure_claude_mem_running() -> Result<ServiceStatus, String> {
         if port_in_use(CLAUDE_MEM_PORT) {
             return Ok(ServiceStatus { running: true, port: CLAUDE_MEM_PORT, url, message: "已在运行".into() });
         }
-        // claude-mem worker 由插件提供，启动命令：claude-mem start（后台）
-        spawn_background("claude-mem start")?;
+        // 定位 claude-mem 插件缓存里最新版本的 worker-cli.js，用 bun(优先)/node 跑 stop+start
+        let cli = locate_claude_mem_cli()?;
+        let runner = if which_ok("bun") { "bun" } else { "node" };
+        // 先 stop 再 start，避免 restart 超时（照搬插件 claudeMemService.restartWorker）
+        let _ = run_shell_wait(&format!("{runner} \"{}\" stop", cli.display()), 10);
+        let start = run_shell_wait(&format!("{runner} \"{}\" start", cli.display()), 30);
+        if !start {
+            return Ok(ServiceStatus { running: false, port: CLAUDE_MEM_PORT, url, message: "worker 启动失败".into() });
+        }
         let running = wait_port(CLAUDE_MEM_PORT, 20);
         Ok(ServiceStatus {
             running,
@@ -170,9 +197,58 @@ pub async fn ensure_claude_mem_running() -> Result<ServiceStatus, String> {
     .await
     .map_err(|e| e.to_string())?
 }
+
+/// 找 ~/.claude/plugins/cache/thedotmack/claude-mem/<最新版本>/scripts/worker-cli.js
+fn locate_claude_mem_cli() -> Result<std::path::PathBuf, String> {
+    let home = crate::platform::home_dir().ok_or("无 home")?;
+    let base = home
+        .join(".claude").join("plugins").join("cache")
+        .join("thedotmack").join("claude-mem");
+    if !base.exists() {
+        return Err("未安装 claude-mem 插件，请先在「环境初始化」执行插件市场同步".into());
+    }
+    let mut versions: Vec<_> = std::fs::read_dir(&base)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.path())
+        .collect();
+    versions.sort(); // 字典序，取末位作"最新"（与插件 versions[length-1] 一致）
+    let latest = versions.last().ok_or("claude-mem 无版本目录")?;
+    let cli = latest.join("scripts").join("worker-cli.js");
+    if !cli.exists() {
+        return Err(format!("未找到 worker-cli.js: {}", cli.display()));
+    }
+    Ok(cli)
+}
+
+/// 检测某命令是否可用（PATH 内）
+fn which_ok(bin: &str) -> bool {
+    let probe = if cfg!(windows) { format!("where {bin}") } else { format!("command -v {bin}") };
+    let shell = if cfg!(windows) { "cmd" } else { "sh" };
+    let flag = if cfg!(windows) { "/C" } else { "-c" };
+    let mut cmd = Command::new(shell);
+    crate::subprocess::configure_background_command(&mut cmd);
+    cmd.arg(flag).arg(&probe)
+        .env("PATH", crate::app_settings::get_login_shell_path())
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+
+/// 同步执行一条命令并等待完成（受 timeout_secs 限制由调用方语义保证；这里阻塞等 output）
+fn run_shell_wait(cmd_line: &str, _timeout_secs: u64) -> bool {
+    let shell = if cfg!(windows) { "cmd" } else { "sh" };
+    let flag = if cfg!(windows) { "/C" } else { "-c" };
+    let mut cmd = Command::new(shell);
+    crate::subprocess::configure_background_command(&mut cmd);
+    cmd.arg(flag).arg(cmd_line)
+        .env("PATH", crate::app_settings::get_login_shell_path())
+        .stdin(Stdio::null());
+    cmd.output().map(|o| o.status.success()).unwrap_or(false)
+}
 ```
 
-> 待确认：claude-mem worker 的确切启动命令。本计划用 `claude-mem start`；若插件实际用 `setup-worker.sh` 或其它子命令，调整 `ensure_claude_mem_running` 的 spawn 行（见设计文档 §9.2 与插件 memoryPanel.ts）。
+> claude-mem 启动逻辑照搬插件 `claudeMemService.restartWorker`：定位插件缓存最新版本的 `scripts/worker-cli.js`，bun(优先)/node 先 stop 再 start。`_timeout_secs` 参数暂未强制（`Command::output` 无内建超时）；如需硬超时，后续可包一层线程 + join 超时，MVP 不做。
 
 - [ ] **Step 3: 注册模块与命令**
 
@@ -298,7 +374,7 @@ export function DevToolPanel({
 }
 ```
 
-> 安全/可行性：Tauri webview 嵌 localhost iframe 需 CSP 允许。若 `tauri.conf.json` 的 CSP 限制 frame-src，需加 `http://localhost:34988 http://localhost:37777`。实施时若 iframe 空白，先查 CSP（设计文档 §9.1 已标注 Tauri 嵌 localhost 可行，但 CSP 是常见拦点）。
+> 安全/可行性：Tauri webview 嵌 localhost iframe 需 CSP 允许。nezha 当前 CSP 是 `default-src 'self'`，**会拦截 iframe**——已确认必须放开 `frame-src`（见 Task 4，本期必做步骤，不是可选）。
 
 - [ ] **Step 2: 构建验证**
 
@@ -312,7 +388,41 @@ git add src/components/DevToolPanel.tsx
 git commit -m "feat(ui): DevToolPanel 通用服务 iframe 面板"
 ```
 
-## Task 4: 在 ProjectPage 接入两个面板
+## Task 4: 放开 CSP frame-src（嵌 localhost 必做）
+
+**Files:**
+- Modify: `src-tauri/tauri.conf.json`
+
+nezha 现有 CSP：`default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:;`。没有 `frame-src`，`default-src 'self'` 会挡掉 iframe 加载 localhost。
+
+- [ ] **Step 1: 在 CSP 末尾追加 frame-src**
+
+`src-tauri/tauri.conf.json` 的 `app.security.csp` 字符串末尾追加（保留原有指令不动）：
+
+```
+frame-src http://localhost:34988 http://localhost:37777;
+```
+
+即改后完整值为：
+```
+default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-src http://localhost:34988 http://localhost:37777;
+```
+
+> 仅放开这两个固定本地端口的 frame-src，不放宽其它指令，最小授权。若 iframe 内的服务页还需向自身发 XHR/WS 且被 CSP 拦（一般 iframe 内文档有自己的 CSP，不受宿主约束），无需改宿主 connect-src；实测若仍被拦再按报错补 `connect-src`。
+
+- [ ] **Step 2: 构建验证**
+
+Run: `npm run build 2>&1 | tail -10`
+Expected: 构建成功（tauri.conf.json 改动在 tauri dev/build 时生效，npm run build 仅前端，不报错即可）。
+
+- [ ] **Step 3: 提交**
+
+```bash
+git add src-tauri/tauri.conf.json
+git commit -m "feat(security): 放开 CSP frame-src 以嵌入本地开发工具服务"
+```
+
+## Task 5: 在 ProjectPage 接入两个面板
 
 **Files:**
 - Modify: `src/components/ProjectPage.tsx`
@@ -354,7 +464,7 @@ git add src/components/ProjectPage.tsx
 git commit -m "feat(ui): 右侧面板接入代码索引/记忆管理工具"
 ```
 
-## Task 5: 端到端验证
+## Task 6: 端到端验证
 
 - [ ] **Step 1: 全量编译**
 
@@ -368,10 +478,10 @@ Run: `npm run tauri dev`（后台）
 1. 右侧竖条出现「代码索引」「记忆管理」两图标。
 2. 点「代码索引」→ 面板显示「正在启动服务…」→ 若已拉取 commonConfigs（Phase 1）且装了 acemcp-node（Phase 2），端口 34988 起来后 iframe 显示 acemcp Web UI。
 3. 未拉取 commonConfigs 时，点代码索引应显示错误「未找到 common_configs.json，请先…」。
-4. 点「记忆管理」→ 端口 37777 起来后 iframe 显示 claude-mem UI。
+4. 点「记忆管理」→ worker-cli stop+start 后端口 37777 起来，iframe 显示 claude-mem UI；未装 claude-mem 插件时显示「未安装 claude-mem 插件，请先…」。
 5. 再次点同一图标 → 面板收起（沿用现有 toggle 行为）。
 
-> 若 iframe 空白但端口已起，多半是 CSP 拦 frame-src（见 Task 3 注）。若环境未装服务，至少验证图标、toggle、错误态显示正确。无法真机验证时在此标注。
+> CSP frame-src 已在 Task 4 放开。若 iframe 仍空白但端口已起，检查浏览器控制台是否有其它 CSP 报错（如服务页重定向到非白名单端口）。若环境未装服务，至少验证图标、toggle、错误态显示正确。无法真机验证时在此标注。
 
 - [ ] **Step 3: 无回归检查**
 
@@ -381,9 +491,11 @@ Run: `npm run tauri dev`（后台）
 
 ## 待确认项
 
-1. **claude-mem 启动命令**：`ensure_claude_mem_running` 用 `claude-mem start`，需对照插件 memoryPanel.ts 确认实际命令（可能是 worker 脚本）。
-2. **acemcp settings.toml 完整字段**：是否必须含 TEXT_EXTENSIONS/EXCLUDE_PATTERNS（Task 1 Step 1 注）。
-3. **Tauri CSP**：`tauri.conf.json` 是否需放开 `frame-src http://localhost:34988 http://localhost:37777`（Task 3 Step 1 注）。
+无（codex/市场/claude-mem 启动/CSP 四项已敲定并落入计划）。
+
+实施期仍需现场核对的事实（已给默认实现，非阻塞）：
+1. claude-mem 插件缓存路径 `~/.claude/plugins/cache/thedotmack/claude-mem/<版本>/scripts/worker-cli.js` 与版本目录排序——按插件 `claudeMemService.restartWorker` 逻辑实现（字典序取末位）。装好插件后实测路径确认。
+2. acemcp-node Web 服务路径若非根路径（`http://localhost:34988`），调整 `ServiceStatus.url`。
 
 ---
 
@@ -391,17 +503,18 @@ Run: `npm run tauri dev`（后台）
 
 **1. Spec 覆盖（设计文档 §9）**
 - §9.1 右侧竖条加 2 图标 + RightPanel 新类型 → Task 2 ✓
-- §9.1 iframe 嵌 localhost Web → Task 3 DevToolPanel ✓
-- §9.2 `ensure_acemcp_running`（端口 34988 + 写 .acemcp/settings.toml，BASE_URL/TOKEN 来自 commonConfigs.acemcp）→ Task 1 ✓
-- §9.2 `ensure_claude_mem_running`（端口 37777）→ Task 1 ✓
+- §9.1 iframe 嵌 localhost Web → Task 3 DevToolPanel + Task 4 放开 CSP frame-src ✓
+- §9.2 `ensure_acemcp_running`（端口 34988 + 写 .acemcp/settings.toml，BASE_URL/TOKEN 来自 commonConfigs.acemcp，toml 字段与插件 TOML_CONFIG 对齐）→ Task 1 ✓
+- §9.2 `ensure_claude_mem_running`（端口 37777，定位插件缓存 worker-cli.js 跑 bun/node stop+start）→ Task 1 ✓
 - 代码索引依赖序列号拉取的 commonConfigs（闭环）→ `read_acemcp_credentials` 读 Phase 1 缓存 ✓
 
-**2. Placeholder 扫描**：无 TBD/TODO；所有步骤含完整代码与预期输出；需现场确认项（claude-mem 命令、toml 完整字段、CSP）显式标注并给默认实现，非占位。
+**2. 已敲定决策（原待确认项）**：codex 统一 api.nexus（Phase 1）、市场 production URL（Phase 2）、claude-mem worker-cli 完整移植（Task 1）、CSP 放开 frame-src（Task 4）。无 TBD/TODO；所有步骤含完整代码与预期输出。
 
 **3. 类型一致性**：
 - 后端命令名 `ensure_acemcp_running`/`ensure_claude_mem_running` 与前端 DevToolPanel `command` 联合类型、ProjectPage 调用一致 ✓
 - `ServiceStatus { running, port, url, message }` 后端 derive(Serialize) 与前端 interface 一致 ✓
 - RightPanel 联合新增 `"code-index"`/`"memory"`，RightToolbar buttons.key、ProjectPage 分支三处一致 ✓
 - `crate::storage::atomic_write`、`crate::app_settings::get_login_shell_path`、`crate::subprocess::configure_background_command`、`crate::platform::home_dir` 均经源码核实 ✓
+- nezha 现有 CSP 字符串经源码核实（tauri.conf.json:25），Task 4 在其末尾追加 frame-src ✓
 - 复用 Phase 1 缓存路径 `~/.nezha/common_configs.json` 与 `fetch_common_configs` 写入路径一致 ✓
 

@@ -66,7 +66,7 @@ use std::process::{Command, Stdio};
 
 /// (市场名, 添加用 URL/repo)
 pub const MARKETPLACES: &[(&str, &str)] = &[
-    ("lingmiaoai", "https://cnb.cool/lingmiaoai.com/CC/lingmiao-marketplace.git"),
+    ("lingmiaoai", "https://cnb.cool/lingmiaoai/lingmiao-marketplace.git"),
     ("anthropic-agent-skills", "https://github.com/anthropics/skills.git"),
     ("claude-plugins-official", "https://github.com/anthropics/claude-plugins-official.git"),
     ("claude-code-lsps", "https://github.com/Piebald-AI/claude-code-lsps.git"),
@@ -714,7 +714,7 @@ Run: `npm run tauri dev`（后台）
 
 ## 待确认项
 
-1. **lingmiaoai 市场 URL**：`MARKETPLACES` 里 lingmiaoai 用了 `cnb.cool/lingmiaoai.com/CC/lingmiao-marketplace.git`（来自本机 known_marketplaces）。设计文档 §7 提到 production/development 双渠道切换——本计划先用单一 production URL；渠道切换若需要，作为增量加一个下拉 + 后端参数。
+1. ~~lingmiaoai 市场 URL~~ **已敲定**：`MARKETPLACES` 里 lingmiaoai 用 production URL `https://cnb.cool/lingmiaoai/lingmiao-marketplace.git`（development 渠道为 `cnb.cool/lingmiaoai.com/CC/lingmiao-marketplace.git`，本期不做渠道切换；将来如需，加下拉 + 后端 channel 参数）。
 2. **agent-browser 安装命令**：用 `npm install -g agent-browser` + `agent-browser install`（来自插件 systemInitPanel.ts:1208）。若包名/子命令有变，调整 `lingmiao_init_agent_browser`。
 3. **section 标题渲染**：`lingmiao` section 是否需要分组标题文案，取决于 AppSettingsDialog 现有 SECTION_ORDER 渲染逻辑（Task 4 Step 2 已标注实施时确认）。
 

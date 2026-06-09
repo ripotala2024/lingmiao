@@ -563,7 +563,7 @@ fn write_primary_api_key() -> Result<(), String> {
 
 - [ ] **Step 3: 追加 apply_lingmiao_codex_config 命令**
 
-在 `#[cfg(test)]` 之前追加。写 `~/.codex/config.toml` + `auth.json`（base_url 统一用 `api.nexus.lingmiaoai.com`，见设计文档 §5.4 待确认项，此处按已决定的统一域名）：
+在 `#[cfg(test)]` 之前追加。写 `~/.codex/config.toml` + `auth.json`。**已敲定**：base_url 统一用 `https://api.nexus.lingmiaoai.com/v1`（原插件用 opus.nexus，本次统一域名），model 保持 `gpt-5.5`：
 
 ```rust
 const CODEX_CONFIG_TOML: &str = r#"disable_response_storage = true
@@ -600,7 +600,7 @@ pub async fn apply_lingmiao_codex_config(api_key: String) -> Result<(), String> 
 }
 ```
 
-> 待确认项（设计文档 §12.1）：codex model 名 `gpt-5.5` 与 `/v1` 路径是否随域名变更而调整。若后端确认有变，仅需改 `CODEX_CONFIG_TOML` 常量。
+> 已敲定（替代设计文档 §12.1 待确认项）：codex base_url 统一 `https://api.nexus.lingmiaoai.com/v1`，model `gpt-5.5`。若后端确认 api.nexus 尚未支持 codex 的 responses wire_api，再回退 opus.nexus（仅改 `CODEX_CONFIG_TOML` 常量一行）。
 
 - [ ] **Step 4: 注册两个命令到 lib.rs**
 
@@ -919,7 +919,7 @@ Run: `npm run tauri dev`（后台启动）
 
 ## 待确认项（实施中需敲定，不阻塞编码）
 
-1. **codex model/路径**：`CODEX_CONFIG_TOML` 中的 `gpt-5.5` 与 `/v1` 改用 api.nexus 后是否调整（设计文档 §12.1）。仅改常量即可。
+1. ~~codex model/路径~~ **已敲定**：base_url 统一 `https://api.nexus.lingmiaoai.com/v1`，model `gpt-5.5`（见 Task 5 Step 3）。
 2. **apiConfigs 渠道选取**：`pick_claude_channel` 用名称含 "Claude" 匹配；若实际渠道命名不同，调整匹配规则。
 3. **主题变量名**：`var(--bg-input)` 等若未定义，按 styles.ts 实际变量回退。
 
