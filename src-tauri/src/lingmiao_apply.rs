@@ -1,4 +1,23 @@
 use serde_json::{Map, Value};
+use std::path::PathBuf;
+
+fn home() -> Result<PathBuf, String> {
+    crate::platform::home_dir().ok_or_else(|| "找不到用户目录".to_string())
+}
+
+/// 从 apiConfigs 数组中选 Claude 主线路（名称含 "Claude"），取不到则取第一项
+fn pick_claude_channel(api_configs: &Value) -> Result<&Value, String> {
+    let arr = api_configs.as_array().ok_or("apiConfigs 不是数组")?;
+    arr.iter()
+        .find(|c| {
+            c.get("name")
+                .and_then(|n| n.as_str())
+                .map(|n| n.contains("Claude"))
+                .unwrap_or(false)
+        })
+        .or_else(|| arr.first())
+        .ok_or_else(|| "apiConfigs 为空".to_string())
+}
 
 /// 把灵妙 env/model 合并进现有 settings.json 内容。
 /// - env：字段级 merge（灵妙值覆盖同名 key，保留用户其它 key）
@@ -38,6 +57,104 @@ pub fn strip_model_suffix(model: &str) -> String {
         Some(i) => model[..i].to_string(),
         None => model.to_string(),
     }
+}
+
+#[tauri::command]
+pub async fn apply_lingmiao_claude_config(
+    api_configs: Value,
+    api_key: String,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let channel = pick_claude_channel(&api_configs)?;
+        let config = channel.get("config").ok_or("渠道缺少 config")?;
+
+        // 收集灵妙 env
+        let mut lm_env: Map<String, Value> = config
+            .get("env")
+            .and_then(|e| e.as_object())
+            .cloned()
+            .unwrap_or_default();
+        // 注入本地 API Key
+        lm_env.insert("ANTHROPIC_AUTH_TOKEN".into(), Value::String(api_key.clone()));
+        lm_env.insert("ANTHROPIC_API_KEY".into(), Value::String(api_key));
+
+        let model = config
+            .get("model")
+            .and_then(|m| m.as_str())
+            .map(strip_model_suffix)
+            .unwrap_or_default();
+
+        let path = home()?.join(".claude").join("settings.json");
+        let existing: Value = if path.exists() {
+            let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            serde_json::from_str(&raw)
+                .map_err(|e| format!("settings.json 解析失败，已中止以保护原配置: {e}"))?
+        } else {
+            Value::Null
+        };
+
+        let merged = merge_claude_settings(existing, &lm_env, &model);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let raw = serde_json::to_string_pretty(&merged).map_err(|e| e.to_string())?;
+        crate::storage::atomic_write(&path, &raw)?;
+
+        // 附带写入：~/.claude/config.json primaryApiKey
+        write_primary_api_key()?;
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn write_primary_api_key() -> Result<(), String> {
+    let path = home()?.join(".claude").join("config.json");
+    let mut cfg: Value = if path.exists() {
+        let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        serde_json::from_str(&raw)
+            .map_err(|e| format!("config.json 解析失败，已中止以保护原配置: {e}"))?
+    } else {
+        Value::Object(Map::new())
+    };
+    if let Some(o) = cfg.as_object_mut() {
+        o.insert("primaryApiKey".into(), Value::String("lingmiaoai".into()));
+    }
+    let raw = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
+    crate::storage::atomic_write(&path, &raw)
+}
+
+const CODEX_CONFIG_TOML: &str = r#"disable_response_storage = true
+model = "gpt-5.5"
+model_provider = "lingmiaoai"
+model_reasoning_effort = "xhigh"
+model_verbosity = "high"
+
+[features]
+web_search_request = true
+
+[model_providers.lingmiaoai]
+base_url = "https://api.nexus.lingmiaoai.com/v1"
+name = "lingmiaoai"
+requires_openai_auth = true
+wire_api = "responses"
+"#;
+
+#[tauri::command]
+pub async fn apply_lingmiao_codex_config(api_key: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let dir = home()?.join(".codex");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+
+        crate::storage::atomic_write(&dir.join("config.toml"), CODEX_CONFIG_TOML)?;
+
+        let auth = serde_json::json!({ "OPENAI_API_KEY": api_key });
+        let raw = serde_json::to_string_pretty(&auth).map_err(|e| e.to_string())?;
+        crate::storage::atomic_write(&dir.join("auth.json"), &raw)?;
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

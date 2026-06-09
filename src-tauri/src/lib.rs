@@ -160,6 +160,8 @@ pub fn run() {
             common_config::load_lingmiao_credentials,
             common_config::fetch_common_configs,
             common_config::fetch_api_configs,
+            lingmiao_apply::apply_lingmiao_claude_config,
+            lingmiao_apply::apply_lingmiao_codex_config,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
