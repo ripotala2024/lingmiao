@@ -7,6 +7,7 @@ import {
   Settings as SettingsIcon,
   Type,
   Blocks,
+  KeyRound,
 } from "lucide-react";
 import type {
   ThemeMode,
@@ -26,6 +27,7 @@ import { ShortcutsPanel } from "./app-settings/ShortcutsPanel";
 import { ThemePanel } from "./app-settings/ThemePanel";
 import { FontPanel } from "./app-settings/FontPanel";
 import { SkillsPanel } from "./app-settings/SkillsPanel";
+import { LingmiaoAccountPanel } from "./app-settings/LingmiaoAccountPanel";
 import { getAgentSettingsFilePath } from "./app-settings/shared";
 import type { AgentKey, AppSettingsNavItem, NavKey, NavSection } from "./app-settings/types";
 
@@ -35,6 +37,7 @@ const NAV_ITEMS: AppSettingsNavItem[] = [
   { key: "fonts", labelKey: "appSettings.fonts", section: "application", icon: Type },
   { key: "shortcuts", labelKey: "appSettings.shortcuts", section: "application", icon: Keyboard },
   { key: "skills", labelKey: "skill.settings.navLabel", section: "application", icon: Blocks },
+  { key: "account", labelKey: "灵妙账号", section: "application", icon: KeyRound },
   {
     key: "claude",
     labelKey: "Claude Code",
@@ -194,6 +197,8 @@ export function AppSettingsDialog({
             <ShortcutsPanel key="shortcuts" />
           ) : activeNav === "skills" ? (
             <SkillsPanel key="skills" />
+          ) : activeNav === "account" ? (
+            <LingmiaoAccountPanel key="account" />
           ) : activeNav === "about" ? (
             <AboutPanel key="about" />
           ) : (
