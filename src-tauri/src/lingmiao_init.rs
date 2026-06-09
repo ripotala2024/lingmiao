@@ -126,9 +126,11 @@ pub struct PluginAction {
     pub action: String, // install | uninstall | enable | disable
 }
 
-/// plugin 名只允许 [A-Za-z0-9._@-]，防命令注入。空串返回 false。
+/// plugin 名只允许 [A-Za-z0-9._@-] 且不以 `-` 开头（防被当 flag 注入），空串返回 false。
 pub(crate) fn is_valid_plugin_name(name: &str) -> bool {
-    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c))
+    !name.is_empty()
+        && !name.starts_with('-')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c))
 }
 
 /// 对单个插件执行 install / uninstall / enable / disable 操作。
@@ -255,5 +257,6 @@ mod tests {
         assert!(!is_valid_plugin_name("foo; rm -rf /"));
         assert!(!is_valid_plugin_name("a && b"));
         assert!(!is_valid_plugin_name("")); // 空串也非法
+        assert!(!is_valid_plugin_name("--help")); // 前导 - 视为非法，防 flag 注入
     }
 }
