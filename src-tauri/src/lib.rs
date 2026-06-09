@@ -9,6 +9,7 @@ mod agent_assist;
 mod analytics;
 mod app_settings;
 mod common_config;
+mod lingmiao_apply;
 mod config;
 mod fs;
 mod git;
