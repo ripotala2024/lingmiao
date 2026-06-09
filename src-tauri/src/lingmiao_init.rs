@@ -139,9 +139,7 @@ pub async fn lingmiao_plugin_action(req: PluginAction) -> Result<CmdResult, Stri
     if !allowed.contains(&req.action.as_str()) {
         return Err(format!("不支持的操作: {}", req.action));
     }
-    if req.plugin.is_empty() {
-        return Err("插件名不能为空".to_string());
-    }
+    // 空串由 is_valid_plugin_name 内部的 !is_empty() 一并拦截
     if !is_valid_plugin_name(&req.plugin) {
         return Err("插件名非法".to_string());
     }
@@ -166,16 +164,30 @@ pub async fn lingmiao_init_cleanup_git() -> Result<CmdResult, String> {
         };
         let claude = home.join(".claude");
         let mut detail = String::new();
+        let mut errors = String::new();
         for p in [claude.join(".git"), claude.join(".gitignore")] {
             if p.exists() {
-                let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
-                detail.push_str(&format!("removed {}\n", p.display()));
+                let res = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+                match res {
+                    Ok(_) => detail.push_str(&format!("removed {}\n", p.display())),
+                    Err(e) => errors.push_str(&format!("failed {}: {}\n", p.display(), e)),
+                }
             }
         }
-        CmdResult { ok: true, stdout: detail, stderr: String::new() }
+        CmdResult { ok: errors.is_empty(), stdout: detail, stderr: errors }
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// 选择 npm 命令：已安装则 update，否则 install（抽出以降命令体嵌套深度至 ≤3）。
+fn resolve_npm_cmd(pkg: &str) -> String {
+    let check = run_shell(&format!("npm list -g {pkg} --depth=0"));
+    if check.ok && check.stdout.contains(pkg) {
+        format!("npm update -g {pkg}")
+    } else {
+        format!("npm install -g {pkg}")
+    }
 }
 
 /// 步骤：检测+安装 npm 全局包（已存在则 update，否则 install）
@@ -183,13 +195,7 @@ pub async fn lingmiao_init_cleanup_git() -> Result<CmdResult, String> {
 pub async fn lingmiao_init_npm_packages(app: tauri::AppHandle) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         for pkg in NPM_PACKAGES {
-            let check = run_shell(&format!("npm list -g {pkg} --depth=0"));
-            let line = if check.ok && check.stdout.contains(pkg) {
-                format!("npm update -g {pkg}")
-            } else {
-                format!("npm install -g {pkg}")
-            };
-            let r = run_shell(&line);
+            let r = run_shell(&resolve_npm_cmd(pkg));
             emit(&app, "lingmiao-init-progress", &format!("npm {pkg}"), r.ok,
                  if r.ok { &r.stdout } else { &r.stderr });
         }
@@ -222,14 +228,15 @@ pub async fn lingmiao_init_rtk() -> Result<CmdResult, String> {
         .map_err(|e| e.to_string())
 }
 
-/// 步骤：LSP 环境（TypeScript LSP via npm + Python LSP via pip）
+/// 步骤：LSP 环境（TypeScript LSP via npm + Python LSP via pipx/pip）
 #[tauri::command]
 pub async fn lingmiao_init_lsp(app: tauri::AppHandle) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         let ts = run_shell("npm install -g typescript-language-server typescript");
         emit(&app, "lingmiao-init-progress", "TypeScript LSP", ts.ok,
              if ts.ok { &ts.stdout } else { &ts.stderr });
-        let py = run_shell("pip install python-lsp-server");
+        // macOS PEP 668 externally-managed 环境下 pip 直装会失败，优先 pipx，回退 pip --user
+        let py = run_shell("pipx install python-lsp-server || pip install --user python-lsp-server");
         emit(&app, "lingmiao-init-progress", "Python LSP", py.ok,
              if py.ok { &py.stdout } else { &py.stderr });
     })
