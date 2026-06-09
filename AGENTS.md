@@ -118,6 +118,7 @@ interface Task {
   claudeSessionPath?: string;
   codexSessionId?: string;
   codexSessionPath?: string;
+  useHappy?: boolean;        // 是否经 happy CLI 启动 agent
 }
 ```
 

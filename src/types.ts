@@ -80,6 +80,8 @@ export interface Task {
   additions?: number;
   /** 任务完成时计算的相对 baseBranch merge-base 的累计删除行数（仅 worktree 任务） */
   deletions?: number;
+  /** 启动时是否经 happy CLI 调用 agent（happy claude / happy codex）。缺省=不使用。 */
+  useHappy?: boolean;
 }
 
 export const PERM_LABELS: Record<PermissionMode, string> = {
@@ -186,6 +188,14 @@ export interface Skill {
   path: string;
   /** frontmatter 解析失败时的错误说明 */
   hasError?: string;
+}
+
+/** ClaudeCode 可预加载技能（来自用户级/项目级/插件缓存的 SKILL.md） */
+export interface ClaudeSkillInfo {
+  name: string;
+  slashName: string;
+  description?: string;
+  source: "user" | "project" | "plugin";
 }
 
 export type SkillInstallationHealth = "ok" | "broken" | "diverged";

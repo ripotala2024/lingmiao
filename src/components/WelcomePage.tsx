@@ -29,6 +29,7 @@ import { TimelineView } from "./TimelineView";
 import { SkillHubView } from "./skill-hub/SkillHubView";
 import { useI18n, pluralKey } from "../i18n";
 import s from "../styles";
+import appLogo from "../assets/app-logo.png";
 
 function SidebarItem({
   icon,
@@ -150,11 +151,15 @@ export function WelcomePage({
       <div style={s.welcomeMain}>
         <div style={s.sidebar}>
           <div style={s.sidebarBrand}>
-            <div style={s.sidebarBrandIcon}>
-              <span style={s.sidebarBrandBadge}>NZ</span>
+            <div style={{ ...s.sidebarBrandIcon, background: "none", padding: 0 }}>
+              <img
+                src={appLogo}
+                alt="灵妙 logo"
+                style={{ width: "100%", height: "100%", borderRadius: 12, objectFit: "cover" }}
+              />
             </div>
             <div>
-              <div style={s.sidebarBrandTitle}>Nezha</div>
+              <div style={s.sidebarBrandTitle}>灵妙</div>
               <div style={s.sidebarBrandMeta}>{t("welcome.agentWorkspace")}</div>
             </div>
           </div>

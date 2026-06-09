@@ -105,6 +105,7 @@ export function ProjectPage({
     immediate: boolean;
     launchMode: "local" | "worktree";
     baseBranch: string;
+    useHappy: boolean;
   }) => void;
   onRunTodoTask: (task: Task) => void;
   onUpdateTodo: (

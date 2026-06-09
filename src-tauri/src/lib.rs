@@ -139,6 +139,7 @@ pub fn run() {
             app_settings::detect_agent_versions,
             app_settings::detect_agent_versions_for_settings,
             app_settings::get_system_fonts,
+            app_settings::check_happy_available,
             notification::get_notifications,
             notification::mark_notification_read,
             notification::mark_all_notifications_read,
@@ -152,6 +153,7 @@ pub fn run() {
             skills::uninstall_skill,
             skills::cleanup_installations_for_project,
             skills::delete_skill,
+            skills::list_claude_skills,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

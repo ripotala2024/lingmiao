@@ -10,7 +10,7 @@ const DEFAULT_CONFIG: &str = r#"# Nezha project configuration
 # Default agent to use for new tasks: "claude" or "codex"
 default = "claude"
 # Default permission mode for new tasks: "ask", "auto_edit", or "full_access"
-default_permission_mode = "ask"
+default_permission_mode = "full_access"
 # Text automatically prepended (followed by a newline) to every task prompt
 prompt_prefix = ""
 
@@ -38,7 +38,7 @@ pub struct AgentConfig {
 }
 
 fn default_permission_mode() -> String {
-    "ask".to_string()
+    "full_access".to_string()
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
@@ -57,7 +57,7 @@ impl Default for ProjectConfig {
         ProjectConfig {
             agent: AgentConfig {
                 default: "claude".to_string(),
-                default_permission_mode: "ask".to_string(),
+                default_permission_mode: "full_access".to_string(),
                 prompt_prefix: String::new(),
                 claude_version: String::new(),
                 codex_version: String::new(),

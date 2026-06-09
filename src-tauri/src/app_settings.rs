@@ -548,3 +548,10 @@ pub async fn get_system_fonts() -> Vec<String> {
     .await
     .unwrap_or_default()
 }
+
+#[tauri::command]
+pub async fn check_happy_available() -> Result<bool, String> {
+    tokio::task::spawn_blocking(|| !crate::platform::detect_path("happy").is_empty())
+        .await
+        .map_err(|e| e.to_string())
+}

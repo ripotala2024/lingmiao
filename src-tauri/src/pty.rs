@@ -416,8 +416,11 @@ fn spawn_exit_monitor(app: AppHandle, task_id: String, project_path: String, is_
 }
 
 /// 为 Claude 命令构建 CommandBuilder，并根据 permission_mode 添加权限标志。
-fn build_claude_cmd(agent_bin: &str, permission_mode: &str) -> CommandBuilder {
+fn build_claude_cmd(agent_bin: &str, prefix_args: &[String], permission_mode: &str) -> CommandBuilder {
     let mut c = CommandBuilder::new(agent_bin);
+    for a in prefix_args {
+        c.arg(a);
+    }
     match permission_mode {
         "ask" => {
             c.arg("--permission-mode");
@@ -436,8 +439,11 @@ fn build_claude_cmd(agent_bin: &str, permission_mode: &str) -> CommandBuilder {
 }
 
 /// 为 Codex 命令构建 CommandBuilder，并根据 permission_mode 添加全局执行标志。
-fn build_codex_cmd(agent_bin: &str, permission_mode: &str) -> CommandBuilder {
+fn build_codex_cmd(agent_bin: &str, prefix_args: &[String], permission_mode: &str) -> CommandBuilder {
     let mut c = CommandBuilder::new(agent_bin);
+    for a in prefix_args {
+        c.arg(a);
+    }
     match permission_mode {
         "auto_edit" => {
             c.arg("--full-auto");
@@ -448,6 +454,24 @@ fn build_codex_cmd(agent_bin: &str, permission_mode: &str) -> CommandBuilder {
         _ => {}
     }
     c
+}
+
+/// 当启用 happy 且 happy 可用时，返回 ("happy", 需前置的 args)。
+/// 否则返回 (原 agent_bin, 空)。is_codex 决定是否前置 "codex" 子命令。
+fn resolve_happy_launch(agent_bin: &str, use_happy: bool, is_codex: bool) -> (String, Vec<String>) {
+    if !use_happy {
+        return (agent_bin.to_string(), Vec::new());
+    }
+    let happy = crate::platform::detect_path("happy");
+    if happy.is_empty() {
+        return (agent_bin.to_string(), Vec::new());
+    }
+    let prefix = if is_codex {
+        vec!["codex".to_string()]
+    } else {
+        Vec::new()
+    };
+    (happy, prefix)
 }
 
 // ── Tauri 命令 ───────────────────────────────────────────────────────────────
@@ -465,6 +489,7 @@ pub async fn run_task(
     texts: Option<Vec<String>>,
     cols: Option<u16>,
     rows: Option<u16>,
+    use_happy: Option<bool>,
     on_output: Channel<String>,
 ) -> Result<(), String> {
     task_manager.cancelled_tasks.lock().remove(&task_id);
@@ -519,15 +544,20 @@ pub async fn run_task(
     };
 
     let launch = crate::app_settings::get_agent_launch_spec(&agent);
-    let agent_bin = launch.program.clone();
     let is_codex = agent == "codex";
+    let (agent_bin, happy_prefix) =
+        resolve_happy_launch(&launch.program, use_happy.unwrap_or(false), is_codex);
 
     // 读取项目配置中已保存的 Claude 版本，用于判断是否支持 --session-id
     let saved_claude_version = config.agent.claude_version.clone();
-    let use_explicit_session =
-        !is_codex && crate::app_settings::claude_version_gte(&saved_claude_version, "2.1.87");
+    // happy 模式下不透传 --session-id（happy 自身管理会话），回退到终端输出兜底发现
+    let use_happy_flag =
+        use_happy.unwrap_or(false) && !crate::platform::detect_path("happy").is_empty();
+    let use_explicit_session = !is_codex
+        && !use_happy_flag
+        && crate::app_settings::claude_version_gte(&saved_claude_version, "2.1.87");
 
-    // 预生成 session id（仅 Claude >= 2.1.87 使用）
+    // 预生成 session id（仅 Claude >= 2.1.87 且非 happy 模式使用）
     let pre_session_id = if use_explicit_session {
         Some(uuid::Uuid::new_v4().to_string())
     } else {
@@ -535,7 +565,7 @@ pub async fn run_task(
     };
 
     let mut cmd = if is_codex {
-        let mut c = build_codex_cmd(&agent_bin, &permission_mode);
+        let mut c = build_codex_cmd(&agent_bin, &happy_prefix, &permission_mode);
         // 空 prompt 时不传 positional arg，让 CLI 进入交互式 REPL
         if !final_prompt.is_empty() {
             c.arg("--");
@@ -543,7 +573,7 @@ pub async fn run_task(
         }
         c
     } else {
-        let mut c = build_claude_cmd(&agent_bin, &permission_mode);
+        let mut c = build_claude_cmd(&agent_bin, &happy_prefix, &permission_mode);
         // Claude >= 2.1.87：通过 --session-id 指定会话，跳过 /status 发现
         if let Some(ref sid) = pre_session_id {
             c.arg("--session-id");
@@ -726,6 +756,7 @@ pub async fn resume_task(
     permission_mode: String,
     cols: Option<u16>,
     rows: Option<u16>,
+    use_happy: Option<bool>,
     on_output: Channel<String>,
 ) -> Result<(), String> {
     task_manager.cancelled_tasks.lock().remove(&task_id);
@@ -744,15 +775,17 @@ pub async fn resume_task(
         .map_err(|e| e.to_string())?;
 
     let launch = crate::app_settings::get_agent_launch_spec(&agent);
-    let agent_bin = launch.program.clone();
-    let mut cmd = if agent == "codex" {
-        let mut c = build_codex_cmd(&agent_bin, &permission_mode);
+    let is_codex = agent == "codex";
+    let (agent_bin, happy_prefix) =
+        resolve_happy_launch(&launch.program, use_happy.unwrap_or(false), is_codex);
+    let mut cmd = if is_codex {
+        let mut c = build_codex_cmd(&agent_bin, &happy_prefix, &permission_mode);
         c.arg("resume");
         c.arg(&session_id);
         c
     } else {
         // resume 时 session_id 已知，使用 --resume 标志
-        let mut c = build_claude_cmd(&agent_bin, &permission_mode);
+        let mut c = build_claude_cmd(&agent_bin, &happy_prefix, &permission_mode);
         c.arg("--resume");
         c.arg(&session_id);
         c
@@ -773,8 +806,6 @@ pub async fn resume_task(
         "task-status",
         serde_json::json!({ "task_id": task_id, "status": "running" }),
     );
-
-    let is_codex = agent == "codex";
 
     // resume 时 session_id 已知，直接查找文件并开始监视
     spawn_resume_session_watcher(

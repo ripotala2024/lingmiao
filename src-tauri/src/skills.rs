@@ -411,6 +411,130 @@ fn scan_skills_in(hub_path: &Path) -> Vec<Skill> {
     skills
 }
 
+// ── Claude Code skill discovery ──────────────────────────────────────────────
+
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct ClaudeSkillInfo {
+    /// SKILL 目录名
+    pub name: String,
+    /// 注入 prompt 用的斜杠调用名，如 "/foo" 或 "/plugin:foo"
+    #[serde(rename = "slashName")]
+    pub slash_name: String,
+    /// frontmatter 的 description（可空）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// 来源："user" | "project" | "plugin"
+    pub source: String,
+}
+
+/// 扫描 <base>/skills 下一层目录，每个含 SKILL.md 的目录产出一个 skill。
+/// slash_prefix 为命名空间前缀（插件为 "<plugin>:"，用户/项目为空）。
+fn scan_skill_dir(skills_root: &Path, source: &str, slash_prefix: &str, out: &mut Vec<ClaudeSkillInfo>) {
+    let Ok(entries) = fs::read_dir(skills_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        let name = match path.file_name().and_then(|s| s.to_str()) {
+            Some(n) if !n.starts_with('.') => n.to_string(),
+            _ => continue,
+        };
+        if !path.join("SKILL.md").is_file() {
+            continue;
+        }
+        let parsed = parse_skill_entry(&path, &name);
+        out.push(ClaudeSkillInfo {
+            slash_name: format!("/{}{}", slash_prefix, name),
+            name,
+            description: parsed.description,
+            source: source.to_string(),
+        });
+    }
+}
+
+/// 扫描三类来源：用户级、项目级、插件缓存。
+fn scan_claude_skills(project_path: &Path) -> Vec<ClaudeSkillInfo> {
+    let mut out: Vec<ClaudeSkillInfo> = Vec::new();
+    let home = match crate::platform::home_dir() {
+        Some(h) => h,
+        None => return out,
+    };
+
+    // 用户级：~/.claude/skills/<name>
+    scan_skill_dir(&home.join(".claude").join("skills"), "user", "", &mut out);
+
+    // 项目级：<project>/.claude/skills/<name>
+    scan_skill_dir(&project_path.join(".claude").join("skills"), "project", "", &mut out);
+
+    // 插件缓存：~/.claude/plugins/cache/<owner>/<plugin>/.../skills/<name>
+    // 遍历 cache/<owner>/<plugin>，在其下任意层级查找名为 "skills" 的目录。
+    let cache_root = home.join(".claude").join("plugins").join("cache");
+    if let Ok(owners) = fs::read_dir(&cache_root) {
+        for owner in owners.flatten() {
+            if !owner.path().is_dir() {
+                continue;
+            }
+            if let Ok(plugins) = fs::read_dir(owner.path()) {
+                for plugin in plugins.flatten() {
+                    let plugin_path = plugin.path();
+                    if !plugin_path.is_dir() {
+                        continue;
+                    }
+                    let plugin_name = match plugin_path.file_name().and_then(|s| s.to_str()) {
+                        Some(n) => n.to_string(),
+                        None => continue,
+                    };
+                    // 在 plugin 目录下（含带版本号的子目录）查找 skills 目录
+                    for skills_dir in find_skills_dirs(&plugin_path, 0) {
+                        scan_skill_dir(
+                            &skills_dir,
+                            "plugin",
+                            &format!("{}:", plugin_name),
+                            &mut out,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    out.sort_by(|a, b| a.slash_name.to_lowercase().cmp(&b.slash_name.to_lowercase()));
+    out.dedup_by(|a, b| a.slash_name == b.slash_name);
+    out
+}
+
+/// 在 dir 下有限深度查找名为 "skills" 的子目录（覆盖 cache/<owner>/<plugin>/<ver>/skills）。
+fn find_skills_dirs(dir: &Path, depth: usize) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    if depth > 2 {
+        return found;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        match path.file_name().and_then(|s| s.to_str()) {
+            Some("skills") => found.push(path),
+            Some(_) => found.extend(find_skills_dirs(&path, depth + 1)),
+            None => {}
+        }
+    }
+    found
+}
+
 // ── Symlink helpers ──────────────────────────────────────────────────────────
 
 #[cfg(unix)]
@@ -591,6 +715,13 @@ pub async fn list_skills() -> Result<Vec<Skill>, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn list_claude_skills(project_path: String) -> Result<Vec<ClaudeSkillInfo>, String> {
+    tokio::task::spawn_blocking(move || scan_claude_skills(Path::new(&project_path)))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
