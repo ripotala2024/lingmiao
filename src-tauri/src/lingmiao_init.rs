@@ -10,7 +10,7 @@ pub const MARKETPLACES: &[(&str, &str)] = &[
     ("ui-ux-pro-max-skill", "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill.git"),
     ("thedotmack", "https://github.com/thedotmack/claude-mem.git"),
     ("openai-codex", "https://github.com/openai/codex-plugin-cc.git"),
-    ("claude-hud", "jarrodwatts/claude-hud"),
+    ("claude-hud", "jarrodwatts/claude-hud"), // owner/repo 简写，claude CLI 等价于完整 GitHub URL
 ];
 
 pub const INSTALL_PLUGINS: &[&str] = &[
@@ -41,7 +41,8 @@ pub struct CmdResult {
     pub stderr: String,
 }
 
-/// 在登录 shell 环境下同步执行一条命令，返回结果（不抛错，由调用方判断 ok）
+/// 同步执行一条命令：用 sh -c（Windows 用 cmd /C），PATH 注入登录 shell 路径以复用工具链。不抛错，由调用方判断 ok。
+/// ⚠️ 阻塞调用：在 Tauri async 命令中必须经 tokio::task::spawn_blocking 包裹。
 fn run_shell(cmd_line: &str) -> CmdResult {
     let shell = if cfg!(windows) { "cmd" } else { "sh" };
     let flag = if cfg!(windows) { "/C" } else { "-c" };
