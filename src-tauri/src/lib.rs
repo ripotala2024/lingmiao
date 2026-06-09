@@ -9,6 +9,7 @@ mod agent_assist;
 mod analytics;
 mod app_settings;
 mod config;
+mod dev_tools;
 mod fs;
 mod git;
 mod notification;
@@ -154,6 +155,8 @@ pub fn run() {
             skills::cleanup_installations_for_project,
             skills::delete_skill,
             skills::list_claude_skills,
+            dev_tools::ensure_acemcp_running,
+            dev_tools::ensure_claude_mem_running,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
