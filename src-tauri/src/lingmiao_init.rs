@@ -89,32 +89,35 @@ pub async fn lingmiao_marketplace_list() -> Result<CmdResult, String> {
         .map_err(|e| e.to_string())
 }
 
+/// 同步全部市场与插件的内部实现（抽出以降低命令体嵌套深度）。
+fn sync_marketplaces_inner(app: &tauri::AppHandle) {
+    for (name, url) in MARKETPLACES {
+        // add 已存在会失败，紧接着 update 兜底
+        let add = run_shell(&format!("claude plugin marketplace add {url}"));
+        let upd = run_shell(&format!("claude plugin marketplace update {name}"));
+        let ok = upd.ok || add.ok;
+        let detail = if upd.ok { &upd.stdout } else { &upd.stderr };
+        emit(app, "lingmiao-market-progress", &format!("市场 {name}"), ok, detail);
+    }
+    for plugin in INSTALL_PLUGINS {
+        let r = run_shell(&format!("claude plugin install {plugin}"));
+        let detail = if r.ok { &r.stdout } else { &r.stderr };
+        emit(app, "lingmiao-market-progress", &format!("安装 {plugin}"), r.ok, detail);
+    }
+    for plugin in DISABLE_PLUGINS {
+        let r = run_shell(&format!("claude plugin disable {plugin}"));
+        let detail = if r.ok { &r.stdout } else { &r.stderr };
+        emit(app, "lingmiao-market-progress", &format!("禁用 {plugin}"), r.ok, detail);
+    }
+    emit(app, "lingmiao-market-progress", "完成", true, "全部市场与插件同步结束");
+}
+
 /// 添加/更新全部市场 + 安装默认插件 + 禁用清单。进度事件名 "lingmiao-market-progress"
 #[tauri::command]
 pub async fn lingmiao_sync_marketplaces(app: tauri::AppHandle) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || {
-        for (name, url) in MARKETPLACES {
-            // add 已存在会失败，紧接着 update 兜底
-            let add = run_shell(&format!("claude plugin marketplace add {url}"));
-            let upd = run_shell(&format!("claude plugin marketplace update {name}"));
-            let ok = upd.ok || add.ok;
-            let detail = if upd.ok { &upd.stdout } else { &upd.stderr };
-            emit(&app, "lingmiao-market-progress", &format!("市场 {name}"), ok, detail);
-        }
-        for plugin in INSTALL_PLUGINS {
-            let r = run_shell(&format!("claude plugin install {plugin}"));
-            let detail = if r.ok { &r.stdout } else { &r.stderr };
-            emit(&app, "lingmiao-market-progress", &format!("安装 {plugin}"), r.ok, detail);
-        }
-        for plugin in DISABLE_PLUGINS {
-            let r = run_shell(&format!("claude plugin disable {plugin}"));
-            let detail = if r.ok { &r.stdout } else { &r.stderr };
-            emit(&app, "lingmiao-market-progress", &format!("禁用 {plugin}"), r.ok, detail);
-        }
-        emit(&app, "lingmiao-market-progress", "完成", true, "全部市场与插件同步结束");
-    })
-    .await
-    .map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || sync_marketplaces_inner(&app))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize)]
@@ -130,6 +133,9 @@ pub async fn lingmiao_plugin_action(req: PluginAction) -> Result<CmdResult, Stri
     let allowed = ["install", "uninstall", "enable", "disable"];
     if !allowed.contains(&req.action.as_str()) {
         return Err(format!("不支持的操作: {}", req.action));
+    }
+    if req.plugin.is_empty() {
+        return Err("插件名不能为空".to_string());
     }
     // plugin 名只允许 [A-Za-z0-9._@-]，防命令注入
     if !req.plugin.chars().all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c)) {
