@@ -8,6 +8,7 @@ use usage::CodexRpcClient;
 mod agent_assist;
 mod analytics;
 mod app_settings;
+mod common_config;
 mod config;
 mod fs;
 mod git;
