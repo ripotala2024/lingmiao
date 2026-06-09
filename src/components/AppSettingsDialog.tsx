@@ -7,6 +7,8 @@ import {
   Settings as SettingsIcon,
   Type,
   Blocks,
+  Boxes,
+  Store,
 } from "lucide-react";
 import type {
   ThemeMode,
@@ -26,6 +28,8 @@ import { ShortcutsPanel } from "./app-settings/ShortcutsPanel";
 import { ThemePanel } from "./app-settings/ThemePanel";
 import { FontPanel } from "./app-settings/FontPanel";
 import { SkillsPanel } from "./app-settings/SkillsPanel";
+import { LingmiaoInitPanel } from "./app-settings/LingmiaoInitPanel";
+import { LingmiaoMarketplacePanel } from "./app-settings/LingmiaoMarketplacePanel";
 import { getAgentSettingsFilePath } from "./app-settings/shared";
 import type { AgentKey, AppSettingsNavItem, NavKey, NavSection } from "./app-settings/types";
 
@@ -51,14 +55,17 @@ const NAV_ITEMS: AppSettingsNavItem[] = [
     filePath: getAgentSettingsFilePath("codex"),
     lang: "toml",
   },
+  { key: "lingmiao-init", labelKey: "appSettings.lingmiao.init", section: "lingmiao", icon: Boxes },
+  { key: "lingmiao-market", labelKey: "appSettings.lingmiao.market", section: "lingmiao", icon: Store },
   { key: "about", labelKey: "appSettings.about", section: "about", icon: Info },
 ];
 
-const SECTION_ORDER: NavSection[] = ["application", "agents", "about"];
+const SECTION_ORDER: NavSection[] = ["application", "agents", "lingmiao", "about"];
 
 const SECTION_LABEL_KEY: Record<NavSection, string> = {
   application: "appSettings.section.application",
   agents: "appSettings.section.agents",
+  lingmiao: "appSettings.section.lingmiao",
   about: "appSettings.section.about",
 };
 
@@ -194,6 +201,10 @@ export function AppSettingsDialog({
             <ShortcutsPanel key="shortcuts" />
           ) : activeNav === "skills" ? (
             <SkillsPanel key="skills" />
+          ) : activeNav === "lingmiao-init" ? (
+            <LingmiaoInitPanel key="lingmiao-init" />
+          ) : activeNav === "lingmiao-market" ? (
+            <LingmiaoMarketplacePanel key="lingmiao-market" />
           ) : activeNav === "about" ? (
             <AboutPanel key="about" />
           ) : (
