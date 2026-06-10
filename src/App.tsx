@@ -137,7 +137,7 @@ function getSystemPrefersDark() {
 }
 
 function getInitialThemeMode(): ThemeMode {
-  const stored = localStorage.getItem("nezha:theme");
+  const stored = localStorage.getItem("lingmiao:theme");
   return stored === "dark" || stored === "light" || stored === "system" || stored === "eyecare"
     ? stored
     : "system";
@@ -149,14 +149,14 @@ function resolveThemeVariant(mode: ThemeMode, systemPrefersDark: boolean): Theme
 }
 
 function getInitialTerminalFontSize(): TerminalFontSize {
-  const stored = localStorage.getItem("nezha:terminalFontSize");
+  const stored = localStorage.getItem("lingmiao:terminalFontSize");
   if (stored == null) return DEFAULT_TERMINAL_FONT_SIZE;
   const parsed = Number(stored);
   return Number.isFinite(parsed) ? clampTerminalFontSize(parsed) : DEFAULT_TERMINAL_FONT_SIZE;
 }
 
 function getInitialTaskDisplayWindow(): TaskDisplayWindow {
-  const stored = localStorage.getItem("nezha:taskDisplayWindow");
+  const stored = localStorage.getItem("lingmiao:taskDisplayWindow");
   return stored == null ? DEFAULT_TASK_DISPLAY_WINDOW : normalizeTaskDisplayWindow(stored);
 }
 
@@ -179,10 +179,10 @@ function App() {
     getInitialTaskDisplayWindow,
   );
   const [uiFontFamily, setUiFontFamily] = useState<FontFamily>(() =>
-    getInitialFontFamily("nezha:uiFontFamily", DEFAULT_UI_FONT),
+    getInitialFontFamily("lingmiao:uiFontFamily", DEFAULT_UI_FONT),
   );
   const [monoFontFamily, setMonoFontFamily] = useState<FontFamily>(() =>
-    getInitialFontFamily("nezha:monoFontFamily", DEFAULT_MONO_FONT),
+    getInitialFontFamily("lingmiao:monoFontFamily", DEFAULT_MONO_FONT),
   );
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -260,7 +260,7 @@ function App() {
     const root = document.documentElement;
     root.classList.toggle("dark", themeVariant === "dark");
     root.classList.toggle("eyecare", themeVariant === "eyecare");
-    localStorage.setItem("nezha:theme", themeMode);
+    localStorage.setItem("lingmiao:theme", themeMode);
   }, [themeVariant, themeMode]);
 
   useEffect(() => {
@@ -274,22 +274,22 @@ function App() {
   }, [themeMode]);
 
   useEffect(() => {
-    localStorage.setItem("nezha:terminalFontSize", String(terminalFontSize));
+    localStorage.setItem("lingmiao:terminalFontSize", String(terminalFontSize));
   }, [terminalFontSize]);
 
   useEffect(() => {
-    localStorage.setItem("nezha:taskDisplayWindow", String(taskDisplayWindow));
+    localStorage.setItem("lingmiao:taskDisplayWindow", String(taskDisplayWindow));
   }, [taskDisplayWindow]);
 
   useEffect(() => {
     const value = uiFontFamily.trim() || DEFAULT_UI_FONT;
-    localStorage.setItem("nezha:uiFontFamily", value);
+    localStorage.setItem("lingmiao:uiFontFamily", value);
     document.documentElement.style.setProperty("--font-ui", value);
   }, [uiFontFamily]);
 
   useEffect(() => {
     const value = monoFontFamily.trim() || DEFAULT_MONO_FONT;
-    localStorage.setItem("nezha:monoFontFamily", value);
+    localStorage.setItem("lingmiao:monoFontFamily", value);
     document.documentElement.style.setProperty("--font-mono", value);
   }, [monoFontFamily]);
 
@@ -307,7 +307,7 @@ function App() {
 
   useEffect(() => {
     async function init() {
-      // Load projects from ~/.nezha/projects.json
+      // Load projects from ~/.lingmiao/projects.json
       const loadedProjects = await invoke<Project[]>("load_projects");
       setProjects(loadedProjects);
 

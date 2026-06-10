@@ -1049,7 +1049,7 @@ mod tests {
     fn test_find_orphan_version_dirs() {
         use std::fs;
         // 构造临时缓存树：cache/{market}/{plugin}/{version}/[.orphaned_at]
-        let root = std::env::temp_dir().join(format!("nezha_orphan_test_{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("lingmiao_orphan_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let mk = |market: &str, plugin: &str, version: &str, orphan: bool| {
             let dir = root.join(market).join(plugin).join(version);
@@ -1092,7 +1092,7 @@ mod tests {
     #[test]
     fn test_find_orphan_version_dirs_missing_root() {
         // 缓存根不存在时返回空，不 panic
-        let nope = std::env::temp_dir().join("nezha_no_such_cache_xyz_123");
+        let nope = std::env::temp_dir().join("lingmiao_no_such_cache_xyz_123");
         let _ = std::fs::remove_dir_all(&nope);
         assert!(super::find_orphan_version_dirs(&nope).is_empty());
     }

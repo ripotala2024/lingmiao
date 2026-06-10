@@ -1,9 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "灵妙",
-  "mainBinaryName": "nezha",
+  "mainBinaryName": "lingmiao",
   "version": "0.3.8",
-  "identifier": "com.hanshutx.nezha",
+  "identifier": "com.lingmiaoai.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",

@@ -32,7 +32,7 @@ import claudeGif from "../assets/gif/claude.gif";
 import codexGif from "../assets/gif/codex.gif";
 import s from "../styles";
 
-// happy「同步到移动端」暂时默认隐藏：happy 包装层下 nezha 无法可靠捕获 claude
+// happy「同步到移动端」暂时默认隐藏：happy 包装层下 lingmiao 无法可靠捕获 claude
 // 真实 session id（/status 注入被拦截），导致任务完成后无法点开会话、happy 侧也恢复不了。
 // 待该集成修复后将此开关恢复为 true。
 const HAPPY_SYNC_ENABLED = false;
@@ -194,8 +194,8 @@ export function NewTaskView({
     }
 
     loadSendShortcut();
-    window.addEventListener("nezha:app-settings-changed", loadSendShortcut);
-    return () => window.removeEventListener("nezha:app-settings-changed", loadSendShortcut);
+    window.addEventListener("lingmiao:app-settings-changed", loadSendShortcut);
+    return () => window.removeEventListener("lingmiao:app-settings-changed", loadSendShortcut);
   }, []);
 
   useEffect(() => {

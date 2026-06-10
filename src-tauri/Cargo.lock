@@ -2319,6 +2319,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "lingmiao"
+version = "0.3.8"
+dependencies = [
+ "aes-gcm",
+ "base64 0.22.1",
+ "chrono",
+ "flate2",
+ "font-kit",
+ "hmac",
+ "libc",
+ "notify",
+ "once_cell",
+ "parking_lot",
+ "pbkdf2",
+ "portable-pty",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tokio",
+ "toml 0.8.2",
+ "trash",
+ "uuid",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2518,36 +2548,6 @@ name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
-
-[[package]]
-name = "nezha"
-version = "0.3.8"
-dependencies = [
- "aes-gcm",
- "base64 0.22.1",
- "chrono",
- "flate2",
- "font-kit",
- "hmac",
- "libc",
- "notify",
- "once_cell",
- "parking_lot",
- "pbkdf2",
- "portable-pty",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tokio",
- "toml 0.8.2",
- "trash",
- "uuid",
-]
 
 [[package]]
 name = "nix"

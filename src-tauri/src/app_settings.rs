@@ -92,13 +92,8 @@ fn settings_lock() -> &'static Mutex<()> {
     SETTINGS_LOCK.get_or_init(|| Mutex::new(()))
 }
 
-fn nezha_dir() -> Result<PathBuf, String> {
-    let home = crate::platform::home_dir().ok_or_else(|| "Cannot find home directory".to_string())?;
-    Ok(home.join(".nezha"))
-}
-
 fn settings_path() -> Result<PathBuf, String> {
-    Ok(nezha_dir()?.join("settings.json"))
+    Ok(crate::storage::lingmiao_dir()?.join("settings.json"))
 }
 
 fn detect_path(binary: &str) -> String {
@@ -321,7 +316,7 @@ fn load_settings_unlocked() -> AppSettings {
             codex_path: detect_path("codex"),
             send_shortcut: default_send_shortcut(),
         });
-        if let Ok(dir) = nezha_dir() {
+        if let Ok(dir) = crate::storage::lingmiao_dir() {
             let _ = fs::create_dir_all(&dir);
         }
         if let Ok(raw) = serde_json::to_string_pretty(&settings) {
@@ -364,7 +359,7 @@ pub async fn load_app_settings() -> Result<AppSettings, String> {
 pub fn save_app_settings(settings: AppSettings) -> Result<(), String> {
     {
         let _guard = settings_lock().lock();
-        let dir = nezha_dir()?;
+        let dir = crate::storage::lingmiao_dir()?;
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = settings_path()?;
         let normalized = normalize_settings(settings);
@@ -383,7 +378,7 @@ pub async fn save_agent_paths(claude_path: String, codex_path: String) -> Result
         settings.claude_path = claude_path;
         settings.codex_path = codex_path;
 
-        let dir = nezha_dir()?;
+        let dir = crate::storage::lingmiao_dir()?;
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = settings_path()?;
         let normalized = normalize_settings(settings);
@@ -404,7 +399,7 @@ pub async fn save_send_shortcut(send_shortcut: String) -> Result<AppSettings, St
         let mut settings = load_settings_unlocked();
         settings.send_shortcut = normalize_send_shortcut(send_shortcut);
 
-        let dir = nezha_dir()?;
+        let dir = crate::storage::lingmiao_dir()?;
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = settings_path()?;
         let normalized = normalize_settings(settings);

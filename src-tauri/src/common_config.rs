@@ -31,17 +31,12 @@ pub struct LingmiaoCredentials {
     pub git_token: String,
 }
 
-fn nezha_dir() -> Result<PathBuf, String> {
-    let home = crate::platform::home_dir().ok_or_else(|| "找不到用户目录".to_string())?;
-    Ok(home.join(".nezha"))
-}
-
 fn credentials_path() -> Result<PathBuf, String> {
-    Ok(nezha_dir()?.join("lingmiao.json"))
+    Ok(crate::storage::lingmiao_dir()?.join("lingmiao.json"))
 }
 
 fn common_configs_cache_path() -> Result<PathBuf, String> {
-    Ok(nezha_dir()?.join("common_configs.json"))
+    Ok(crate::storage::lingmiao_dir()?.join("common_configs.json"))
 }
 
 fn derive_key(serial: &str) -> [u8; KEY_LENGTH] {
@@ -81,7 +76,7 @@ pub fn decrypt_and_decompress(enc: &[u8], serial: &str) -> Result<Vec<u8>, Strin
 #[tauri::command]
 pub async fn save_lingmiao_credentials(api_key: String, serial: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
-        let dir = nezha_dir()?;
+        let dir = crate::storage::lingmiao_dir()?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = credentials_path()?;
         // 保留已有 git_token，仅更新 api_key/serial
@@ -120,7 +115,7 @@ pub async fn load_lingmiao_credentials() -> Result<LingmiaoCredentials, String> 
 #[tauri::command]
 pub async fn save_lingmiao_git_token(git_token: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
-        let dir = nezha_dir()?;
+        let dir = crate::storage::lingmiao_dir()?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = credentials_path()?;
         let mut creds: LingmiaoCredentials = if path.exists() {

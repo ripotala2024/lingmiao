@@ -21,7 +21,7 @@ const PTY_EMIT_CHANNEL_CAPACITY: usize = 32;
 
 fn task_attachments_dir(project_path: &str, task_id: &str) -> std::path::PathBuf {
     Path::new(project_path)
-        .join(".nezha")
+        .join(".lingmiao")
         .join("attachments")
         .join(task_id)
 }
@@ -507,10 +507,10 @@ pub async fn run_task(
         })
         .map_err(|e| e.to_string())?;
 
-    // 将图片保存至 .nezha/attachments/ 并获取文件路径
+    // 将图片保存至 .lingmiao/attachments/ 并获取文件路径
     let image_paths = save_task_images(&project_path, &task_id, &images.unwrap_or_default())?;
 
-    // 将文本附件保存至 .nezha/attachments/ 并获取文件路径
+    // 将文本附件保存至 .lingmiao/attachments/ 并获取文件路径
     // 用 spawn_blocking 把同步文件 I/O 移出 Tokio runtime（AGENTS.md 要求）
     let text_paths = {
         let project_path = project_path.clone();

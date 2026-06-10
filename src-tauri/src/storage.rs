@@ -69,13 +69,13 @@ pub struct Task {
 
 // ── Path helpers ─────────────────────────────────────────────────────────────
 
-pub(crate) fn nezha_dir() -> Result<PathBuf, String> {
+pub(crate) fn lingmiao_dir() -> Result<PathBuf, String> {
     let home = crate::platform::home_dir().ok_or_else(|| "Cannot find home directory".to_string())?;
-    Ok(home.join(".nezha"))
+    Ok(home.join(".lingmiao"))
 }
 
 fn projects_path() -> Result<PathBuf, String> {
-    Ok(nezha_dir()?.join("projects.json"))
+    Ok(lingmiao_dir()?.join("projects.json"))
 }
 
 fn tasks_path(project_id: &str) -> Result<PathBuf, String> {
@@ -83,11 +83,85 @@ fn tasks_path(project_id: &str) -> Result<PathBuf, String> {
 }
 
 fn project_dir(project_id: &str) -> Result<PathBuf, String> {
-    Ok(nezha_dir()?.join("projects").join(project_id))
+    Ok(lingmiao_dir()?.join("projects").join(project_id))
 }
 
-pub(crate) fn ensure_nezha_dirs() -> Result<(), String> {
-    fs::create_dir_all(nezha_dir()?).map_err(|e| e.to_string())
+pub(crate) fn ensure_lingmiao_dirs() -> Result<(), String> {
+    fs::create_dir_all(lingmiao_dir()?).map_err(|e| e.to_string())
+}
+
+/// 启动时一次性把 `~/.nezha` 迁移到 `~/.lingmiao`（单向、幂等、原子）。
+/// 用真实 home 调用；测试走 `migrate_legacy_global_dir_at`。
+pub(crate) fn migrate_legacy_global_dir() -> Result<(), String> {
+    let home = crate::platform::home_dir().ok_or_else(|| "Cannot find home directory".to_string())?;
+    migrate_legacy_global_dir_at(&home)
+}
+
+fn migrate_legacy_global_dir_at(home: &Path) -> Result<(), String> {
+    let new_dir = home.join(".lingmiao");
+    let legacy = home.join(".nezha");
+    if !legacy.exists() {
+        return Ok(()); // 全新用户，或已迁移完毕
+    }
+    if !new_dir.exists() {
+        // 目标不存在：整体 rename（最快路径），跨盘失败降级复制并保留源
+        return match fs::rename(&legacy, &new_dir) {
+            Ok(()) => Ok(()),
+            Err(rename_err) => {
+                copy_dir_recursive(&legacy, &new_dir)
+                    .map_err(|e| format!("迁移 .nezha 失败（rename: {rename_err}; copy: {e}）"))?;
+                eprintln!("[migrate] rename 失败已降级为复制，保留旧目录 {legacy:?}");
+                Ok(())
+            }
+        };
+    }
+    // 目标已存在（如插件预创建的 ~/.lingmiao）：逐条合并，目标已有的保留不覆盖，
+    // 缺失的（projects.json 等老数据）从 legacy 补入，否则老用户升级后项目永远为空。
+    merge_dir_into(&legacy, &new_dir)
+        .map_err(|e| format!("合并 .nezha → .lingmiao 失败: {e}"))?;
+    // 合并后 legacy 中未冲突的条目已移走；尝试删除已空的旧目录（非空则保留供人工核对）。
+    let _ = fs::remove_dir(&legacy);
+    Ok(())
+}
+
+/// 把 `src` 合并进 `dst`：`dst` 已有的同名条目保留不覆盖，`dst` 缺失的从 `src` 移入；
+/// 目录冲突则递归合并。同盘走 rename，跨盘降级复制。文件冲突保留 `dst`。
+pub(crate) fn merge_dir_into(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if to.exists() {
+            // 目标已有同名：仅当两侧都是目录时递归合并，否则保留 dst（不覆盖用户数据）
+            if entry.file_type()?.is_dir() && to.is_dir() {
+                merge_dir_into(&from, &to)?;
+            }
+        } else if fs::rename(&from, &to).is_err() {
+            // 跨盘 rename 失败：降级复制
+            if entry.file_type()?.is_dir() {
+                copy_dir_recursive(&from, &to)?;
+            } else {
+                fs::copy(&from, &to)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_recursive(&from, &to)?;
+        } else {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
 }
 
 fn ensure_project_dir(project_id: &str) -> Result<(), String> {
@@ -108,7 +182,7 @@ pub fn load_projects() -> Result<Vec<Project>, String> {
 
 #[tauri::command]
 pub fn save_projects(projects: Vec<Project>) -> Result<(), String> {
-    ensure_nezha_dirs()?;
+    ensure_lingmiao_dirs()?;
     let raw = serde_json::to_string_pretty(&projects).map_err(|e| e.to_string())?;
     atomic_write(&projects_path()?, &raw)
 }
@@ -155,4 +229,91 @@ pub fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
     let tmp = path.with_file_name(format!(".{file_name}.{uid}.tmp"));
     fs::write(&tmp, content).map_err(|e| e.to_string())?;
     fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+    use std::fs;
+
+    fn unique_tmp(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("lingmiao_mig_{}_{}", tag, std::process::id()))
+    }
+
+    #[test]
+    fn migrates_when_only_legacy_exists() {
+        let home = unique_tmp("legacy_only");
+        let _ = fs::remove_dir_all(&home);
+        let legacy = home.join(".nezha");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("projects.json"), b"[]").unwrap();
+
+        migrate_legacy_global_dir_at(&home).unwrap();
+
+        assert!(!legacy.exists(), "legacy dir should be gone after rename");
+        let new = home.join(".lingmiao");
+        assert!(new.join("projects.json").exists(), "content must survive");
+        fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn merges_into_existing_without_overwriting() {
+        // 目标已存在（如插件预创建）：缺失的老数据补入，已有的保留不覆盖
+        let home = unique_tmp("merge");
+        let _ = fs::remove_dir_all(&home);
+        let legacy = home.join(".nezha");
+        let new = home.join(".lingmiao");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        // legacy 独有：老项目数据，应被补入
+        fs::write(legacy.join("projects.json"), b"[{\"id\":\"p1\"}]").unwrap();
+        // 两侧同名文件：dst 应保留自己的版本
+        fs::write(legacy.join("settings.json"), b"OLD").unwrap();
+        fs::write(new.join("settings.json"), b"NEW").unwrap();
+        // dst 独有：插件数据，应保留
+        fs::create_dir_all(new.join("bin")).unwrap();
+        fs::write(new.join("bin").join("tool"), b"x").unwrap();
+
+        migrate_legacy_global_dir_at(&home).unwrap();
+
+        // 老数据补入
+        assert_eq!(fs::read(new.join("projects.json")).unwrap(), b"[{\"id\":\"p1\"}]");
+        // 冲突文件保留 dst
+        assert_eq!(fs::read(new.join("settings.json")).unwrap(), b"NEW");
+        // 插件数据保留
+        assert!(new.join("bin").join("tool").exists());
+        fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn merges_nested_dirs_recursively() {
+        let home = unique_tmp("merge_nested");
+        let _ = fs::remove_dir_all(&home);
+        let legacy = home.join(".nezha");
+        let new = home.join(".lingmiao");
+        // 两侧都有 projects/ 目录，各含不同项目，应合并
+        fs::create_dir_all(legacy.join("projects").join("a")).unwrap();
+        fs::write(legacy.join("projects").join("a").join("tasks.json"), b"A").unwrap();
+        fs::create_dir_all(new.join("projects").join("b")).unwrap();
+        fs::write(new.join("projects").join("b").join("tasks.json"), b"B").unwrap();
+
+        migrate_legacy_global_dir_at(&home).unwrap();
+
+        assert!(new.join("projects").join("a").join("tasks.json").exists());
+        assert!(new.join("projects").join("b").join("tasks.json").exists());
+        fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn noop_when_neither_exists() {
+        let home = unique_tmp("neither");
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+
+        migrate_legacy_global_dir_at(&home).unwrap();
+
+        assert!(!home.join(".lingmiao").exists());
+        assert!(!home.join(".nezha").exists());
+        fs::remove_dir_all(&home).ok();
+    }
 }
