@@ -166,6 +166,7 @@ pub fn run() {
             lingmiao_init::lingmiao_init_step_detail,
             lingmiao_init::lingmiao_marketplace_update,
             lingmiao_init::lingmiao_init_cleanup_git,
+            lingmiao_init::lingmiao_init_claude,
             lingmiao_init::lingmiao_init_npm_packages,
             lingmiao_init::lingmiao_init_agent_browser,
             lingmiao_init::lingmiao_init_rtk,

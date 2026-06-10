@@ -29,7 +29,7 @@ pub const INSTALL_PLUGINS: &[&str] = &[
 pub const DISABLE_PLUGINS: &[&str] = &["example-skills@anthropic-agent-skills"];
 
 pub const NPM_PACKAGES: &[&str] = &[
-    "@anthropic-ai/claude-code",
+    // 注：@anthropic-ai/claude-code 不再走 npm，改由 lingmiao_init_claude 走官方原生安装脚本
     "@openai/codex",
     "happy",
     "acemcp-node",
@@ -42,15 +42,36 @@ pub struct CmdResult {
     pub stderr: String,
 }
 
-/// 同步执行一条命令：用 sh -c（Windows 用 cmd /C），PATH 注入登录 shell 路径以复用工具链。不抛错，由调用方判断 ok。
+/// shell 选择：Default = sh -c / cmd /C；PowerShell = Windows 上 powershell（用于 `irm | iex` 等
+/// cmd 无法解析的安装脚本），非 Windows 上无 PowerShell 需求统一回退 sh -c。
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum ShellKind {
+    Default,
+    PowerShell,
+}
+
+/// 返回 (程序名, 前置参数)。运行时按平台分叉，故两平台分支都参与编译、可被测试覆盖。
+fn shell_program_args(kind: ShellKind) -> (&'static str, &'static [&'static str]) {
+    if cfg!(windows) {
+        match kind {
+            ShellKind::PowerShell => ("powershell", &["-NoProfile", "-Command"]),
+            ShellKind::Default => ("cmd", &["/C"]),
+        }
+    } else {
+        ("sh", &["-c"])
+    }
+}
+
+/// 同步执行一条命令，可指定 shell 类型。PATH 注入登录 shell 路径以复用工具链。不抛错，由调用方判断 ok。
 /// ⚠️ 阻塞调用：在 Tauri async 命令中必须经 tokio::task::spawn_blocking 包裹。
-fn run_shell(cmd_line: &str) -> CmdResult {
-    let shell = if cfg!(windows) { "cmd" } else { "sh" };
-    let flag = if cfg!(windows) { "/C" } else { "-c" };
-    let mut cmd = Command::new(shell);
+fn run_shell_with(cmd_line: &str, kind: ShellKind) -> CmdResult {
+    let (program, pre_args) = shell_program_args(kind);
+    let mut cmd = Command::new(program);
     crate::subprocess::configure_background_command(&mut cmd);
-    cmd.arg(flag)
-        .arg(cmd_line)
+    for arg in pre_args {
+        cmd.arg(arg);
+    }
+    cmd.arg(cmd_line)
         .env("PATH", crate::app_settings::get_login_shell_path())
         .stdin(Stdio::null());
     match cmd.output() {
@@ -61,6 +82,61 @@ fn run_shell(cmd_line: &str) -> CmdResult {
         },
         Err(e) => CmdResult { ok: false, stdout: String::new(), stderr: e.to_string() },
     }
+}
+
+/// 默认 shell（sh -c / cmd /C）执行。
+fn run_shell(cmd_line: &str) -> CmdResult {
+    run_shell_with(cmd_line, ShellKind::Default)
+}
+
+// ─── 平台/命令决策纯函数（无副作用，便于单测两平台分支）─────────────────────────
+
+/// git 残留清理步骤的展示命令（实际执行走 Rust fs::remove_*，此处仅供详情页展示）。
+pub(crate) fn git_cleanup_items(is_windows: bool) -> Vec<StepItem> {
+    let it = |name: &str, command: &str| StepItem { name: name.into(), command: command.into() };
+    if is_windows {
+        vec![
+            it("%USERPROFILE%\\.claude\\.git", "rmdir /s /q %USERPROFILE%\\.claude\\.git"),
+            it("%USERPROFILE%\\.claude\\.gitignore", "del %USERPROFILE%\\.claude\\.gitignore"),
+        ]
+    } else {
+        vec![
+            it("~/.claude/.git", "rm -rf ~/.claude/.git"),
+            it("~/.claude/.gitignore", "rm -f ~/.claude/.gitignore"),
+        ]
+    }
+}
+
+/// RTK 安装命令：依赖 sh（curl 管道到 sh）。无 sh（典型为未装 Git Bash 的 Windows）时返回错误提示。
+pub(crate) fn rtk_command(has_sh: bool) -> Result<String, String> {
+    if has_sh {
+        Ok(format!("curl -fsSL {RTK_INSTALL_SCRIPT_URL} | sh"))
+    } else {
+        Err("未检测到 sh：Windows 需先安装 Git for Windows（https://git-scm.com/downloads/win）以提供 bash/sh".into())
+    }
+}
+
+/// Claude Code 原生安装命令（非 npm）。Windows 走 PowerShell 的 `irm | iex`，其余走 curl | bash。
+pub(crate) fn claude_install_command(is_windows: bool) -> (ShellKind, String) {
+    if is_windows {
+        (ShellKind::PowerShell, "irm https://claude.ai/install.ps1 | iex".into())
+    } else {
+        (ShellKind::Default, "curl -fsSL https://claude.ai/install.sh | bash".into())
+    }
+}
+
+/// 市场 add 结果判定：成功，或 stderr 表明市场已存在，均视为 ok（claude CLI 无非交互 marketplace update）。
+pub(crate) fn marketplace_add_ok(res: &CmdResult) -> bool {
+    if res.ok {
+        return true;
+    }
+    let s = res.stderr.to_ascii_lowercase();
+    s.contains("already") || s.contains("exist")
+}
+
+/// 按市场名回查其 add 用 URL（前端市场列表源自 MARKETPLACES，故必命中）。
+pub(crate) fn marketplace_url_for(name: &str) -> Option<&'static str> {
+    MARKETPLACES.iter().find(|(n, _)| *n == name).map(|(_, u)| *u)
 }
 
 // ─── 进度事件辅助 ────────────────────────────────────────────────────────────
@@ -106,19 +182,20 @@ pub(crate) fn mask_token(detail: &str, token: &str) -> String {
 }
 
 /// 同步全部市场与插件的内部实现（抽出以降低命令体嵌套深度）。
+/// claude CLI 非交互模式无 `marketplace update`，故市场仅 add（已存在视为成功）；插件用真实存在的 `plugin update`。
 fn sync_marketplaces_inner(app: &tauri::AppHandle, token: &str) {
     for (name, url) in MARKETPLACES {
-        // add 已存在会失败，紧接着 update 兜底
         let real_url = inject_git_token(url, token);
         let add = run_shell(&format!("claude plugin marketplace add {real_url}"));
-        let upd = run_shell(&format!("claude plugin marketplace update {name}"));
-        let ok = upd.ok || add.ok;
-        let raw_detail = if upd.ok { &upd.stdout } else { &upd.stderr };
+        let ok = marketplace_add_ok(&add);
+        let raw_detail = if add.ok { &add.stdout } else { &add.stderr };
         let detail = mask_token(raw_detail, token);
         emit(app, "lingmiao-market-progress", &format!("市场 {name}"), ok, &detail);
     }
     for plugin in INSTALL_PLUGINS {
-        let r = run_shell(&format!("claude plugin install {plugin}"));
+        // 已安装则 install 会失败，紧接着 update 兜底刷新到最新版
+        let inst = run_shell(&format!("claude plugin install {plugin}"));
+        let r = if inst.ok { inst } else { run_shell(&format!("claude plugin update {plugin}")) };
         let detail = mask_token(if r.ok { &r.stdout } else { &r.stderr }, token);
         emit(app, "lingmiao-market-progress", &format!("安装 {plugin}"), r.ok, &detail);
     }
@@ -288,10 +365,13 @@ pub(crate) fn build_step_detail(key: &str) -> Option<StepDetail> {
             key: "git".into(),
             label: "Git 残留清理".into(),
             description: "删除 ~/.claude 下的 .git 目录与 .gitignore（不递归整个 .claude）".into(),
-            items: vec![
-                item("~/.claude/.git".into(), "rm -rf ~/.claude/.git".into()),
-                item("~/.claude/.gitignore".into(), "rm -f ~/.claude/.gitignore".into()),
-            ],
+            items: git_cleanup_items(cfg!(windows)),
+        }),
+        "claude" => Some(StepDetail {
+            key: "claude".into(),
+            label: "Claude Code（原生安装）".into(),
+            description: "使用官方原生安装脚本安装/更新 Claude Code（非 npm，含后台自动更新）".into(),
+            items: vec![item("安装脚本".into(), claude_install_command(cfg!(windows)).1)],
         }),
         "npm" => Some(StepDetail {
             key: "npm".into(),
@@ -333,8 +413,11 @@ pub(crate) fn build_step_detail(key: &str) -> Option<StepDetail> {
         "rtk" => Some(StepDetail {
             key: "rtk".into(),
             label: "RTK Token 压缩".into(),
-            description: "curl 安装脚本".into(),
-            items: vec![item("安装脚本".into(), format!("curl -fsSL {RTK_INSTALL_SCRIPT_URL} | sh"))],
+            description: "curl 安装脚本（依赖 sh；Windows 需 Git for Windows 提供 bash/sh）".into(),
+            items: vec![item(
+                "安装脚本".into(),
+                rtk_command(rtk_has_sh()).unwrap_or_else(|e| e),
+            )],
         }),
         "lsp" => Some(StepDetail {
             key: "lsp".into(),
@@ -357,16 +440,28 @@ pub async fn lingmiao_init_step_detail(step: String) -> Result<StepDetail, Strin
     build_step_detail(&step).ok_or_else(|| format!("未知步骤: {step}"))
 }
 
-/// 单市场更新。市场名复用 is_valid_plugin_name 白名单（防 flag/注入）。
+/// 单市场刷新：claude CLI 无非交互 `marketplace update`，改为 remove + add 强制刷新。
+/// ⚠️ remove 会卸载该市场下已安装插件（随后 sync/手动重装）。市场名复用白名单校验。
 #[tauri::command]
 pub async fn lingmiao_marketplace_update(name: String) -> Result<CmdResult, String> {
     if !is_valid_plugin_name(&name) {
         return Err("市场名非法".to_string());
     }
-    let line = format!("claude plugin marketplace update {name}");
-    tokio::task::spawn_blocking(move || run_shell(&line))
-        .await
-        .map_err(|e| e.to_string())
+    let url = marketplace_url_for(&name).ok_or_else(|| format!("未知市场: {name}"))?;
+    tokio::task::spawn_blocking(move || {
+        let token = crate::common_config::load_git_token_blocking();
+        let real_url = inject_git_token(url, &token);
+        // 先 remove（不存在也无妨），再 add 拉取最新
+        let _ = run_shell(&format!("claude plugin marketplace remove {name}"));
+        let add = run_shell(&format!("claude plugin marketplace add {real_url}"));
+        CmdResult {
+            ok: marketplace_add_ok(&add),
+            stdout: mask_token(&add.stdout, &token),
+            stderr: mask_token(&add.stderr, &token),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 // ─── Tauri 命令：分步系统初始化 ───────────────────────────────────────────────
@@ -439,13 +534,34 @@ pub async fn lingmiao_init_agent_browser() -> Result<CmdResult, String> {
     .map_err(|e| e.to_string())
 }
 
-/// 步骤：RTK Token 压缩 CLI（curl 安装脚本，计划既定行为）
+/// 探测 sh 是否可用：非 Windows 恒为 true；Windows 检查 PATH 上是否有 sh/bash（Git for Windows）。
+fn rtk_has_sh() -> bool {
+    if !cfg!(windows) {
+        return true;
+    }
+    !crate::platform::detect_path("sh").is_empty() || !crate::platform::detect_path("bash").is_empty()
+}
+
+/// 步骤：RTK Token 压缩 CLI（curl 安装脚本，依赖 sh）。Windows 无 sh 时给出安装 Git for Windows 提示。
 #[tauri::command]
 pub async fn lingmiao_init_rtk() -> Result<CmdResult, String> {
-    let line = format!("curl -fsSL {RTK_INSTALL_SCRIPT_URL} | sh");
-    tokio::task::spawn_blocking(move || run_shell(&line))
-        .await
-        .map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(|| match rtk_command(rtk_has_sh()) {
+        Ok(line) => run_shell(&line),
+        Err(msg) => CmdResult { ok: false, stdout: String::new(), stderr: msg },
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// 步骤：Claude Code 原生安装（非 npm）。Windows 走 PowerShell `irm | iex`，其余走 curl | bash。
+#[tauri::command]
+pub async fn lingmiao_init_claude() -> Result<CmdResult, String> {
+    tokio::task::spawn_blocking(|| {
+        let (kind, line) = claude_install_command(cfg!(windows));
+        run_shell_with(&line, kind)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// 步骤：LSP 环境（TypeScript LSP via npm + Python LSP via pipx/pip）
@@ -509,7 +625,9 @@ mod tests {
     fn test_step_detail_npm_lists_packages() {
         let d = super::build_step_detail("npm").unwrap();
         assert_eq!(d.key, "npm");
-        assert!(d.items.iter().any(|i| i.name == "@anthropic-ai/claude-code"));
+        // claude-code 已移除（改走原生安装），codex 仍在
+        assert!(d.items.iter().any(|i| i.name == "@openai/codex"));
+        assert!(!d.items.iter().any(|i| i.name == "@anthropic-ai/claude-code"));
         assert_eq!(d.items.len(), super::NPM_PACKAGES.len());
     }
 
@@ -540,5 +658,81 @@ mod tests {
         assert_eq!(masked, "clone https://<token>@cnb.cool/x.git ok");
         // 空 token 原样返回
         assert_eq!(super::mask_token("nothing", ""), "nothing");
+    }
+
+    #[test]
+    fn test_git_cleanup_items_per_platform() {
+        let unix = super::git_cleanup_items(false);
+        assert!(unix[0].command.contains("rm -rf"));
+        assert!(unix[0].command.contains("~/.claude/.git"));
+        let win = super::git_cleanup_items(true);
+        assert!(win[0].command.contains("rmdir"));
+        assert!(win[0].command.contains("%USERPROFILE%"));
+        assert!(win[1].command.contains("del "));
+    }
+
+    #[test]
+    fn test_rtk_command_requires_sh() {
+        // 有 sh：返回 curl|sh
+        let ok = super::rtk_command(true).unwrap();
+        assert!(ok.contains("curl -fsSL"));
+        assert!(ok.trim_end().ends_with("| sh"));
+        // 无 sh：返回错误提示，含 Git for Windows
+        let err = super::rtk_command(false).unwrap_err();
+        assert!(err.contains("Git for Windows"));
+    }
+
+    #[test]
+    fn test_claude_install_command_per_platform() {
+        // 非 Windows：curl | bash，Default shell
+        let (kind, line) = super::claude_install_command(false);
+        assert_eq!(kind, super::ShellKind::Default);
+        assert!(line.contains("install.sh"));
+        assert!(line.contains("| bash"));
+        // Windows：irm | iex，PowerShell
+        let (kind, line) = super::claude_install_command(true);
+        assert_eq!(kind, super::ShellKind::PowerShell);
+        assert!(line.contains("install.ps1"));
+        assert!(line.contains("iex"));
+    }
+
+    #[test]
+    fn test_marketplace_add_ok_treats_existing_as_success() {
+        let ok = super::CmdResult { ok: true, stdout: "added".into(), stderr: String::new() };
+        assert!(super::marketplace_add_ok(&ok));
+        // 已存在视为成功
+        let exists = super::CmdResult { ok: false, stdout: String::new(), stderr: "marketplace already added".into() };
+        assert!(super::marketplace_add_ok(&exists));
+        let exists2 = super::CmdResult { ok: false, stdout: String::new(), stderr: "Already exists".into() };
+        assert!(super::marketplace_add_ok(&exists2));
+        // 真失败仍为 false
+        let fail = super::CmdResult { ok: false, stdout: String::new(), stderr: "network error".into() };
+        assert!(!super::marketplace_add_ok(&fail));
+    }
+
+    #[test]
+    fn test_marketplace_url_for_known_and_unknown() {
+        assert_eq!(
+            super::marketplace_url_for("lingmiaoai"),
+            Some("https://cnb.cool/lingmiaoai/lingmiao-marketplace.git")
+        );
+        assert_eq!(super::marketplace_url_for("nonexistent"), None);
+    }
+
+    #[test]
+    fn test_step_detail_claude_native_install() {
+        let d = super::build_step_detail("claude").unwrap();
+        assert_eq!(d.key, "claude");
+        assert_eq!(d.items.len(), 1);
+        // 命令随当前编译平台分叉
+        let expected = super::claude_install_command(cfg!(windows)).1;
+        assert_eq!(d.items[0].command, expected);
+    }
+
+    #[test]
+    fn test_npm_packages_excludes_claude_code() {
+        // claude 改走原生安装，不应再出现在 npm 列表
+        assert!(!super::NPM_PACKAGES.contains(&"@anthropic-ai/claude-code"));
+        assert!(super::NPM_PACKAGES.contains(&"@openai/codex"));
     }
 }

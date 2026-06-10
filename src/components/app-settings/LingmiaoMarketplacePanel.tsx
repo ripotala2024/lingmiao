@@ -47,13 +47,18 @@ export function LingmiaoMarketplacePanel() {
 
   const updateMarket = useCallback(
     async (name: string) => {
+      // remove+add 会卸载该市场下已装插件，操作前确认
+      const ok = window.confirm(
+        `重新添加市场「${name}」会先移除再添加，期间该市场下已安装的插件会被卸载，需重新安装。确定继续？`,
+      );
+      if (!ok) return;
       setBusy(true);
       try {
         const r = await invoke<LingmiaoCmdResult>("lingmiao_marketplace_update", { name });
-        setLogs((l) => [...l, `${r.ok ? "✓" : "✗"} 更新市场 ${name}: ${r.ok ? "成功" : r.stderr.slice(0, 200)}`]);
+        setLogs((l) => [...l, `${r.ok ? "✓" : "✗"} 重新添加市场 ${name}: ${r.ok ? "成功" : r.stderr.slice(0, 200)}`]);
         refresh();
       } catch (e) {
-        setLogs((l) => [...l, `✗ 更新市场 ${name}: ${String(e)}`]);
+        setLogs((l) => [...l, `✗ 重新添加市场 ${name}: ${String(e)}`]);
       } finally {
         setBusy(false);
       }
@@ -90,7 +95,7 @@ export function LingmiaoMarketplacePanel() {
         <div key={m.name} style={s.pluginRow}>
           <span style={{ flex: 1, fontSize: 13, color: "var(--text-primary)" }}>{m.name}</span>
           <button style={s.lingmiaoBtn} disabled={busy} onClick={() => updateMarket(m.name)}>
-            更新此市场
+            重新添加
           </button>
         </div>
       ))}
