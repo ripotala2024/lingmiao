@@ -335,6 +335,17 @@ fn sync_marketplaces_inner(app: &tauri::AppHandle, token: &str, force: bool) -> 
         let detail = mask_token(if r.ok { &r.stdout } else { &r.stderr }, token);
         step(app, &mut summary, &format!("禁用 {plugin}"), ok, &detail);
     }
+    // 清理过时官版 claude-mem（记忆已随 aib 自带）。不计入成败统计，仅 emit 告知。
+    {
+        let (ok, detail) = uninstall_legacy_claude_mem();
+        emit(
+            app,
+            "lingmiao-market-progress",
+            "清理过时插件 claude-mem@thedotmack",
+            ok,
+            &detail,
+        );
+    }
     emit(
         app,
         "lingmiao-market-progress",
@@ -356,6 +367,54 @@ pub(crate) fn disable_already_satisfied(stderr: &str) -> bool {
         || s.contains("already disabled")
         || s.contains("no such")
         || s.contains("does not exist")
+}
+
+/// 清理过时插件时的「语义已满足」判定：本就不存在/未安装均视为成功。复用 disable 规则。
+pub(crate) fn legacy_cleanup_satisfied(stderr: &str) -> bool {
+    disable_already_satisfied(stderr)
+}
+
+/// 卸载官版 claude-mem@thedotmack：uninstall 插件 + remove 市场 + 删插件缓存。
+/// 绝不触碰 ~/.claude-mem/ 数据目录。返回 (ok, detail)。
+fn uninstall_legacy_claude_mem() -> (bool, String) {
+    let mut notes: Vec<String> = Vec::new();
+    let mut ok = true;
+
+    // 1) 卸载插件
+    let un = run_shell("claude plugin uninstall claude-mem@thedotmack");
+    if un.ok || legacy_cleanup_satisfied(&un.stderr) {
+        notes.push("插件已卸载/本就未装".into());
+    } else {
+        ok = false;
+        notes.push(format!("卸载失败：{}", un.stderr.trim()));
+    }
+
+    // 2) 移除市场源
+    let rm = run_shell("claude plugin marketplace remove thedotmack");
+    if rm.ok || legacy_cleanup_satisfied(&rm.stderr) {
+        notes.push("市场已移除/本就不存在".into());
+    } else {
+        ok = false;
+        notes.push(format!("移除市场失败：{}", rm.stderr.trim()));
+    }
+
+    // 3) 删插件缓存目录（不动数据目录 ~/.claude-mem/）
+    if let Some(root) = plugin_cache_root() {
+        let dir = root.join("thedotmack").join("claude-mem");
+        if dir.exists() {
+            match std::fs::remove_dir_all(&dir) {
+                Ok(_) => notes.push("插件缓存已清除".into()),
+                Err(e) => {
+                    ok = false;
+                    notes.push(format!("清缓存失败：{e}"));
+                }
+            }
+        } else {
+            notes.push("无残留缓存".into());
+        }
+    }
+
+    (ok, notes.join("；"))
 }
 
 /// 插件缓存根目录 ~/.claude/plugins/cache。找不到 home 时返回 None。
@@ -1041,6 +1100,15 @@ mod tests {
         // 真实失败不应被误判为成功
         assert!(!super::disable_already_satisfied("network timeout"));
         assert!(!super::disable_already_satisfied(""));
+    }
+
+    #[test]
+    fn test_legacy_cleanup_satisfied_reuses_disable_rule() {
+        // 不存在视为满足
+        assert!(super::legacy_cleanup_satisfied("Plugin is not installed"));
+        assert!(super::legacy_cleanup_satisfied("error: not found"));
+        // 真实失败不满足
+        assert!(!super::legacy_cleanup_satisfied("network timeout"));
     }
 
     #[test]
