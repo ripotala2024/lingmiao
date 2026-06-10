@@ -11,6 +11,7 @@ mod app_settings;
 mod common_config;
 mod lingmiao_apply;
 mod config;
+mod dev_tools;
 mod fs;
 mod git;
 mod notification;
@@ -171,6 +172,8 @@ pub fn run() {
             common_config::fetch_api_configs,
             lingmiao_apply::apply_lingmiao_claude_config,
             lingmiao_apply::apply_lingmiao_codex_config,
+            dev_tools::ensure_acemcp_running,
+            dev_tools::ensure_claude_mem_running,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
