@@ -4,13 +4,31 @@ use tauri::Emitter;
 
 /// (市场名, 添加用 URL/repo)
 pub const MARKETPLACES: &[(&str, &str)] = &[
-    ("lingmiaoai", "https://cnb.cool/lingmiaoai/lingmiao-marketplace.git"),
-    ("anthropic-agent-skills", "https://github.com/anthropics/skills.git"),
-    ("claude-plugins-official", "https://github.com/anthropics/claude-plugins-official.git"),
-    ("claude-code-lsps", "https://github.com/Piebald-AI/claude-code-lsps.git"),
-    ("ui-ux-pro-max-skill", "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill.git"),
+    (
+        "lingmiaoai",
+        "https://cnb.cool/lingmiaoai/lingmiao-marketplace.git",
+    ),
+    (
+        "anthropic-agent-skills",
+        "https://github.com/anthropics/skills.git",
+    ),
+    (
+        "claude-plugins-official",
+        "https://github.com/anthropics/claude-plugins-official.git",
+    ),
+    (
+        "claude-code-lsps",
+        "https://github.com/Piebald-AI/claude-code-lsps.git",
+    ),
+    (
+        "ui-ux-pro-max-skill",
+        "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill.git",
+    ),
     ("thedotmack", "https://github.com/thedotmack/claude-mem.git"),
-    ("openai-codex", "https://github.com/openai/codex-plugin-cc.git"),
+    (
+        "openai-codex",
+        "https://github.com/openai/codex-plugin-cc.git",
+    ),
     ("claude-hud", "jarrodwatts/claude-hud"), // owner/repo 简写，claude CLI 等价于完整 GitHub URL
 ];
 
@@ -80,7 +98,11 @@ fn run_shell_with(cmd_line: &str, kind: ShellKind) -> CmdResult {
             stdout: String::from_utf8_lossy(&out.stdout).to_string(),
             stderr: String::from_utf8_lossy(&out.stderr).to_string(),
         },
-        Err(e) => CmdResult { ok: false, stdout: String::new(), stderr: e.to_string() },
+        Err(e) => CmdResult {
+            ok: false,
+            stdout: String::new(),
+            stderr: e.to_string(),
+        },
     }
 }
 
@@ -93,11 +115,20 @@ fn run_shell(cmd_line: &str) -> CmdResult {
 
 /// git 残留清理步骤的展示命令（实际执行走 Rust fs::remove_*，此处仅供详情页展示）。
 pub(crate) fn git_cleanup_items(is_windows: bool) -> Vec<StepItem> {
-    let it = |name: &str, command: &str| StepItem { name: name.into(), command: command.into() };
+    let it = |name: &str, command: &str| StepItem {
+        name: name.into(),
+        command: command.into(),
+    };
     if is_windows {
         vec![
-            it("%USERPROFILE%\\.claude\\.git", "rmdir /s /q %USERPROFILE%\\.claude\\.git"),
-            it("%USERPROFILE%\\.claude\\.gitignore", "del %USERPROFILE%\\.claude\\.gitignore"),
+            it(
+                "%USERPROFILE%\\.claude\\.git",
+                "rmdir /s /q %USERPROFILE%\\.claude\\.git",
+            ),
+            it(
+                "%USERPROFILE%\\.claude\\.gitignore",
+                "del %USERPROFILE%\\.claude\\.gitignore",
+            ),
         ]
     } else {
         vec![
@@ -119,9 +150,15 @@ pub(crate) fn rtk_command(has_sh: bool) -> Result<String, String> {
 /// Claude Code 原生安装命令（非 npm）。Windows 走 PowerShell 的 `irm | iex`，其余走 curl | bash。
 pub(crate) fn claude_install_command(is_windows: bool) -> (ShellKind, String) {
     if is_windows {
-        (ShellKind::PowerShell, "irm https://claude.ai/install.ps1 | iex".into())
+        (
+            ShellKind::PowerShell,
+            "irm https://claude.ai/install.ps1 | iex".into(),
+        )
     } else {
-        (ShellKind::Default, "curl -fsSL https://claude.ai/install.sh | bash".into())
+        (
+            ShellKind::Default,
+            "curl -fsSL https://claude.ai/install.sh | bash".into(),
+        )
     }
 }
 
@@ -136,7 +173,10 @@ pub(crate) fn marketplace_add_ok(res: &CmdResult) -> bool {
 
 /// 按市场名回查其 add 用 URL（前端市场列表源自 MARKETPLACES，故必命中）。
 pub(crate) fn marketplace_url_for(name: &str) -> Option<&'static str> {
-    MARKETPLACES.iter().find(|(n, _)| *n == name).map(|(_, u)| *u)
+    MARKETPLACES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, u)| *u)
 }
 
 // ─── 进度事件辅助 ────────────────────────────────────────────────────────────
@@ -148,10 +188,37 @@ struct StepProgress {
     detail: String,
 }
 
+/// 同步全部市场/插件后的汇总结果，回传前端做整体反馈（避免前端靠事件流自行统计的竞态）。
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncSummary {
+    pub total: usize,
+    pub ok: usize,
+    pub failed: usize,
+    /// 失败步骤的 label（如 "市场 lingmiaoai"），供前端提示具体哪几项没成
+    pub failures: Vec<String>,
+}
+
+impl SyncSummary {
+    fn record(&mut self, ok: bool, label: &str) {
+        self.total += 1;
+        if ok {
+            self.ok += 1;
+        } else {
+            self.failed += 1;
+            self.failures.push(label.to_string());
+        }
+    }
+}
+
 fn emit(app: &tauri::AppHandle, event: &str, label: &str, ok: bool, detail: &str) {
     let _ = app.emit(
         event,
-        StepProgress { label: label.to_string(), ok, detail: detail.to_string() },
+        StepProgress {
+            label: label.to_string(),
+            ok,
+            detail: detail.to_string(),
+        },
     );
 }
 
@@ -170,7 +237,8 @@ pub(crate) fn inject_git_token(url: &str, token: &str) -> String {
     if token.is_empty() || !url.starts_with("https://cnb.cool/") {
         return url.to_string();
     }
-    url.replacen("https://", &format!("https://{token}@"), 1)
+    // cnb.cool 要求 user:token 形式；裸 https://token@host 会被当成无密码用户名导致认证失败（仓库不存在）
+    url.replacen("https://", &format!("https://token:{token}@"), 1)
 }
 
 /// 把 detail 中出现的 token 替换为 <token> 占位，避免日志泄露。
@@ -181,38 +249,190 @@ pub(crate) fn mask_token(detail: &str, token: &str) -> String {
     detail.replace(token, "<token>")
 }
 
-/// 同步全部市场与插件的内部实现（抽出以降低命令体嵌套深度）。
-/// claude CLI 非交互模式无 `marketplace update`，故市场仅 add（已存在视为成功）；插件用真实存在的 `plugin update`。
-fn sync_marketplaces_inner(app: &tauri::AppHandle, token: &str) {
+/// 同步全部市场与插件的内部实现（抽出以降低命令体嵌套深度）。返回 SyncSummary 供前端做整体反馈。
+///
+/// force=false（普通）：每个市场先 add 确保存在（已存在视为成功），再 update 拉取最新提交，无破坏。
+/// force=true（清缓存重拉）：每个市场 remove + add 重新 clone，并清除 claude 标记的孤儿版本缓存（会卸载该市场插件，随后由插件安装步骤补回）。
+fn sync_marketplaces_inner(app: &tauri::AppHandle, token: &str, force: bool) -> SyncSummary {
+    let mut summary = SyncSummary::default();
+    // 步骤总数：市场 + 安装插件 + 禁用插件，用于进度前缀 [i/total]
+    let total = MARKETPLACES.len() + INSTALL_PLUGINS.len() + DISABLE_PLUGINS.len();
+    let mut i = 0usize;
+    let mut step =
+        |app: &tauri::AppHandle, s: &mut SyncSummary, label: &str, ok: bool, detail: &str| {
+            i += 1;
+            s.record(ok, label);
+            emit(
+                app,
+                "lingmiao-market-progress",
+                &format!("[{i}/{total}] {label}"),
+                ok,
+                detail,
+            );
+        };
+
     for (name, url) in MARKETPLACES {
         let real_url = inject_git_token(url, token);
-        let add = run_shell(&format!("claude plugin marketplace add {real_url}"));
-        let ok = marketplace_add_ok(&add);
-        let raw_detail = if add.ok { &add.stdout } else { &add.stderr };
-        let detail = mask_token(raw_detail, token);
-        emit(app, "lingmiao-market-progress", &format!("市场 {name}"), ok, &detail);
+        let (ok, raw_detail) = if force {
+            // 清缓存重拉：remove（不存在也无妨）+ add 重新 clone
+            let _ = run_shell(&format!("claude plugin marketplace remove {name}"));
+            let add = run_shell(&format!("claude plugin marketplace add {real_url}"));
+            let ok = marketplace_add_ok(&add);
+            let detail = if add.ok { add.stdout } else { add.stderr };
+            (ok, detail)
+        } else {
+            // 普通：add 确保存在（幂等），再 update 拉最新；以 update 结果为准
+            let add = run_shell(&format!("claude plugin marketplace add {real_url}"));
+            if !marketplace_add_ok(&add) {
+                // 连存在都没保证（如 token 失效），直接报 add 失败，不再 update
+                (false, add.stderr)
+            } else {
+                let upd = run_shell(&format!("claude plugin marketplace update {name}"));
+                let detail = if upd.ok { upd.stdout } else { upd.stderr };
+                (upd.ok, detail)
+            }
+        };
+        let detail = mask_token(&raw_detail, token);
+        step(app, &mut summary, &format!("市场 {name}"), ok, &detail);
+    }
+    // force 模式：市场重拉后、插件重装前，清除 claude 标记为孤儿(.orphaned_at)的旧版本缓存，回收磁盘。
+    // 不计入 summary 的成败统计（属清理而非同步项），仅 emit 一条进度告知结果。
+    if force {
+        if let Some(cache_root) = plugin_cache_root() {
+            let (removed, failed) = sweep_orphan_versions(&cache_root);
+            let ok = failed.is_empty();
+            let detail = if ok {
+                format!("已清除 {removed} 个孤儿版本缓存")
+            } else {
+                format!(
+                    "清除 {removed} 个，{} 个失败：{}",
+                    failed.len(),
+                    failed.join("；")
+                )
+            };
+            emit(
+                app,
+                "lingmiao-market-progress",
+                "清理旧版本缓存",
+                ok,
+                &detail,
+            );
+        }
     }
     for plugin in INSTALL_PLUGINS {
         // 已安装则 install 会失败，紧接着 update 兜底刷新到最新版
         let inst = run_shell(&format!("claude plugin install {plugin}"));
-        let r = if inst.ok { inst } else { run_shell(&format!("claude plugin update {plugin}")) };
+        let r = if inst.ok {
+            inst
+        } else {
+            run_shell(&format!("claude plugin update {plugin}"))
+        };
         let detail = mask_token(if r.ok { &r.stdout } else { &r.stderr }, token);
-        emit(app, "lingmiao-market-progress", &format!("安装 {plugin}"), r.ok, &detail);
+        step(app, &mut summary, &format!("安装 {plugin}"), r.ok, &detail);
     }
     for plugin in DISABLE_PLUGINS {
         let r = run_shell(&format!("claude plugin disable {plugin}"));
+        // 插件不存在/本就未启用时 disable 会"失败"，但语义上已是禁用状态，视为成功
+        let ok = r.ok || disable_already_satisfied(&r.stderr);
         let detail = mask_token(if r.ok { &r.stdout } else { &r.stderr }, token);
-        emit(app, "lingmiao-market-progress", &format!("禁用 {plugin}"), r.ok, &detail);
+        step(app, &mut summary, &format!("禁用 {plugin}"), ok, &detail);
     }
-    emit(app, "lingmiao-market-progress", "完成", true, "全部市场与插件同步结束");
+    emit(
+        app,
+        "lingmiao-market-progress",
+        "完成",
+        summary.failed == 0,
+        &format!(
+            "同步结束：成功 {}/{}，失败 {}",
+            summary.ok, summary.total, summary.failed
+        ),
+    );
+    summary
 }
 
-/// 添加/更新全部市场 + 安装默认插件 + 禁用清单。进度事件名 "lingmiao-market-progress"
+/// disable 一个不存在或本就未启用的插件时 CLI 会报错，但其语义目标（处于禁用态）已满足，视为成功。
+pub(crate) fn disable_already_satisfied(stderr: &str) -> bool {
+    let s = stderr.to_ascii_lowercase();
+    s.contains("not found")
+        || s.contains("not installed")
+        || s.contains("already disabled")
+        || s.contains("no such")
+        || s.contains("does not exist")
+}
+
+/// 插件缓存根目录 ~/.claude/plugins/cache。找不到 home 时返回 None。
+fn plugin_cache_root() -> Option<std::path::PathBuf> {
+    crate::platform::home_dir().map(|h| h.join(".claude").join("plugins").join("cache"))
+}
+
+/// 扫描缓存目录，返回所有「孤儿版本目录」——即结构为 cache/{市场}/{插件}/{版本}/ 且其中含 `.orphaned_at` 标记文件的目录。
+/// `.orphaned_at` 由 claude CLI 自己在版本被新版本取代后打上，删除这些目录安全（当前激活版本无此标记，不会被选中）。
+/// 返回路径已排序，保证确定性（便于测试与日志稳定）。
+fn find_orphan_version_dirs(cache_root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    // cache/{market}/{plugin}/{version}/.orphaned_at —— 固定三层目录，逐层 read_dir，避免引入 walkdir
+    let markets = match std::fs::read_dir(cache_root) {
+        Ok(rd) => rd,
+        Err(_) => return out,
+    };
+    for market in markets.flatten() {
+        if !market.path().is_dir() {
+            continue;
+        }
+        let Ok(plugins) = std::fs::read_dir(market.path()) else {
+            continue;
+        };
+        for plugin in plugins.flatten() {
+            if !plugin.path().is_dir() {
+                continue;
+            }
+            let Ok(versions) = std::fs::read_dir(plugin.path()) else {
+                continue;
+            };
+            for version in versions.flatten() {
+                let vpath = version.path();
+                if vpath.is_dir() && vpath.join(".orphaned_at").is_file() {
+                    out.push(vpath);
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// 删除所有孤儿版本目录，返回 (删除成功数, 失败的目录名列表)。
+/// 仅删 claude 自己标记 .orphaned_at 的目录，不碰当前激活版本。
+fn sweep_orphan_versions(cache_root: &std::path::Path) -> (usize, Vec<String>) {
+    let mut removed = 0usize;
+    let mut failed = Vec::new();
+    for dir in find_orphan_version_dirs(cache_root) {
+        // 显示为 市场/插件/版本，便于日志识别
+        let label = dir
+            .strip_prefix(cache_root)
+            .unwrap_or(&dir)
+            .to_string_lossy()
+            .to_string();
+        match std::fs::remove_dir_all(&dir) {
+            Ok(_) => removed += 1,
+            Err(e) => failed.push(format!("{label}: {e}")),
+        }
+    }
+    (removed, failed)
+}
+
+/// 添加/更新全部市场 + 安装默认插件 + 禁用清单。进度事件名 "lingmiao-market-progress"，
+/// 返回汇总结果供前端做整体反馈（成功/失败计数 + 失败项）。
+/// force=true 时清除本地缓存重新拉取（remove+add），否则普通刷新（add+update）。
 #[tauri::command]
-pub async fn lingmiao_sync_marketplaces(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn lingmiao_sync_marketplaces(
+    app: tauri::AppHandle,
+    force: Option<bool>,
+) -> Result<SyncSummary, String> {
+    let force = force.unwrap_or(false);
     tokio::task::spawn_blocking(move || {
         let token = crate::common_config::load_git_token_blocking();
-        sync_marketplaces_inner(&app, &token)
+        sync_marketplaces_inner(&app, &token, force)
     })
     .await
     .map_err(|e| e.to_string())
@@ -228,7 +448,9 @@ pub struct PluginAction {
 pub(crate) fn is_valid_plugin_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('-')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c))
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c))
 }
 
 /// 对单个插件执行 install / uninstall / enable / disable 操作。
@@ -333,9 +555,15 @@ pub async fn lingmiao_plugin_status() -> Result<MarketplaceStatus, String> {
         let plugins = merge_plugin_status(&installed, &settings);
         let marketplaces = MARKETPLACES
             .iter()
-            .map(|(name, url)| MarketInfo { name: (*name).to_string(), url: (*url).to_string() })
+            .map(|(name, url)| MarketInfo {
+                name: (*name).to_string(),
+                url: (*url).to_string(),
+            })
             .collect();
-        Ok(MarketplaceStatus { marketplaces, plugins })
+        Ok(MarketplaceStatus {
+            marketplaces,
+            plugins,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -370,8 +598,12 @@ pub(crate) fn build_step_detail(key: &str) -> Option<StepDetail> {
         "claude" => Some(StepDetail {
             key: "claude".into(),
             label: "Claude Code（原生安装）".into(),
-            description: "使用官方原生安装脚本安装/更新 Claude Code（非 npm，含后台自动更新）".into(),
-            items: vec![item("安装脚本".into(), claude_install_command(cfg!(windows)).1)],
+            description: "使用官方原生安装脚本安装/更新 Claude Code（非 npm，含后台自动更新）"
+                .into(),
+            items: vec![item(
+                "安装脚本".into(),
+                claude_install_command(cfg!(windows)).1,
+            )],
         }),
         "npm" => Some(StepDetail {
             key: "npm".into(),
@@ -388,7 +620,12 @@ pub(crate) fn build_step_detail(key: &str) -> Option<StepDetail> {
             description: "添加/更新全部市场，安装默认插件，禁用清单插件".into(),
             items: MARKETPLACES
                 .iter()
-                .map(|(n, u)| item(format!("市场 {n}"), format!("claude plugin marketplace add {u}")))
+                .map(|(n, u)| {
+                    item(
+                        format!("市场 {n}"),
+                        format!("claude plugin marketplace add {u}"),
+                    )
+                })
                 .chain(
                     INSTALL_PLUGINS
                         .iter()
@@ -424,7 +661,10 @@ pub(crate) fn build_step_detail(key: &str) -> Option<StepDetail> {
             label: "LSP 环境".into(),
             description: "TypeScript LSP（npm）+ Python LSP（pipx/pip）".into(),
             items: vec![
-                item("TypeScript LSP".into(), "npm install -g typescript-language-server typescript".into()),
+                item(
+                    "TypeScript LSP".into(),
+                    "npm install -g typescript-language-server typescript".into(),
+                ),
                 item(
                     "Python LSP".into(),
                     "pipx install python-lsp-server || pip install --user python-lsp-server".into(),
@@ -475,21 +715,35 @@ pub async fn lingmiao_init_cleanup_git() -> Result<CmdResult, String> {
     tokio::task::spawn_blocking(|| {
         let home = match crate::platform::home_dir() {
             Some(h) => h,
-            None => return CmdResult { ok: false, stdout: String::new(), stderr: "无 home".into() },
+            None => {
+                return CmdResult {
+                    ok: false,
+                    stdout: String::new(),
+                    stderr: "无 home".into(),
+                }
+            }
         };
         let claude = home.join(".claude");
         let mut detail = String::new();
         let mut errors = String::new();
         for p in [claude.join(".git"), claude.join(".gitignore")] {
             if p.exists() {
-                let res = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+                let res = if p.is_dir() {
+                    std::fs::remove_dir_all(&p)
+                } else {
+                    std::fs::remove_file(&p)
+                };
                 match res {
                     Ok(_) => detail.push_str(&format!("removed {}\n", p.display())),
                     Err(e) => errors.push_str(&format!("failed {}: {}\n", p.display(), e)),
                 }
             }
         }
-        CmdResult { ok: errors.is_empty(), stdout: detail, stderr: errors }
+        CmdResult {
+            ok: errors.is_empty(),
+            stdout: detail,
+            stderr: errors,
+        }
     })
     .await
     .map_err(|e| e.to_string())
@@ -511,8 +765,13 @@ pub async fn lingmiao_init_npm_packages(app: tauri::AppHandle) -> Result<(), Str
     tokio::task::spawn_blocking(move || {
         for pkg in NPM_PACKAGES {
             let r = run_shell(&resolve_npm_cmd(pkg));
-            emit(&app, "lingmiao-init-progress", &format!("npm {pkg}"), r.ok,
-                 if r.ok { &r.stdout } else { &r.stderr });
+            emit(
+                &app,
+                "lingmiao-init-progress",
+                &format!("npm {pkg}"),
+                r.ok,
+                if r.ok { &r.stdout } else { &r.stderr },
+            );
         }
         emit(&app, "lingmiao-init-progress", "npm 全局包", true, "完成");
     })
@@ -539,7 +798,8 @@ fn rtk_has_sh() -> bool {
     if !cfg!(windows) {
         return true;
     }
-    !crate::platform::detect_path("sh").is_empty() || !crate::platform::detect_path("bash").is_empty()
+    !crate::platform::detect_path("sh").is_empty()
+        || !crate::platform::detect_path("bash").is_empty()
 }
 
 /// 步骤：RTK Token 压缩 CLI（curl 安装脚本，依赖 sh）。Windows 无 sh 时给出安装 Git for Windows 提示。
@@ -547,7 +807,11 @@ fn rtk_has_sh() -> bool {
 pub async fn lingmiao_init_rtk() -> Result<CmdResult, String> {
     tokio::task::spawn_blocking(|| match rtk_command(rtk_has_sh()) {
         Ok(line) => run_shell(&line),
-        Err(msg) => CmdResult { ok: false, stdout: String::new(), stderr: msg },
+        Err(msg) => CmdResult {
+            ok: false,
+            stdout: String::new(),
+            stderr: msg,
+        },
     })
     .await
     .map_err(|e| e.to_string())
@@ -569,12 +833,23 @@ pub async fn lingmiao_init_claude() -> Result<CmdResult, String> {
 pub async fn lingmiao_init_lsp(app: tauri::AppHandle) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         let ts = run_shell("npm install -g typescript-language-server typescript");
-        emit(&app, "lingmiao-init-progress", "TypeScript LSP", ts.ok,
-             if ts.ok { &ts.stdout } else { &ts.stderr });
+        emit(
+            &app,
+            "lingmiao-init-progress",
+            "TypeScript LSP",
+            ts.ok,
+            if ts.ok { &ts.stdout } else { &ts.stderr },
+        );
         // macOS PEP 668 externally-managed 环境下 pip 直装会失败，优先 pipx，回退 pip --user
-        let py = run_shell("pipx install python-lsp-server || pip install --user python-lsp-server");
-        emit(&app, "lingmiao-init-progress", "Python LSP", py.ok,
-             if py.ok { &py.stdout } else { &py.stderr });
+        let py =
+            run_shell("pipx install python-lsp-server || pip install --user python-lsp-server");
+        emit(
+            &app,
+            "lingmiao-init-progress",
+            "Python LSP",
+            py.ok,
+            if py.ok { &py.stdout } else { &py.stderr },
+        );
     })
     .await
     .map_err(|e| e.to_string())
@@ -609,8 +884,11 @@ mod tests {
         assert!(aib.installed && aib.enabled);
         assert_eq!(aib.version, "2.4.16");
         assert!(aib.is_default); // 在 INSTALL_PLUGINS 内
-        // claude-mem 不在 installed -> installed=false
-        let mem = plugins.iter().find(|p| p.name == "claude-mem@thedotmack").unwrap();
+                                 // claude-mem 不在 installed -> installed=false
+        let mem = plugins
+            .iter()
+            .find(|p| p.name == "claude-mem@thedotmack")
+            .unwrap();
         assert!(!mem.installed && !mem.enabled);
     }
 
@@ -627,7 +905,10 @@ mod tests {
         assert_eq!(d.key, "npm");
         // claude-code 已移除（改走原生安装），codex 仍在
         assert!(d.items.iter().any(|i| i.name == "@openai/codex"));
-        assert!(!d.items.iter().any(|i| i.name == "@anthropic-ai/claude-code"));
+        assert!(!d
+            .items
+            .iter()
+            .any(|i| i.name == "@anthropic-ai/claude-code"));
         assert_eq!(d.items.len(), super::NPM_PACKAGES.len());
     }
 
@@ -638,9 +919,15 @@ mod tests {
 
     #[test]
     fn test_inject_token_only_private_source() {
-        // 私有源注入
-        let u = super::inject_git_token("https://cnb.cool/lingmiaoai/lingmiao-marketplace.git", "TOK");
-        assert_eq!(u, "https://TOK@cnb.cool/lingmiaoai/lingmiao-marketplace.git");
+        // 私有源注入 user:token 形式（cnb.cool 要求）
+        let u = super::inject_git_token(
+            "https://cnb.cool/lingmiaoai/lingmiao-marketplace.git",
+            "TOK",
+        );
+        assert_eq!(
+            u,
+            "https://token:TOK@cnb.cool/lingmiaoai/lingmiao-marketplace.git"
+        );
         // 公开 github 源不动
         let g = super::inject_git_token("https://github.com/anthropics/skills.git", "TOK");
         assert_eq!(g, "https://github.com/anthropics/skills.git");
@@ -698,15 +985,31 @@ mod tests {
 
     #[test]
     fn test_marketplace_add_ok_treats_existing_as_success() {
-        let ok = super::CmdResult { ok: true, stdout: "added".into(), stderr: String::new() };
+        let ok = super::CmdResult {
+            ok: true,
+            stdout: "added".into(),
+            stderr: String::new(),
+        };
         assert!(super::marketplace_add_ok(&ok));
         // 已存在视为成功
-        let exists = super::CmdResult { ok: false, stdout: String::new(), stderr: "marketplace already added".into() };
+        let exists = super::CmdResult {
+            ok: false,
+            stdout: String::new(),
+            stderr: "marketplace already added".into(),
+        };
         assert!(super::marketplace_add_ok(&exists));
-        let exists2 = super::CmdResult { ok: false, stdout: String::new(), stderr: "Already exists".into() };
+        let exists2 = super::CmdResult {
+            ok: false,
+            stdout: String::new(),
+            stderr: "Already exists".into(),
+        };
         assert!(super::marketplace_add_ok(&exists2));
         // 真失败仍为 false
-        let fail = super::CmdResult { ok: false, stdout: String::new(), stderr: "network error".into() };
+        let fail = super::CmdResult {
+            ok: false,
+            stdout: String::new(),
+            stderr: "network error".into(),
+        };
         assert!(!super::marketplace_add_ok(&fail));
     }
 
@@ -717,6 +1020,81 @@ mod tests {
             Some("https://cnb.cool/lingmiaoai/lingmiao-marketplace.git")
         );
         assert_eq!(super::marketplace_url_for("nonexistent"), None);
+    }
+
+    #[test]
+    fn test_sync_summary_record() {
+        let mut s = super::SyncSummary::default();
+        s.record(true, "市场 a");
+        s.record(false, "市场 b");
+        s.record(true, "安装 c");
+        assert_eq!(s.total, 3);
+        assert_eq!(s.ok, 2);
+        assert_eq!(s.failed, 1);
+        assert_eq!(s.failures, vec!["市场 b".to_string()]);
+    }
+
+    #[test]
+    fn test_disable_already_satisfied() {
+        assert!(super::disable_already_satisfied("Plugin not found"));
+        assert!(super::disable_already_satisfied("error: already disabled"));
+        assert!(super::disable_already_satisfied("Plugin is not installed"));
+        assert!(super::disable_already_satisfied("No such plugin: x"));
+        // 真实失败不应被误判为成功
+        assert!(!super::disable_already_satisfied("network timeout"));
+        assert!(!super::disable_already_satisfied(""));
+    }
+
+    #[test]
+    fn test_find_orphan_version_dirs() {
+        use std::fs;
+        // 构造临时缓存树：cache/{market}/{plugin}/{version}/[.orphaned_at]
+        let root = std::env::temp_dir().join(format!("nezha_orphan_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let mk = |market: &str, plugin: &str, version: &str, orphan: bool| {
+            let dir = root.join(market).join(plugin).join(version);
+            fs::create_dir_all(&dir).unwrap();
+            if orphan {
+                fs::write(dir.join(".orphaned_at"), "1780565130063").unwrap();
+            }
+            dir
+        };
+        // aib：2.4.15 孤儿、2.4.16 当前
+        let orphan_old = mk("lingmiaoai", "aib", "2.4.15", true);
+        mk("lingmiaoai", "aib", "2.4.16", false);
+        // 另一个市场的孤儿
+        let orphan_other = mk("thedotmack", "claude-mem", "13.3.0", true);
+        mk("thedotmack", "claude-mem", "14.0.0", false);
+
+        let found = super::find_orphan_version_dirs(&root);
+        assert_eq!(found.len(), 2, "应只找到 2 个带 .orphaned_at 的目录");
+        assert!(found.contains(&orphan_old));
+        assert!(found.contains(&orphan_other));
+        // 结果有序，确定性
+        let mut sorted = found.clone();
+        sorted.sort();
+        assert_eq!(found, sorted);
+
+        // sweep 应删掉这 2 个、不碰当前版本
+        let (removed, failed) = super::sweep_orphan_versions(&root);
+        assert_eq!(removed, 2);
+        assert!(failed.is_empty());
+        assert!(!orphan_old.exists());
+        assert!(
+            root.join("lingmiaoai/aib/2.4.16").exists(),
+            "当前版本不应被删"
+        );
+        assert!(root.join("thedotmack/claude-mem/14.0.0").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_find_orphan_version_dirs_missing_root() {
+        // 缓存根不存在时返回空，不 panic
+        let nope = std::env::temp_dir().join("nezha_no_such_cache_xyz_123");
+        let _ = std::fs::remove_dir_all(&nope);
+        assert!(super::find_orphan_version_dirs(&nope).is_empty());
     }
 
     #[test]

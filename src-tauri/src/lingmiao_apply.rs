@@ -45,6 +45,8 @@ pub fn merge_claude_settings(
     for (k, v) in lingmiao_env {
         env_obj.insert(k.clone(), v.clone());
     }
+    // 只用 ANTHROPIC_API_KEY 鉴权，清除历史残留的 AUTH_TOKEN（用户既有配置里可能写过）
+    env_obj.remove("ANTHROPIC_AUTH_TOKEN");
 
     // model 覆盖
     obj.insert("model".to_string(), Value::String(model.to_string()));
@@ -78,8 +80,8 @@ pub async fn apply_lingmiao_claude_config(
             .and_then(|e| e.as_object())
             .cloned()
             .unwrap_or_default();
-        // 注入本地 API Key
-        lm_env.insert("ANTHROPIC_AUTH_TOKEN".into(), Value::String(api_key.clone()));
+        // 只用 ANTHROPIC_API_KEY 鉴权：注入本地 API Key，并移除渠道可能自带的 AUTH_TOKEN，避免双写
+        lm_env.remove("ANTHROPIC_AUTH_TOKEN");
         lm_env.insert("ANTHROPIC_API_KEY".into(), Value::String(api_key));
 
         let model = config
@@ -170,13 +172,16 @@ mod tests {
     fn test_merge_removes_permissions_keeps_rest() {
         let existing = json!({
             "permissions": {"allow": ["Read"]},
-            "env": {"USER_CUSTOM": "keep", "ANTHROPIC_BASE_URL": "old"},
+            "env": {"USER_CUSTOM": "keep", "ANTHROPIC_BASE_URL": "old", "ANTHROPIC_AUTH_TOKEN": "stale"},
             "model": "sonnet",
             "hooks": {"SessionStart": []}
         });
         let mut lm = serde_json::Map::new();
-        lm.insert("ANTHROPIC_BASE_URL".into(), json!("https://api.nexus.lingmiaoai.com"));
-        lm.insert("ANTHROPIC_AUTH_TOKEN".into(), json!("KEY123"));
+        lm.insert(
+            "ANTHROPIC_BASE_URL".into(),
+            json!("https://api.nexus.lingmiaoai.com"),
+        );
+        lm.insert("ANTHROPIC_API_KEY".into(), json!("KEY123"));
 
         let out = merge_claude_settings(existing, &lm, "opus");
         // permissions 被移除
@@ -186,8 +191,13 @@ mod tests {
         // 用户自定义 env 保留
         assert_eq!(out["env"]["USER_CUSTOM"], "keep");
         // 灵妙 env 覆盖同名 + 新增
-        assert_eq!(out["env"]["ANTHROPIC_BASE_URL"], "https://api.nexus.lingmiaoai.com");
-        assert_eq!(out["env"]["ANTHROPIC_AUTH_TOKEN"], "KEY123");
+        assert_eq!(
+            out["env"]["ANTHROPIC_BASE_URL"],
+            "https://api.nexus.lingmiaoai.com"
+        );
+        assert_eq!(out["env"]["ANTHROPIC_API_KEY"], "KEY123");
+        // 历史残留的 AUTH_TOKEN 被清除（只用 API_KEY 鉴权）
+        assert!(out["env"].get("ANTHROPIC_AUTH_TOKEN").is_none());
         // model 覆盖
         assert_eq!(out["model"], "opus");
     }
