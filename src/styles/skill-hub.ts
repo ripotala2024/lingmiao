@@ -44,6 +44,22 @@ const agentBtnBase: React.CSSProperties = {
 
 export const skillHub = {
   // ── Settings panel ─────────────────────────────────────────────────────────
+  skillsDetectBox: {
+    display: "flex",
+    flexDirection: "column" as const,
+    gap: 6,
+    padding: 12,
+    background: "var(--bg-sidebar)",
+    borderRadius: 8,
+    marginBottom: 16,
+  },
+  skillsDetectTitle: { fontSize: 13, fontWeight: 600, color: "var(--text-primary)" },
+  skillsDetectPath: {
+    fontSize: 11,
+    fontFamily: "var(--font-mono)",
+    color: "var(--text-secondary)",
+    wordBreak: "break-all" as const,
+  },
   skillsPanelBody: {
     flex: 1,
     overflowY: "auto" as const,

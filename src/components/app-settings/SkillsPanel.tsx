@@ -3,7 +3,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { FolderOpen, RotateCcw } from "lucide-react";
 import { useI18n } from "../../i18n";
-import type { Project, SkillHubConfig, SetSkillHubResult } from "../../types";
+import type { Project, SkillHubConfig, SetSkillHubResult, DetectedSkillsPath } from "../../types";
 import { SKILL_HUB_CHANGED_EVENT } from "./types";
 import s from "../../styles";
 
@@ -13,11 +13,18 @@ export function SkillsPanel() {
   const [hubProjectName, setHubProjectName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [detected, setDetected] = useState<DetectedSkillsPath | null>(null);
 
   useEffect(() => {
     invoke<SkillHubConfig>("get_skill_hub_config")
       .then((cfg) => setConfig(cfg ?? null))
       .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    invoke<DetectedSkillsPath>("detect_aib_skills_path")
+      .then((d) => setDetected(d))
+      .catch(() => setDetected(null));
   }, []);
 
   useEffect(() => {
@@ -61,6 +68,26 @@ export function SkillsPanel() {
     }
   }, []);
 
+  const handleUseDetected = useCallback(async () => {
+    if (!detected) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await invoke<SetSkillHubResult>("set_skill_hub_path", {
+        path: detected.path,
+      });
+      setConfig(result.config);
+      setHubProjectName(result.project.name);
+      window.dispatchEvent(
+        new CustomEvent(SKILL_HUB_CHANGED_EVENT, { detail: { projects: result.projects } }),
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [detected]);
+
   const handleClear = useCallback(async () => {
     setBusy(true);
     setError(null);
@@ -80,6 +107,23 @@ export function SkillsPanel() {
 
   return (
     <div style={s.skillsPanelBody}>
+      {detected ? (
+        <div style={s.skillsDetectBox}>
+          <div style={s.skillsDetectTitle}>检测到 aib 技能目录（v{detected.pluginVersion}）</div>
+          <div style={s.skillsDetectPath}>{detected.path}</div>
+          {!detected.exists ? (
+            <div style={s.skillsPanelError}>目录不存在，可能 aib 未安装或缓存已清理</div>
+          ) : null}
+          <button
+            type="button"
+            style={s.skillsPanelPickBtn}
+            onClick={handleUseDetected}
+            disabled={busy || !detected.exists || hubPath === detected.path}
+          >
+            {hubPath === detected.path ? "已使用此目录" : "使用此目录"}
+          </button>
+        </div>
+      ) : null}
       <div style={s.skillsPanelField}>
         <label style={s.skillsPanelLabel}>{t("skill.settings.hubPath")}</label>
         <div style={s.skillsPanelPathRow}>
