@@ -9,6 +9,7 @@ import {
   Blocks,
   Boxes,
   Store,
+  KeyRound,
 } from "lucide-react";
 import type {
   ThemeMode,
@@ -30,6 +31,7 @@ import { FontPanel } from "./app-settings/FontPanel";
 import { SkillsPanel } from "./app-settings/SkillsPanel";
 import { LingmiaoInitPanel } from "./app-settings/LingmiaoInitPanel";
 import { LingmiaoMarketplacePanel } from "./app-settings/LingmiaoMarketplacePanel";
+import { LingmiaoAccountPanel } from "./app-settings/LingmiaoAccountPanel";
 import { getAgentSettingsFilePath } from "./app-settings/shared";
 import type { AgentKey, AppSettingsNavItem, NavKey, NavSection } from "./app-settings/types";
 
@@ -39,6 +41,7 @@ const NAV_ITEMS: AppSettingsNavItem[] = [
   { key: "fonts", labelKey: "appSettings.fonts", section: "application", icon: Type },
   { key: "shortcuts", labelKey: "appSettings.shortcuts", section: "application", icon: Keyboard },
   { key: "skills", labelKey: "skill.settings.navLabel", section: "application", icon: Blocks },
+  { key: "account", labelKey: "灵妙账号", section: "application", icon: KeyRound },
   {
     key: "claude",
     labelKey: "Claude Code",
@@ -205,6 +208,8 @@ export function AppSettingsDialog({
             <LingmiaoInitPanel key="lingmiao-init" />
           ) : activeNav === "lingmiao-market" ? (
             <LingmiaoMarketplacePanel key="lingmiao-market" />
+          ) : activeNav === "account" ? (
+            <LingmiaoAccountPanel key="account" />
           ) : activeNav === "about" ? (
             <AboutPanel key="about" />
           ) : (

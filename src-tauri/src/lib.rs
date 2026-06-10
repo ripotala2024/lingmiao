@@ -8,6 +8,8 @@ use usage::CodexRpcClient;
 mod agent_assist;
 mod analytics;
 mod app_settings;
+mod common_config;
+mod lingmiao_apply;
 mod config;
 mod fs;
 mod git;
@@ -163,6 +165,12 @@ pub fn run() {
             lingmiao_init::lingmiao_init_agent_browser,
             lingmiao_init::lingmiao_init_rtk,
             lingmiao_init::lingmiao_init_lsp,
+            common_config::save_lingmiao_credentials,
+            common_config::load_lingmiao_credentials,
+            common_config::fetch_common_configs,
+            common_config::fetch_api_configs,
+            lingmiao_apply::apply_lingmiao_claude_config,
+            lingmiao_apply::apply_lingmiao_codex_config,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
