@@ -167,6 +167,7 @@ pub fn run() {
             lingmiao_init::lingmiao_init_rtk,
             lingmiao_init::lingmiao_init_lsp,
             common_config::save_lingmiao_credentials,
+            common_config::save_lingmiao_git_token,
             common_config::load_lingmiao_credentials,
             common_config::fetch_common_configs,
             common_config::fetch_api_configs,

@@ -27,6 +27,8 @@ pub struct LingmiaoCredentials {
     pub api_key: String,
     #[serde(default)]
     pub serial: String,
+    #[serde(default)]
+    pub git_token: String,
 }
 
 fn nezha_dir() -> Result<PathBuf, String> {
@@ -81,9 +83,20 @@ pub async fn save_lingmiao_credentials(api_key: String, serial: String) -> Resul
     tokio::task::spawn_blocking(move || {
         let dir = nezha_dir()?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let creds = LingmiaoCredentials { api_key, serial };
+        let path = credentials_path()?;
+        // 保留已有 git_token，仅更新 api_key/serial
+        let git_token = if path.exists() {
+            std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|raw| serde_json::from_str::<LingmiaoCredentials>(&raw).ok())
+                .map(|c| c.git_token)
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let creds = LingmiaoCredentials { api_key, serial, git_token };
         let raw = serde_json::to_string_pretty(&creds).map_err(|e| e.to_string())?;
-        std::fs::write(credentials_path()?, raw).map_err(|e| e.to_string())
+        std::fs::write(path, raw).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -101,6 +114,38 @@ pub async fn load_lingmiao_credentials() -> Result<LingmiaoCredentials, String> 
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// 仅更新 git_token，保留已有 api_key/serial（读改写）
+#[tauri::command]
+pub async fn save_lingmiao_git_token(git_token: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let dir = nezha_dir()?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = credentials_path()?;
+        let mut creds: LingmiaoCredentials = if path.exists() {
+            let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            serde_json::from_str(&raw).unwrap_or_default()
+        } else {
+            LingmiaoCredentials::default()
+        };
+        creds.git_token = git_token;
+        let raw = serde_json::to_string_pretty(&creds).map_err(|e| e.to_string())?;
+        std::fs::write(path, raw).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 同步读取 git_token（无则空串），供 lingmiao_init 注入使用。
+pub fn load_git_token_blocking() -> String {
+    credentials_path()
+        .ok()
+        .filter(|p| p.exists())
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|raw| serde_json::from_str::<LingmiaoCredentials>(&raw).ok())
+        .map(|c| c.git_token)
+        .unwrap_or_default()
 }
 
 async fn download_enc(serial: &str, file: &str) -> Result<Vec<u8>, String> {
@@ -209,5 +254,22 @@ mod tests {
         // 翻转密文区中间某字节（避开 IV 前 16 字节），破坏 GCM 完整性
         enc[20] ^= 0xFF;
         assert!(decrypt_and_decompress(&enc, serial).is_err());
+    }
+
+    #[test]
+    fn test_credentials_git_token_default_and_roundtrip() {
+        // 旧 JSON（无 git_token）反序列化应得空串，不报错
+        let old: LingmiaoCredentials =
+            serde_json::from_str(r#"{"api_key":"k","serial":"s"}"#).unwrap();
+        assert_eq!(old.git_token, "");
+        // 带 git_token 的往返
+        let c = LingmiaoCredentials {
+            api_key: "k".into(),
+            serial: "s".into(),
+            git_token: "ghp_xxx".into(),
+        };
+        let raw = serde_json::to_string(&c).unwrap();
+        let back: LingmiaoCredentials = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back.git_token, "ghp_xxx");
     }
 }
