@@ -2199,7 +2199,7 @@ mod tests {
     fn validate_export_output_path_rejects_missing_parent() {
         // 极不可能存在的父目录
         assert!(validate_export_output_path(
-            "/nonexistent-9c3a/__nezha_export_test__/out.md"
+            "/nonexistent-9c3a/__lingmiao_export_test__/out.md"
         )
         .is_err());
     }
@@ -2207,7 +2207,7 @@ mod tests {
     #[test]
     fn validate_export_output_path_accepts_md_under_existing_dir() {
         let dir = std::env::temp_dir();
-        let candidate = dir.join("nezha-validate-output.md");
+        let candidate = dir.join("lingmiao-validate-output.md");
         // 文件本身不必存在；只要父目录存在即可。
         let canonical = validate_export_output_path(candidate.to_str().unwrap())
             .expect("temp dir export path should validate");
