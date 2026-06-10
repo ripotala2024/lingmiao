@@ -2,7 +2,45 @@ use std::net::TcpStream;
 use std::time::Duration;
 
 const ACEMCP_PORT: u16 = 34988;
-const CLAUDE_MEM_PORT: u16 = 37777;
+
+/// 从 settings.json 的 CLAUDE_MEM_WORKER_PORT 解析端口（支持字符串/数字两种 JSON 形态）。
+fn parse_port_from_settings(v: &serde_json::Value) -> Option<u16> {
+    let p = v.get("CLAUDE_MEM_WORKER_PORT")?;
+    if let Some(s) = p.as_str() {
+        s.parse::<u16>().ok()
+    } else {
+        p.as_u64().and_then(|n| u16::try_from(n).ok())
+    }
+}
+
+/// 无 settings 时的端口回退：有 uid 用 37700+uid%100，无 uid（Windows）固定 37777。
+fn claude_mem_port_fallback(uid: Option<u32>) -> u16 {
+    match uid {
+        Some(u) => 37700 + (u % 100) as u16,
+        None => 37777,
+    }
+}
+
+/// 解析 aib 自带 claude-mem worker 端口：
+/// 1) 优先读 ~/.claude-mem/settings.json 的 CLAUDE_MEM_WORKER_PORT
+/// 2) 回退 37700 + uid%100（与 worker 默认公式一致）；无 uid 回退 37777
+fn claude_mem_port() -> u16 {
+    if let Some(home) = crate::platform::home_dir() {
+        let path = home.join(".claude-mem").join("settings.json");
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(port) = parse_port_from_settings(&v) {
+                    return port;
+                }
+            }
+        }
+    }
+    #[cfg(unix)]
+    let uid = Some(unsafe { libc::getuid() } as u32);
+    #[cfg(not(unix))]
+    let uid = None;
+    claude_mem_port_fallback(uid)
+}
 
 fn port_in_use(port: u16) -> bool {
     TcpStream::connect_timeout(
@@ -135,16 +173,17 @@ pub async fn ensure_acemcp_running() -> Result<ServiceStatus, String> {
 #[tauri::command]
 pub async fn ensure_claude_mem_running() -> Result<ServiceStatus, String> {
     tokio::task::spawn_blocking(|| {
-        let url = format!("http://127.0.0.1:{CLAUDE_MEM_PORT}");
-        if port_in_use(CLAUDE_MEM_PORT) {
+        let port = claude_mem_port();
+        let url = format!("http://127.0.0.1:{port}");
+        if port_in_use(port) {
             return Ok(ServiceStatus {
                 running: true,
-                port: CLAUDE_MEM_PORT,
+                port,
                 url,
                 message: "已在运行".into(),
             });
         }
-        // 定位 claude-mem 插件缓存里最新版本的 worker-cli.js，用 bun(优先)/node 跑 stop+start
+        // 定位 aib 自带 claude-mem 的 worker-cli.js，用 bun(优先)/node 跑 stop+start
         let cli = locate_claude_mem_cli()?;
         let runner = if which_ok("bun") { "bun" } else { "node" };
         // 先 stop 再 start，避免 restart 超时（照搬插件 claudeMemService.restartWorker）
@@ -153,15 +192,15 @@ pub async fn ensure_claude_mem_running() -> Result<ServiceStatus, String> {
         if !start {
             return Ok(ServiceStatus {
                 running: false,
-                port: CLAUDE_MEM_PORT,
+                port,
                 url,
                 message: "worker 启动失败".into(),
             });
         }
-        let running = wait_port(CLAUDE_MEM_PORT, 20);
+        let running = wait_port(port, 20);
         Ok(ServiceStatus {
             running,
-            port: CLAUDE_MEM_PORT,
+            port,
             url,
             message: if running {
                 "启动成功".into()
@@ -174,31 +213,44 @@ pub async fn ensure_claude_mem_running() -> Result<ServiceStatus, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// 找 ~/.claude/plugins/cache/thedotmack/claude-mem/<最新版本>/scripts/worker-cli.js
-fn locate_claude_mem_cli() -> Result<std::path::PathBuf, String> {
-    let home = crate::platform::home_dir().ok_or("无 home")?;
-    let base = home
-        .join(".claude")
-        .join("plugins")
-        .join("cache")
-        .join("thedotmack")
-        .join("claude-mem");
-    if !base.exists() {
-        return Err("未安装 claude-mem 插件，请先在「环境初始化」执行插件市场同步".into());
+/// 在给定 aib 缓存根目录下定位最新版本的 worker-cli.js。
+/// 结构：<aib_cache_root>/<version>/mcp/claude-mem/scripts/worker-cli.js
+fn locate_worker_cli_in(aib_cache_root: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    if !aib_cache_root.exists() {
+        return Err("未检测到 aib 插件，记忆服务随 aib 自带，请确认 aib 已安装".into());
     }
-    let mut versions: Vec<_> = std::fs::read_dir(&base)
+    let mut versions: Vec<_> = std::fs::read_dir(aib_cache_root)
         .map_err(|e| e.to_string())?
         .filter_map(|e| e.ok())
         .filter(|e| e.path().is_dir())
         .map(|e| e.path())
         .collect();
-    versions.sort(); // 字典序，取末位作"最新"（与插件 versions[length-1] 一致）
-    let latest = versions.last().ok_or("claude-mem 无版本目录")?;
-    let cli = latest.join("scripts").join("worker-cli.js");
+    versions.sort(); // 字典序末位 = 最新版本（与原 thedotmack 逻辑一致）
+    let latest = versions.last().ok_or("aib 缓存无版本目录")?;
+    let cli = latest
+        .join("mcp")
+        .join("claude-mem")
+        .join("scripts")
+        .join("worker-cli.js");
     if !cli.exists() {
-        return Err(format!("未找到 worker-cli.js: {}", cli.display()));
+        return Err(format!(
+            "未找到 aib 自带记忆服务的 worker-cli.js: {}",
+            cli.display()
+        ));
     }
     Ok(cli)
+}
+
+/// 定位 ~/.claude/plugins/cache/lingmiaoai/aib/<最新版本>/mcp/claude-mem/scripts/worker-cli.js
+fn locate_claude_mem_cli() -> Result<std::path::PathBuf, String> {
+    let home = crate::platform::home_dir().ok_or("无 home")?;
+    let aib_cache_root = home
+        .join(".claude")
+        .join("plugins")
+        .join("cache")
+        .join("lingmiaoai")
+        .join("aib");
+    locate_worker_cli_in(&aib_cache_root)
 }
 
 /// 检测某命令是否可用（PATH 内）
@@ -232,4 +284,57 @@ fn run_shell_wait(cmd_line: &str, _timeout_secs: u64) -> bool {
         .env("PATH", crate::app_settings::get_login_shell_path())
         .stdin(Stdio::null());
     cmd.output().map(|o| o.status.success()).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_port_fallback_formula() {
+        // uid%100 公式：37700 + (uid % 100)
+        assert_eq!(claude_mem_port_fallback(Some(501)), 37701);
+        assert_eq!(claude_mem_port_fallback(Some(577)), 37777);
+        assert_eq!(claude_mem_port_fallback(Some(600)), 37700);
+        // 无 uid（Windows）回退固定 37777
+        assert_eq!(claude_mem_port_fallback(None), 37777);
+    }
+
+    #[test]
+    fn test_port_from_settings_json() {
+        let json = serde_json::json!({ "CLAUDE_MEM_WORKER_PORT": "37701" });
+        assert_eq!(parse_port_from_settings(&json), Some(37701));
+        // 数字型也接受
+        let json2 = serde_json::json!({ "CLAUDE_MEM_WORKER_PORT": 37705 });
+        assert_eq!(parse_port_from_settings(&json2), Some(37705));
+        // 缺失 -> None
+        let json3 = serde_json::json!({ "OTHER": "x" });
+        assert_eq!(parse_port_from_settings(&json3), None);
+    }
+
+    #[test]
+    fn test_locate_worker_cli_in_aib_cache() {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("lingmiao_aib_cli_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        // 构造 aib 缓存树：<root>/<version>/mcp/claude-mem/scripts/worker-cli.js
+        let v2417 = root.join("2.4.17").join("mcp").join("claude-mem").join("scripts");
+        let v2418 = root.join("2.4.18").join("mcp").join("claude-mem").join("scripts");
+        fs::create_dir_all(&v2417).unwrap();
+        fs::create_dir_all(&v2418).unwrap();
+        fs::write(v2417.join("worker-cli.js"), "// old").unwrap();
+        fs::write(v2418.join("worker-cli.js"), "// new").unwrap();
+
+        // 取字典序末位（最新版本 2.4.18）
+        let cli = locate_worker_cli_in(&root).unwrap();
+        assert_eq!(cli, v2418.join("worker-cli.js"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_locate_worker_cli_missing() {
+        let nope = std::env::temp_dir().join("lingmiao_no_aib_xyz_987");
+        let _ = std::fs::remove_dir_all(&nope);
+        assert!(locate_worker_cli_in(&nope).is_err());
+    }
 }
