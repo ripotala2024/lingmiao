@@ -1,14 +1,26 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { MarketplaceStatus, LingmiaoCmdResult } from "../../types";
 import { PluginRow } from "./lingmiao-market/PluginRow";
+import { useToast } from "../Toast";
 import s from "../../styles";
+
+interface SyncSummary {
+  total: number;
+  ok: number;
+  failed: number;
+  failures: string[];
+}
 
 export function LingmiaoMarketplacePanel() {
   const [data, setData] = useState<MarketplaceStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [forceRefresh, setForceRefresh] = useState(false);
+  const { showToast } = useToast();
+  const logBoxRef = useRef<HTMLPreElement>(null);
 
   const refresh = useCallback(() => {
     invoke<MarketplaceStatus>("lingmiao_plugin_status")
@@ -19,6 +31,8 @@ export function LingmiaoMarketplacePanel() {
   useEffect(() => {
     refresh();
     const un = listen<{ label: string; ok: boolean; detail: string }>("lingmiao-market-progress", (e) => {
+      // 实时进度行：显示当前正在处理的步骤
+      setProgress(`${e.payload.ok ? "✓" : "✗"} ${e.payload.label}`);
       setLogs((l) => [
         ...l,
         `${e.payload.ok ? "✓" : "✗"} ${e.payload.label}${e.payload.detail ? `: ${e.payload.detail.slice(0, 200)}` : ""}`,
@@ -29,20 +43,28 @@ export function LingmiaoMarketplacePanel() {
     };
   }, [refresh]);
 
+  // 日志更新后自动滚到底，让最新进度始终可见
+  useEffect(() => {
+    const box = logBoxRef.current;
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [logs]);
+
   const onAction = useCallback(
     async (plugin: string, action: "install" | "enable" | "disable") => {
       setBusy(true);
       try {
         const r = await invoke<LingmiaoCmdResult>("lingmiao_plugin_action", { req: { plugin, action } });
         setLogs((l) => [...l, `${r.ok ? "✓" : "✗"} ${action} ${plugin}: ${r.ok ? "成功" : r.stderr.slice(0, 200)}`]);
+        showToast(r.ok ? `${action} ${plugin} 成功` : `${action} ${plugin} 失败: ${r.stderr.slice(0, 120)}`, r.ok ? "success" : "error");
         refresh();
       } catch (e) {
         setLogs((l) => [...l, `✗ ${action} ${plugin}: ${String(e)}`]);
+        showToast(`${action} ${plugin} 失败: ${String(e)}`, "error");
       } finally {
         setBusy(false);
       }
     },
-    [refresh],
+    [refresh, showToast],
   );
 
   const updateMarket = useCallback(
@@ -56,28 +78,48 @@ export function LingmiaoMarketplacePanel() {
       try {
         const r = await invoke<LingmiaoCmdResult>("lingmiao_marketplace_update", { name });
         setLogs((l) => [...l, `${r.ok ? "✓" : "✗"} 重新添加市场 ${name}: ${r.ok ? "成功" : r.stderr.slice(0, 200)}`]);
+        showToast(r.ok ? `市场 ${name} 已重新添加` : `市场 ${name} 重新添加失败: ${r.stderr.slice(0, 120)}`, r.ok ? "success" : "error");
         refresh();
       } catch (e) {
         setLogs((l) => [...l, `✗ 重新添加市场 ${name}: ${String(e)}`]);
+        showToast(`市场 ${name} 重新添加失败: ${String(e)}`, "error");
       } finally {
         setBusy(false);
       }
     },
-    [refresh],
+    [refresh, showToast],
   );
 
   const syncAll = useCallback(async () => {
+    // 清缓存模式会卸载所有市场插件再重装，操作前确认
+    if (forceRefresh) {
+      const ok = window.confirm(
+        "「清除缓存重新拉取」会移除所有市场并重新 clone，期间已安装插件会被卸载后由同步流程重装，耗时更长。确定继续？",
+      );
+      if (!ok) return;
+    }
     setBusy(true);
     setLogs([]);
+    setProgress(forceRefresh ? "清除缓存并重新拉取…" : "开始同步…");
     try {
-      await invoke("lingmiao_sync_marketplaces");
+      const r = await invoke<SyncSummary>("lingmiao_sync_marketplaces", { force: forceRefresh });
       refresh();
+      if (r.failed === 0) {
+        showToast(`同步完成：${r.ok}/${r.total} 全部成功`, "success");
+      } else {
+        showToast(
+          `同步完成：成功 ${r.ok}/${r.total}，失败 ${r.failed}（${r.failures.join("、")}）`,
+          "warning",
+        );
+      }
     } catch (e) {
       setLogs((l) => [...l, `✗ 同步失败: ${String(e)}`]);
+      showToast(`同步失败: ${String(e)}`, "error");
     } finally {
       setBusy(false);
+      setProgress(null);
     }
-  }, [refresh]);
+  }, [refresh, showToast, forceRefresh]);
 
   return (
     <div style={s.lingmiaoPanelBody}>
@@ -85,10 +127,43 @@ export function LingmiaoMarketplacePanel() {
         <div style={{ flex: 1 }}>
           <div style={s.lingmiaoSectionTitle}>插件市场</div>
         </div>
+        <label
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            fontSize: 12,
+            color: "var(--text-secondary)",
+            cursor: busy ? "not-allowed" : "pointer",
+            userSelect: "none",
+          }}
+          title="移除所有市场并重新 clone（彻底刷新，耗时更长，会重装插件）"
+        >
+          <input
+            type="checkbox"
+            checked={forceRefresh}
+            disabled={busy}
+            onChange={(e) => setForceRefresh(e.target.checked)}
+          />
+          清除缓存重新拉取
+        </label>
         <button style={s.lingmiaoBtn} disabled={busy} onClick={syncAll}>
           {busy ? "处理中…" : "更新全部 + 同步"}
         </button>
       </div>
+
+      {busy && progress && (
+        <div
+          style={{
+            fontSize: 12,
+            color: "var(--text-secondary)",
+            padding: "2px 0 6px",
+            fontFamily: "var(--font-mono)",
+          }}
+        >
+          {progress}
+        </div>
+      )}
 
       <div style={s.lingmiaoSectionTitle}>市场</div>
       {data?.marketplaces.map((m) => (
@@ -105,7 +180,11 @@ export function LingmiaoMarketplacePanel() {
         <PluginRow key={p.name} plugin={p} busy={busy} onAction={onAction} />
       ))}
 
-      {logs.length > 0 ? <pre style={s.initLogBox}>{logs.join("\n")}</pre> : null}
+      {logs.length > 0 ? (
+        <pre ref={logBoxRef} style={s.initLogBox}>
+          {logs.join("\n")}
+        </pre>
+      ) : null}
     </div>
   );
 }

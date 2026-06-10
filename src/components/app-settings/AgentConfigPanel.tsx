@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Pencil } from "lucide-react";
 import { useI18n } from "../../i18n";
+import { useToast } from "../Toast";
 import s from "../../styles";
 import { AgentPathSection } from "./AgentPathSection";
 import type { AgentKey } from "./types";
@@ -53,6 +54,7 @@ export function AgentConfigPanel({
         ? "solarized-light"
         : "github-light";
   const { t } = useI18n();
+  const { showToast } = useToast();
   const [resolvedFilePath, setResolvedFilePath] = useState(filePath);
   const [fileState, setFileState] = useState<FileState>({ status: "loading" });
   const [original, setOriginal] = useState("");
@@ -63,7 +65,6 @@ export function AgentConfigPanel({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [applying, setApplying] = useState(false);
-  const [applyMsg, setApplyMsg] = useState<string | null>(null);
 
   // Load file
   useEffect(() => {
@@ -144,16 +145,15 @@ export function AgentConfigPanel({
 
   async function applyLingmiao() {
     setApplying(true);
-    setApplyMsg(null);
     try {
       const creds = await invoke<{ api_key: string; serial: string }>("load_lingmiao_credentials");
       if (!creds.api_key) {
-        setApplyMsg("请先在「灵妙账号」页填写 API Key");
+        showToast("请先在「灵妙账号」页填写 API Key", "warning");
         return;
       }
       if (agentKey === "claude") {
         if (!creds.serial) {
-          setApplyMsg("请先填写序列号");
+          showToast("请先填写序列号", "warning");
           return;
         }
         const apiConfigs = await invoke("fetch_api_configs", { serial: creds.serial });
@@ -161,7 +161,7 @@ export function AgentConfigPanel({
       } else {
         await invoke("apply_lingmiao_codex_config", { apiKey: creds.api_key });
       }
-      setApplyMsg("已应用灵妙配置");
+      showToast("已应用灵妙配置", "success");
       // 重新加载编辑器内容
       const content = await invoke<string | null>("read_agent_config_file", { agent: agentKey });
       if (content != null) {
@@ -169,7 +169,7 @@ export function AgentConfigPanel({
         setOriginal(content);
       }
     } catch (e) {
-      setApplyMsg(`失败: ${e}`);
+      showToast(`应用失败: ${e}`, "error");
     } finally {
       setApplying(false);
     }
@@ -270,11 +270,6 @@ export function AgentConfigPanel({
             >
               {applying ? "应用中…" : "一键应用灵妙配置"}
             </button>
-          )}
-          {applyMsg && (
-            <span style={{ fontSize: 12, marginLeft: 4, color: "var(--text-secondary)" }}>
-              {applyMsg}
-            </span>
           )}
           {saved && (
             <span
