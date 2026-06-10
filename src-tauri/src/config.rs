@@ -69,16 +69,25 @@ impl Default for ProjectConfig {
 }
 
 /// 打开项目时把 `<project>/.nezha` 就地迁移到 `<project>/.lingmiao`（单向、幂等）。
+/// 目标已存在时逐条合并（已有的不覆盖，缺失的补入），避免老配置被孤立。
 /// 失败不阻断流程，仅记录日志。
 fn migrate_legacy_project_dir(project_path: &str) {
     let new_dir = Path::new(project_path).join(".lingmiao");
     let legacy = Path::new(project_path).join(".nezha");
-    if new_dir.exists() || !legacy.exists() {
+    if !legacy.exists() {
         return;
     }
-    if let Err(e) = fs::rename(&legacy, &new_dir) {
-        eprintln!("[migrate] 项目目录迁移失败 {legacy:?}: {e}");
+    if !new_dir.exists() {
+        if let Err(e) = fs::rename(&legacy, &new_dir) {
+            eprintln!("[migrate] 项目目录迁移失败 {legacy:?}: {e}");
+        }
+        return;
     }
+    if let Err(e) = crate::storage::merge_dir_into(&legacy, &new_dir) {
+        eprintln!("[migrate] 项目目录合并失败 {legacy:?}: {e}");
+        return;
+    }
+    let _ = fs::remove_dir(&legacy); // 已空则清理，非空保留供核对
 }
 
 /// Creates `.lingmiao/config.toml` in the project directory if it doesn't already exist.
@@ -213,15 +222,21 @@ mod project_migration_tests {
     }
 
     #[test]
-    fn skips_project_dir_when_new_exists() {
-        let proj = unique_tmp("both");
+    fn merges_project_dir_into_existing() {
+        // 目标已存在：legacy 独有的 config.toml 应补入，目标已有的保留
+        let proj = unique_tmp("proj_both");
         let _ = fs::remove_dir_all(&proj);
         fs::create_dir_all(proj.join(".nezha")).unwrap();
         fs::create_dir_all(proj.join(".lingmiao")).unwrap();
+        fs::write(proj.join(".nezha").join("config.toml"), b"[agent]\nprompt_prefix = \"hi\"\n").unwrap();
+        fs::write(proj.join(".lingmiao").join("keep.txt"), b"x").unwrap();
 
         migrate_legacy_project_dir(proj.to_str().unwrap());
 
-        assert!(proj.join(".nezha").exists(), "legacy untouched when new exists");
+        let moved = proj.join(".lingmiao").join("config.toml");
+        assert!(moved.exists(), "legacy config should be merged in");
+        assert!(fs::read_to_string(&moved).unwrap().contains("hi"));
+        assert!(proj.join(".lingmiao").join("keep.txt").exists(), "existing data preserved");
         fs::remove_dir_all(&proj).ok();
     }
 }
