@@ -85,13 +85,8 @@ pub struct NotificationResult {
 
 // ── Path helpers ─────────────────────────────────────────────────────────────
 
-fn nezha_dir() -> Result<PathBuf, String> {
-    let home = crate::platform::home_dir().ok_or_else(|| "Cannot find home directory".to_string())?;
-    Ok(home.join(".nezha"))
-}
-
 fn store_path() -> Result<PathBuf, String> {
-    Ok(nezha_dir()?.join("notifications.json"))
+    Ok(crate::storage::lingmiao_dir()?.join("notifications.json"))
 }
 
 // ── Storage I/O ──────────────────────────────────────────────────────────────

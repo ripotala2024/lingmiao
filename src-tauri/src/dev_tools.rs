@@ -15,7 +15,7 @@ fn port_in_use(port: u16) -> bool {
 /// 从缓存的 commonConfigs 读 acemcp.baseUrl / acemcp.token
 fn read_acemcp_credentials() -> Result<(String, String), String> {
     let home = crate::platform::home_dir().ok_or("无 home")?;
-    let path = home.join(".nezha").join("common_configs.json");
+    let path = home.join(".lingmiao").join("common_configs.json");
     if !path.exists() {
         return Err("未找到 common_configs.json，请先在「灵妙账号」页验证并拉取".into());
     }

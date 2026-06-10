@@ -69,13 +69,13 @@ pub struct Task {
 
 // ── Path helpers ─────────────────────────────────────────────────────────────
 
-pub(crate) fn nezha_dir() -> Result<PathBuf, String> {
+pub(crate) fn lingmiao_dir() -> Result<PathBuf, String> {
     let home = crate::platform::home_dir().ok_or_else(|| "Cannot find home directory".to_string())?;
-    Ok(home.join(".nezha"))
+    Ok(home.join(".lingmiao"))
 }
 
 fn projects_path() -> Result<PathBuf, String> {
-    Ok(nezha_dir()?.join("projects.json"))
+    Ok(lingmiao_dir()?.join("projects.json"))
 }
 
 fn tasks_path(project_id: &str) -> Result<PathBuf, String> {
@@ -83,11 +83,51 @@ fn tasks_path(project_id: &str) -> Result<PathBuf, String> {
 }
 
 fn project_dir(project_id: &str) -> Result<PathBuf, String> {
-    Ok(nezha_dir()?.join("projects").join(project_id))
+    Ok(lingmiao_dir()?.join("projects").join(project_id))
 }
 
-pub(crate) fn ensure_nezha_dirs() -> Result<(), String> {
-    fs::create_dir_all(nezha_dir()?).map_err(|e| e.to_string())
+pub(crate) fn ensure_lingmiao_dirs() -> Result<(), String> {
+    fs::create_dir_all(lingmiao_dir()?).map_err(|e| e.to_string())
+}
+
+/// 启动时一次性把 `~/.nezha` 迁移到 `~/.lingmiao`（单向、幂等、原子）。
+/// 用真实 home 调用；测试走 `migrate_legacy_global_dir_at`。
+pub(crate) fn migrate_legacy_global_dir() -> Result<(), String> {
+    let home = crate::platform::home_dir().ok_or_else(|| "Cannot find home directory".to_string())?;
+    migrate_legacy_global_dir_at(&home)
+}
+
+fn migrate_legacy_global_dir_at(home: &Path) -> Result<(), String> {
+    let new_dir = home.join(".lingmiao");
+    let legacy = home.join(".nezha");
+    if new_dir.exists() || !legacy.exists() {
+        return Ok(()); // 已迁移/全新安装，或全新用户：都跳过
+    }
+    // 同盘原子 rename；跨盘失败则降级复制并保留源，绝不删源
+    match fs::rename(&legacy, &new_dir) {
+        Ok(()) => Ok(()),
+        Err(rename_err) => {
+            copy_dir_recursive(&legacy, &new_dir)
+                .map_err(|e| format!("迁移 .nezha 失败（rename: {rename_err}; copy: {e}）"))?;
+            eprintln!("[migrate] rename 失败已降级为复制，保留旧目录 {legacy:?}");
+            Ok(())
+        }
+    }
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_recursive(&from, &to)?;
+        } else {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
 }
 
 fn ensure_project_dir(project_id: &str) -> Result<(), String> {
@@ -108,7 +148,7 @@ pub fn load_projects() -> Result<Vec<Project>, String> {
 
 #[tauri::command]
 pub fn save_projects(projects: Vec<Project>) -> Result<(), String> {
-    ensure_nezha_dirs()?;
+    ensure_lingmiao_dirs()?;
     let raw = serde_json::to_string_pretty(&projects).map_err(|e| e.to_string())?;
     atomic_write(&projects_path()?, &raw)
 }
@@ -155,4 +195,58 @@ pub fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
     let tmp = path.with_file_name(format!(".{file_name}.{uid}.tmp"));
     fs::write(&tmp, content).map_err(|e| e.to_string())?;
     fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+    use std::fs;
+
+    fn unique_tmp(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("lingmiao_mig_{}_{}", tag, std::process::id()))
+    }
+
+    #[test]
+    fn migrates_when_only_legacy_exists() {
+        let home = unique_tmp("legacy_only");
+        let _ = fs::remove_dir_all(&home);
+        let legacy = home.join(".nezha");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("projects.json"), b"[]").unwrap();
+
+        migrate_legacy_global_dir_at(&home).unwrap();
+
+        assert!(!legacy.exists(), "legacy dir should be gone after rename");
+        let new = home.join(".lingmiao");
+        assert!(new.join("projects.json").exists(), "content must survive");
+        fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn skips_when_new_already_exists() {
+        let home = unique_tmp("new_exists");
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(home.join(".nezha")).unwrap();
+        fs::create_dir_all(home.join(".lingmiao")).unwrap();
+        fs::write(home.join(".lingmiao").join("keep.txt"), b"x").unwrap();
+
+        migrate_legacy_global_dir_at(&home).unwrap();
+
+        assert!(home.join(".nezha").exists(), "legacy untouched when new exists");
+        assert!(home.join(".lingmiao").join("keep.txt").exists());
+        fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn noop_when_neither_exists() {
+        let home = unique_tmp("neither");
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+
+        migrate_legacy_global_dir_at(&home).unwrap();
+
+        assert!(!home.join(".lingmiao").exists());
+        assert!(!home.join(".nezha").exists());
+        fs::remove_dir_all(&home).ok();
+    }
 }

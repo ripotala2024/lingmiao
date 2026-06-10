@@ -57,6 +57,10 @@ impl TaskManager {
 pub fn run() {
     tauri::Builder::default()
         .setup(|_app| {
+            // 启动早期把 ~/.nezha 单向迁移到 ~/.lingmiao（幂等）
+            if let Err(e) = crate::storage::migrate_legacy_global_dir() {
+                eprintln!("[migrate] 全局目录迁移失败: {e}");
+            }
             // 后台预热 login shell 环境，避免第一次启动任务时阻塞
             std::thread::spawn(|| {
                 crate::app_settings::get_login_shell_path();
