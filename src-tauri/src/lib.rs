@@ -151,6 +151,7 @@ pub fn run() {
             skills::get_skill_hub_config,
             skills::set_skill_hub_path,
             skills::clear_skill_hub,
+            skills::detect_aib_skills_path,
             skills::list_skills,
             skills::list_skill_installations,
             skills::install_skill,

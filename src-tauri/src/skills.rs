@@ -1112,9 +1112,109 @@ fn upsert_installation(
     Ok(installation)
 }
 
+// ── aib 技能目录智能定位 ──────────────────────────────────────────────────────
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedSkillsPath {
+    pub path: String,
+    pub plugin_version: String,
+    pub exists: bool,
+    pub source: String, // "installed_plugins.json" | "fallback-latest"
+}
+
+/// 从 installed_plugins.json 的 Value 中取 aib@lingmiaoai 的 installPath
+fn parse_aib_install_path(v: &serde_json::Value) -> Option<String> {
+    v.get("plugins")?
+        .get("aib@lingmiaoai")?
+        .as_array()?
+        .first()?
+        .get("installPath")?
+        .as_str()
+        .map(|s| s.to_string())
+}
+
+/// 从 installPath 取版本号（路径末段）
+fn version_from_install_path(p: &str) -> String {
+    Path::new(p)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// 智能定位 aib 插件缓存下的 skills 目录。
+/// 优先 installed_plugins.json 记录的 installPath，兜底扫 cache/lingmiaoai/aib/* 取最新版本。
+#[tauri::command]
+pub async fn detect_aib_skills_path() -> Result<DetectedSkillsPath, String> {
+    tokio::task::spawn_blocking(|| {
+        let home = crate::platform::home_dir().ok_or("找不到用户目录")?;
+        let plugins_dir = home.join(".claude").join("plugins");
+
+        // 1. installed_plugins.json
+        let installed = plugins_dir.join("installed_plugins.json");
+        if let Ok(raw) = std::fs::read_to_string(&installed) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(ip) = parse_aib_install_path(&v) {
+                    let skills = Path::new(&ip).join("skills");
+                    return Ok(DetectedSkillsPath {
+                        plugin_version: version_from_install_path(&ip),
+                        exists: skills.is_dir(),
+                        path: skills.to_string_lossy().into_owned(),
+                        source: "installed_plugins.json".into(),
+                    });
+                }
+            }
+        }
+
+        // 2. 兜底：cache/lingmiaoai/aib/<version>/skills，按目录名降序取最新存在者
+        let aib_cache = plugins_dir.join("cache").join("lingmiaoai").join("aib");
+        let mut versions: Vec<String> = std::fs::read_dir(&aib_cache)
+            .map_err(|_| "未找到 aib 插件缓存目录".to_string())?
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().join("skills").is_dir())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        versions.sort();
+        let latest = versions.pop().ok_or("aib 缓存下无含 skills 的版本目录")?;
+        let skills = aib_cache.join(&latest).join("skills");
+        Ok(DetectedSkillsPath {
+            path: skills.to_string_lossy().into_owned(),
+            plugin_version: latest,
+            exists: true,
+            source: "fallback-latest".into(),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_installpath_from_installed_plugins() {
+        let json = serde_json::json!({
+            "version": 2,
+            "plugins": {
+                "aib@lingmiaoai": [
+                    { "scope": "user",
+                      "installPath": "/tmp/cache/lingmiaoai/aib/2.4.16",
+                      "version": "2.4.16" }
+                ]
+            }
+        });
+        let got = parse_aib_install_path(&json);
+        assert_eq!(got.as_deref(), Some("/tmp/cache/lingmiaoai/aib/2.4.16"));
+        assert_eq!(version_from_install_path("/tmp/cache/lingmiaoai/aib/2.4.16"), "2.4.16");
+    }
+
+    #[test]
+    fn test_parse_installpath_missing() {
+        let json = serde_json::json!({ "version": 2, "plugins": {} });
+        assert!(parse_aib_install_path(&json).is_none());
+    }
 
     #[test]
     fn parse_single_line_description() {
