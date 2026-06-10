@@ -28,9 +28,9 @@ export interface AppSettingsNavItem {
   lang?: string;
 }
 
-export const APP_SETTINGS_CHANGED_EVENT = "nezha:app-settings-changed";
-export const SKILL_HUB_CHANGED_EVENT = "nezha:skill-hub-changed";
-export const OPEN_APP_SETTINGS_EVENT = "nezha:open-app-settings";
+export const APP_SETTINGS_CHANGED_EVENT = "lingmiao:app-settings-changed";
+export const SKILL_HUB_CHANGED_EVENT = "lingmiao:skill-hub-changed";
+export const OPEN_APP_SETTINGS_EVENT = "lingmiao:open-app-settings";
 
 /**
  * `SKILL_HUB_CHANGED_EVENT` 可携带 `detail.projects`（来自后端 `set_skill_hub_path` 的完整列表），

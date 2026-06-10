@@ -52,7 +52,7 @@ export function AboutPanel() {
           <div>
             <div style={{ fontSize: 16, fontWeight: 700, color: "var(--text-primary)" }}>灵妙</div>
             <div style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 4 }}>
-              {t("appSettings.nezhaDescription")}
+              {t("appSettings.lingmiaoDescription")}
             </div>
           </div>
 

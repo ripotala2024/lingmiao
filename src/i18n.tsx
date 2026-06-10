@@ -10,7 +10,7 @@ interface I18nContextValue {
   t: (key: string, params?: TranslationParams) => string;
 }
 
-const LANGUAGE_STORAGE_KEY = "nezha:language";
+const LANGUAGE_STORAGE_KEY = "lingmiao:language";
 
 const translations: Record<AppLanguage, Record<string, string>> = {
   en: {
@@ -30,7 +30,7 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "appSettings.fonts": "Fonts",
     "appSettings.language": "Language",
     "appSettings.appLanguage": "App Language",
-    "appSettings.languageHint": "Controls the language used by the Nezha interface.",
+    "appSettings.languageHint": "Controls the language used by the Lingmiao interface.",
     "appSettings.taskDisplayWindow": "Task History",
     "appSettings.taskDisplayWindowHint":
       "Controls how far back regular tasks appear in the task list. Starred, todo, and attention-needed tasks are always shown.",
@@ -50,7 +50,7 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "appSettings.installedVersions": "Installed Versions",
     "appSettings.versionsHint":
       "Versions are detected from the configured executable path or the system PATH.",
-    "appSettings.nezhaDescription": "Desktop task manager for AI coding agents",
+    "appSettings.lingmiaoDescription": "Desktop task manager for AI coding agents",
     "appSettings.version": "Version",
     "appSettings.github": "GitHub",
     "appSettings.starHint":
@@ -94,7 +94,7 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "skill.settings.navLabel": "Skills",
     "skill.settings.hubPath": "Skills Path",
     "skill.settings.hubPathHint":
-      "Pick a folder containing your skill subfolders (each with a SKILL.md). Nezha registers it as a special project so you can edit skills in the task view.",
+      "Pick a folder containing your skill subfolders (each with a SKILL.md). Lingmiao registers it as a special project so you can edit skills in the task view.",
     "skill.settings.choose": "Choose...",
     "skill.settings.reset": "Reset Skills",
     "skill.settings.notConfigured": "Not configured",
@@ -124,7 +124,7 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "skill.manage.emptyForAgent": "No {agent} installations yet.",
     "skill.manage.uninstall": "Uninstall",
     "skill.manage.health.broken": "Symlink target is missing",
-    "skill.manage.health.diverged": "Path was modified outside Nezha",
+    "skill.manage.health.diverged": "Path was modified outside Lingmiao",
     "skill.install.title": "Install \"{name}\"",
     "skill.install.project": "Target project",
     "skill.install.chooseProject": "Choose a project",
@@ -488,7 +488,7 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "appSettings.fonts": "字体",
     "appSettings.language": "语言",
     "appSettings.appLanguage": "应用语言",
-    "appSettings.languageHint": "控制 Nezha 界面的显示语言。",
+    "appSettings.languageHint": "控制灵妙界面的显示语言。",
     "appSettings.taskDisplayWindow": "任务展示范围",
     "appSettings.taskDisplayWindowHint":
       "控制任务列表中普通任务的展示时间范围。收藏、待办和需要注意的任务始终显示。",
@@ -507,7 +507,7 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "appSettings.codexPathHint": "留空则从系统 PATH 中使用 codex。",
     "appSettings.installedVersions": "已安装版本",
     "appSettings.versionsHint": "版本会从配置的可执行文件路径或系统 PATH 中检测。",
-    "appSettings.nezhaDescription": "轻量级跨平台 AI IDE",
+    "appSettings.lingmiaoDescription": "轻量级跨平台 AI IDE",
     "appSettings.version": "版本",
     "appSettings.github": "GitHub",
     "appSettings.starHint": "灵妙 APP 基于 nezha 项目二次开发而来，感谢作者！",
@@ -549,7 +549,7 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "skill.settings.navLabel": "技能库",
     "skill.settings.hubPath": "技能库路径",
     "skill.settings.hubPathHint":
-      "选一个目录，里面每个子目录是一个 skill（包含 SKILL.md）。Nezha 会把它登记为一个特殊项目，方便在任务视图里编辑 skill。",
+      "选一个目录，里面每个子目录是一个 skill（包含 SKILL.md）。灵妙会把它登记为一个特殊项目，方便在任务视图里编辑 skill。",
     "skill.settings.choose": "选择目录...",
     "skill.settings.reset": "重置技能库",
     "skill.settings.notConfigured": "未配置",
@@ -578,7 +578,7 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "skill.manage.emptyForAgent": "暂无 {agent} 安装记录。",
     "skill.manage.uninstall": "卸载",
     "skill.manage.health.broken": "symlink 目标不存在",
-    "skill.manage.health.diverged": "路径被 Nezha 之外的程序修改过",
+    "skill.manage.health.diverged": "路径被灵妙之外的程序修改过",
     "skill.install.title": "安装 \"{name}\"",
     "skill.install.project": "目标项目",
     "skill.install.chooseProject": "选择一个项目",

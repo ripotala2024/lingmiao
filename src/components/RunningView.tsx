@@ -156,7 +156,7 @@ export function RunningView({
           .replace(/[^\w\u4e00-\u9fa5-]+/g, "_")
           .replace(/^_+|_+$/g, "") || "session";
       const date = new Date().toISOString().slice(0, 10);
-      const defaultName = `nezha-${slug}-${date}.md`;
+      const defaultName = `lingmiao-${slug}-${date}.md`;
 
       const outputPath = await saveDialog({
         title: t("running.exportSaveDialogTitle"),
