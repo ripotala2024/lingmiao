@@ -239,3 +239,49 @@ export interface SetSkillHubResult {
   /** 后端写入后的权威 projects 列表 */
   projects: Project[];
 }
+
+// ── 灵妙体系 ──────────────────────────────────────────────────────────────────
+
+export interface DetectedSkillsPath {
+  path: string;
+  pluginVersion: string;
+  exists: boolean;
+  source: string;
+}
+
+export interface PluginInfo {
+  name: string;
+  installed: boolean;
+  enabled: boolean;
+  version: string;
+  lastUpdated: string;
+  isDefault: boolean;
+}
+
+export interface MarketInfo {
+  name: string;
+  url: string;
+}
+
+export interface MarketplaceStatus {
+  marketplaces: MarketInfo[];
+  plugins: PluginInfo[];
+}
+
+export interface StepItem {
+  name: string;
+  command: string;
+}
+
+export interface StepDetail {
+  key: string;
+  label: string;
+  description: string;
+  items: StepItem[];
+}
+
+export interface LingmiaoCmdResult {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+}
