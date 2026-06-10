@@ -85,7 +85,9 @@ export function SkillSelector({
   const [query, setQuery] = useState("");
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    // 剥掉用户习惯性键入的前导 `/`：plugin 技能 slashName 形如 `/owner:name`，
+    // 若按字面 `/xxx` 子串匹配，命名空间技能（前导 `/` 后是 owner 而非技能名）永远命中不了
+    const q = query.trim().toLowerCase().replace(/^\/+/, "");
     if (!q) return skills;
     return skills.filter(
       (s) =>
