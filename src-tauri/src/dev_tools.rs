@@ -13,17 +13,14 @@ fn parse_port_from_settings(v: &serde_json::Value) -> Option<u16> {
     }
 }
 
-/// 无 settings 时的端口回退：有 uid 用 37700+uid%100，无 uid（Windows）固定 37777。
-fn claude_mem_port_fallback(uid: Option<u32>) -> u16 {
-    match uid {
-        Some(u) => 37700 + (u % 100) as u16,
-        None => 37777,
-    }
+/// 无 settings 时的端口回退：与 worker 默认值一致（37777）。
+fn claude_mem_port_fallback() -> u16 {
+    37777
 }
 
 /// 解析 aib 自带 claude-mem worker 端口：
 /// 1) 优先读 ~/.claude-mem/settings.json 的 CLAUDE_MEM_WORKER_PORT
-/// 2) 回退 37700 + uid%100（与 worker 默认公式一致）；无 uid 回退 37777
+/// 2) 缺失/解析失败时回退 37777（worker DEFAULTS.CLAUDE_MEM_WORKER_PORT）
 fn claude_mem_port() -> u16 {
     if let Some(home) = crate::platform::home_dir() {
         let path = home.join(".claude-mem").join("settings.json");
@@ -35,11 +32,7 @@ fn claude_mem_port() -> u16 {
             }
         }
     }
-    #[cfg(unix)]
-    let uid = Some(unsafe { libc::getuid() } as u32);
-    #[cfg(not(unix))]
-    let uid = None;
-    claude_mem_port_fallback(uid)
+    claude_mem_port_fallback()
 }
 
 fn port_in_use(port: u16) -> bool {
@@ -291,13 +284,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_port_fallback_formula() {
-        // uid%100 公式：37700 + (uid % 100)
-        assert_eq!(claude_mem_port_fallback(Some(501)), 37701);
-        assert_eq!(claude_mem_port_fallback(Some(577)), 37777);
-        assert_eq!(claude_mem_port_fallback(Some(600)), 37700);
-        // 无 uid（Windows）回退固定 37777
-        assert_eq!(claude_mem_port_fallback(None), 37777);
+    fn test_port_fallback_default() {
+        // 无 settings 时回退 37777，与 worker DEFAULTS 一致
+        assert_eq!(claude_mem_port_fallback(), 37777);
     }
 
     #[test]
