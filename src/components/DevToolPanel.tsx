@@ -7,10 +7,14 @@ export function DevToolPanel({
   command,
   title,
   width,
+  visible = true,
 }: {
   command: "ensure_acemcp_running" | "ensure_claude_mem_running";
   title: string;
-  width: number;
+  /** 右侧窄面板模式给定固定宽度；主编辑区模式留空，自适应填满 */
+  width?: number;
+  /** 主区保活模式：隐藏时不卸载 iframe，仅 display:none */
+  visible?: boolean;
 }) {
   const [status, setStatus] = useState<ServiceStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +32,7 @@ export function DevToolPanel({
   }, [command]);
 
   return (
-    <div style={{ width, height: "100%", display: "flex", flexDirection: "column", background: "var(--bg-sidebar)" }}>
+    <div style={{ width: width ?? "100%", height: "100%", display: visible ? "flex" : "none", flexDirection: "column", background: "var(--bg-sidebar)" }}>
       <div style={{ padding: "8px 12px", fontSize: 13, fontWeight: 600, color: "var(--text-primary)", borderBottom: "1px solid var(--border-dim)" }}>
         {title}
       </div>

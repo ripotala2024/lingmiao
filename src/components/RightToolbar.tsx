@@ -2,18 +2,22 @@ import type { ReactNode } from "react";
 import { IconButton } from "./IconButton";
 import { Folder, Search, GitBranch, History, Settings, Terminal, Database, Brain } from "lucide-react";
 import { useI18n } from "../i18n";
-import type { RightPanel } from "../hooks/useProjectPanels";
+import type { RightPanel, MainTool } from "../hooks/useProjectPanels";
 
 export function RightToolbar({
   activePanel,
+  activeTool,
   onToggle,
+  onToggleTool,
   terminalActive,
   onToggleTerminal,
   onOpenSearch,
   onOpenSettings,
 }: {
   activePanel: RightPanel;
+  activeTool: MainTool;
   onToggle: (panel: Exclude<RightPanel, null>) => void;
+  onToggleTool: (tool: Exclude<MainTool, null>) => void;
   terminalActive: boolean;
   onToggleTerminal: () => void;
   onOpenSearch: () => void;
@@ -28,6 +32,14 @@ export function RightToolbar({
     { key: "files", icon: <Folder size={17} />, title: t("toolbar.fileExplorer") },
     { key: "git-changes", icon: <GitBranch size={17} />, title: t("toolbar.gitChanges") },
     { key: "git-history", icon: <History size={17} />, title: t("toolbar.gitHistory") },
+  ];
+
+  // 整页 Web UI 工具：在主编辑区全宽打开（右栏窄栏装不下）
+  const toolButtons: Array<{
+    key: Exclude<MainTool, null>;
+    icon: ReactNode;
+    title: string;
+  }> = [
     { key: "code-index", icon: <Database size={17} />, title: t("toolbar.codeIndex") },
     { key: "memory", icon: <Brain size={17} />, title: t("toolbar.memory") },
   ];
@@ -59,6 +71,16 @@ export function RightToolbar({
           title={btn.title}
           active={activePanel === btn.key}
           onClick={() => onToggle(btn.key)}
+        />
+      ))}
+
+      {toolButtons.map((btn) => (
+        <IconButton
+          key={btn.key}
+          icon={btn.icon}
+          title={btn.title}
+          active={activeTool === btn.key}
+          onClick={() => onToggleTool(btn.key)}
         />
       ))}
 

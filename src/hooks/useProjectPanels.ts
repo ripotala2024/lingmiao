@@ -1,6 +1,8 @@
 import { useState, useCallback, useRef } from "react";
 
-type RightPanel = "files" | "git-changes" | "git-history" | "code-index" | "memory" | null;
+type RightPanel = "files" | "git-changes" | "git-history" | null;
+// 主编辑区工具（整页 Web UI，右栏窄栏装不下，挪到主区全宽显示）
+type MainTool = "code-index" | "memory" | null;
 type OpenFileTab = { path: string; name: string };
 
 type OpenDiff =
@@ -10,6 +12,8 @@ type OpenDiff =
 
 export function useProjectPanels() {
   const [rightPanel, setRightPanel] = useState<RightPanel>(null);
+  // 主区工具：与文件/diff/任务视图互斥前景，但 iframe 保活（用 display 切显隐）
+  const [mainTool, setMainTool] = useState<MainTool>(null);
   const [openFilesState, setOpenFilesState] = useState<{
     tabs: OpenFileTab[];
     activePath: string | null;
@@ -33,8 +37,14 @@ export function useProjectPanels() {
     setRightPanel(panel);
   }, []);
 
+  // 主区工具开关：再次点击同一工具则收起，回到任务/文件视图
+  const handleToggleMainTool = useCallback((tool: Exclude<MainTool, null>) => {
+    setMainTool((prev) => (prev === tool ? null : tool));
+  }, []);
+
   const handleFileSelect = useCallback((path: string, name: string) => {
     setOpenDiff(null);
+    setMainTool(null);
     setOpenFilesState((prev) => ({
       tabs: prev.tabs.some((tab) => tab.path === path) ? prev.tabs : [...prev.tabs, { path, name }],
       activePath: path,
@@ -98,14 +108,17 @@ export function useProjectPanels() {
   }, []);
 
   const handleDiffFileSelect = useCallback((filePath: string, staged: boolean, label: string) => {
+    setMainTool(null);
     setOpenDiff({ kind: "file", filePath, staged, label });
   }, []);
 
   const handleCommitSelect = useCallback((hash: string, message: string) => {
+    setMainTool(null);
     setOpenDiff({ kind: "commit", hash, message });
   }, []);
 
   const handleCommitFileClick = useCallback((hash: string, filePath: string, label: string) => {
+    setMainTool(null);
     setOpenDiff({ kind: "commit-file", hash, filePath, label });
   }, []);
 
@@ -115,6 +128,7 @@ export function useProjectPanels() {
       activePath: null,
     });
     setOpenDiff(null);
+    setMainTool(null);
   }, []);
 
   const handleRightResizeStart = useCallback((e: React.MouseEvent) => {
@@ -159,6 +173,7 @@ export function useProjectPanels() {
 
   return {
     rightPanel,
+    mainTool,
     openFiles: openFilesState.tabs,
     activeFilePath: openFilesState.activePath,
     openDiff,
@@ -167,6 +182,7 @@ export function useProjectPanels() {
     setOpenDiff,
     openRightPanel,
     handleTogglePanel,
+    handleToggleMainTool,
     handleFileSelect,
     handleFileTabSelect,
     handleFileTabClose,
@@ -182,4 +198,4 @@ export function useProjectPanels() {
   };
 }
 
-export type { RightPanel, OpenDiff, OpenFileTab };
+export type { RightPanel, MainTool, OpenDiff, OpenFileTab };
