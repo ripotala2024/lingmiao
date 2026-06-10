@@ -24,7 +24,6 @@ pub const MARKETPLACES: &[(&str, &str)] = &[
         "ui-ux-pro-max-skill",
         "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill.git",
     ),
-    ("thedotmack", "https://github.com/thedotmack/claude-mem.git"),
     (
         "openai-codex",
         "https://github.com/openai/codex-plugin-cc.git",
@@ -39,7 +38,6 @@ pub const INSTALL_PLUGINS: &[&str] = &[
     "typescript-lsp@claude-plugins-official",
     "frontend-design@claude-plugins-official",
     "ui-ux-pro-max@ui-ux-pro-max-skill",
-    "claude-mem@thedotmack",
     "codex@openai-codex",
     "claude-hud@claude-hud",
 ];
@@ -877,19 +875,19 @@ mod tests {
             }
         });
         let settings = serde_json::json!({
-            "enabledPlugins": { "aib@lingmiaoai": true, "claude-mem@thedotmack": false }
+            "enabledPlugins": { "aib@lingmiaoai": true, "codex@openai-codex": false }
         });
         let plugins = super::merge_plugin_status(&installed, &settings);
         let aib = plugins.iter().find(|p| p.name == "aib@lingmiaoai").unwrap();
         assert!(aib.installed && aib.enabled);
         assert_eq!(aib.version, "2.4.16");
         assert!(aib.is_default); // 在 INSTALL_PLUGINS 内
-                                 // claude-mem 不在 installed -> installed=false
-        let mem = plugins
+                                 // codex 在 INSTALL_PLUGINS 但不在 installed -> installed=false
+        let other = plugins
             .iter()
-            .find(|p| p.name == "claude-mem@thedotmack")
+            .find(|p| p.name == "codex@openai-codex")
             .unwrap();
-        assert!(!mem.installed && !mem.enabled);
+        assert!(!other.installed && !other.enabled);
     }
 
     #[test]
