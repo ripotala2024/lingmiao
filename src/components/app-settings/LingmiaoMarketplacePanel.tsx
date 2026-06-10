@@ -1,64 +1,106 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-
-interface CmdResult { ok: boolean; stdout: string; stderr: string; }
-interface StepProgress { label: string; ok: boolean; detail: string; }
+import type { MarketplaceStatus, LingmiaoCmdResult } from "../../types";
+import { PluginRow } from "./lingmiao-market/PluginRow";
+import s from "../../styles";
 
 export function LingmiaoMarketplacePanel() {
-  const [list, setList] = useState<string>("");
-  const [syncing, setSyncing] = useState(false);
-  const [progress, setProgress] = useState<StepProgress[]>([]);
+  const [data, setData] = useState<MarketplaceStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [logs, setLogs] = useState<string[]>([]);
 
-  const refresh = () => {
-    invoke<CmdResult>("lingmiao_marketplace_list")
-      .then((r) => setList(r.stdout || r.stderr))
-      .catch((e) => setList(String(e)));
-  };
+  const refresh = useCallback(() => {
+    invoke<MarketplaceStatus>("lingmiao_plugin_status")
+      .then(setData)
+      .catch((e) => setLogs((l) => [...l, `状态读取失败: ${String(e)}`]));
+  }, []);
 
   useEffect(() => {
     refresh();
-    const un = listen<StepProgress>("lingmiao-market-progress", (e) => {
-      setProgress((p) => [...p, e.payload]);
+    const un = listen<{ label: string; ok: boolean; detail: string }>("lingmiao-market-progress", (e) => {
+      setLogs((l) => [
+        ...l,
+        `${e.payload.ok ? "✓" : "✗"} ${e.payload.label}${e.payload.detail ? `: ${e.payload.detail.slice(0, 200)}` : ""}`,
+      ]);
     });
-    return () => { un.then((f) => f()); };
-  }, []);
+    return () => {
+      un.then((f) => f());
+    };
+  }, [refresh]);
 
-  const sync = async () => {
-    setSyncing(true);
-    setProgress([]);
+  const onAction = useCallback(
+    async (plugin: string, action: "install" | "enable" | "disable") => {
+      setBusy(true);
+      try {
+        const r = await invoke<LingmiaoCmdResult>("lingmiao_plugin_action", { req: { plugin, action } });
+        setLogs((l) => [...l, `${r.ok ? "✓" : "✗"} ${action} ${plugin}: ${r.ok ? "成功" : r.stderr.slice(0, 200)}`]);
+        refresh();
+      } catch (e) {
+        setLogs((l) => [...l, `✗ ${action} ${plugin}: ${String(e)}`]);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [refresh],
+  );
+
+  const updateMarket = useCallback(
+    async (name: string) => {
+      setBusy(true);
+      try {
+        const r = await invoke<LingmiaoCmdResult>("lingmiao_marketplace_update", { name });
+        setLogs((l) => [...l, `${r.ok ? "✓" : "✗"} 更新市场 ${name}: ${r.ok ? "成功" : r.stderr.slice(0, 200)}`]);
+        refresh();
+      } catch (e) {
+        setLogs((l) => [...l, `✗ 更新市场 ${name}: ${String(e)}`]);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [refresh],
+  );
+
+  const syncAll = useCallback(async () => {
+    setBusy(true);
+    setLogs([]);
     try {
       await invoke("lingmiao_sync_marketplaces");
       refresh();
     } catch (e) {
-      setProgress((p) => [...p, { label: "错误", ok: false, detail: String(e) }]);
+      setLogs((l) => [...l, `✗ 同步失败: ${String(e)}`]);
     } finally {
-      setSyncing(false);
+      setBusy(false);
     }
-  };
+  }, [refresh]);
 
   return (
-    <div key="lingmiao-market" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 12 }}>
-      <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text-primary)" }}>插件市场</div>
-      <button onClick={sync} disabled={syncing} style={{ padding: "6px 14px", alignSelf: "flex-start" }}>
-        {syncing ? "同步中…" : "更新全部市场 + 同步插件"}
-      </button>
-
-      {progress.length > 0 && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 200, overflow: "auto" }}>
-          {progress.map((p, i) => (
-            <div key={i} style={{ fontSize: 12, color: p.ok ? "var(--text-success, #3fb950)" : "var(--text-error, #f85149)" }}>
-              {p.ok ? "✓" : "✗"} {p.label}
-              {!p.ok && p.detail ? <span style={{ opacity: 0.8 }}>：{p.detail.slice(0, 200)}</span> : null}
-            </div>
-          ))}
+    <div style={s.lingmiaoPanelBody}>
+      <div style={s.lingmiaoInputRow}>
+        <div style={{ flex: 1 }}>
+          <div style={s.lingmiaoSectionTitle}>插件市场</div>
         </div>
-      )}
+        <button style={s.lingmiaoBtn} disabled={busy} onClick={syncAll}>
+          {busy ? "处理中…" : "更新全部 + 同步"}
+        </button>
+      </div>
 
-      <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)", marginTop: 8 }}>已添加市场</div>
-      <pre style={{ fontSize: 11, background: "var(--bg-sidebar)", padding: 10, borderRadius: 6, overflow: "auto", maxHeight: 240, color: "var(--text-primary)" }}>
-        {list || "（点击上方按钮同步）"}
-      </pre>
+      <div style={s.lingmiaoSectionTitle}>市场</div>
+      {data?.marketplaces.map((m) => (
+        <div key={m.name} style={s.pluginRow}>
+          <span style={{ flex: 1, fontSize: 13, color: "var(--text-primary)" }}>{m.name}</span>
+          <button style={s.lingmiaoBtn} disabled={busy} onClick={() => updateMarket(m.name)}>
+            更新此市场
+          </button>
+        </div>
+      ))}
+
+      <div style={s.lingmiaoSectionTitle}>插件</div>
+      {data?.plugins.map((p) => (
+        <PluginRow key={p.name} plugin={p} busy={busy} onAction={onAction} />
+      ))}
+
+      {logs.length > 0 ? <pre style={s.initLogBox}>{logs.join("\n")}</pre> : null}
     </div>
   );
 }
