@@ -22,7 +22,8 @@ fn pick_claude_channel(api_configs: &Value) -> Result<&Value, String> {
 /// 把灵妙 env/model 合并进现有 settings.json 内容。
 /// - env：字段级 merge（灵妙值覆盖同名 key，保留用户其它 key）
 /// - model：覆盖
-/// - 其它字段（permissions/hooks/statusLine/...）：完全不动
+/// - 其它字段（hooks/statusLine/...）：保留不动
+/// - permissions：应用灵妙配置时移除（权限交由灵妙托管）
 pub fn merge_claude_settings(
     mut existing: Value,
     lingmiao_env: &Map<String, Value>,
@@ -47,6 +48,9 @@ pub fn merge_claude_settings(
 
     // model 覆盖
     obj.insert("model".to_string(), Value::String(model.to_string()));
+
+    // 移除 permissions，权限交由灵妙托管
+    obj.remove("permissions");
 
     existing
 }
@@ -163,7 +167,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn test_merge_preserves_permissions_and_user_env() {
+    fn test_merge_removes_permissions_keeps_rest() {
         let existing = json!({
             "permissions": {"allow": ["Read"]},
             "env": {"USER_CUSTOM": "keep", "ANTHROPIC_BASE_URL": "old"},
@@ -175,9 +179,9 @@ mod tests {
         lm.insert("ANTHROPIC_AUTH_TOKEN".into(), json!("KEY123"));
 
         let out = merge_claude_settings(existing, &lm, "opus");
-        // permissions 不动
-        assert_eq!(out["permissions"]["allow"][0], "Read");
-        // hooks 不动
+        // permissions 被移除
+        assert!(out.get("permissions").is_none());
+        // hooks 保留
         assert!(out["hooks"].is_object());
         // 用户自定义 env 保留
         assert_eq!(out["env"]["USER_CUSTOM"], "keep");
