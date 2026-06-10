@@ -31,7 +31,7 @@ import { FontPanel } from "./app-settings/FontPanel";
 import { SkillsPanel } from "./app-settings/SkillsPanel";
 import { LingmiaoInitPanel } from "./app-settings/LingmiaoInitPanel";
 import { LingmiaoMarketplacePanel } from "./app-settings/LingmiaoMarketplacePanel";
-import { LingmiaoAccountPanel } from "./app-settings/LingmiaoAccountPanel";
+import { LingmiaoSettingsPanel } from "./app-settings/LingmiaoSettingsPanel";
 import { getAgentSettingsFilePath } from "./app-settings/shared";
 import type { AgentKey, AppSettingsNavItem, NavKey, NavSection } from "./app-settings/types";
 
@@ -40,8 +40,6 @@ const NAV_ITEMS: AppSettingsNavItem[] = [
   { key: "theme", labelKey: "appSettings.theme", section: "application", icon: Monitor },
   { key: "fonts", labelKey: "appSettings.fonts", section: "application", icon: Type },
   { key: "shortcuts", labelKey: "appSettings.shortcuts", section: "application", icon: Keyboard },
-  { key: "skills", labelKey: "skill.settings.navLabel", section: "application", icon: Blocks },
-  { key: "account", labelKey: "灵妙账号", section: "application", icon: KeyRound },
   {
     key: "claude",
     labelKey: "Claude Code",
@@ -58,6 +56,8 @@ const NAV_ITEMS: AppSettingsNavItem[] = [
     filePath: getAgentSettingsFilePath("codex"),
     lang: "toml",
   },
+  { key: "lingmiao-settings", labelKey: "appSettings.lingmiao.settings", section: "lingmiao", icon: KeyRound },
+  { key: "skills", labelKey: "appSettings.lingmiao.skills", section: "lingmiao", icon: Blocks },
   { key: "lingmiao-init", labelKey: "appSettings.lingmiao.init", section: "lingmiao", icon: Boxes },
   { key: "lingmiao-market", labelKey: "appSettings.lingmiao.market", section: "lingmiao", icon: Store },
   { key: "about", labelKey: "appSettings.about", section: "about", icon: Info },
@@ -208,8 +208,8 @@ export function AppSettingsDialog({
             <LingmiaoInitPanel key="lingmiao-init" />
           ) : activeNav === "lingmiao-market" ? (
             <LingmiaoMarketplacePanel key="lingmiao-market" />
-          ) : activeNav === "account" ? (
-            <LingmiaoAccountPanel key="account" />
+          ) : activeNav === "lingmiao-settings" ? (
+            <LingmiaoSettingsPanel key="lingmiao-settings" />
           ) : activeNav === "about" ? (
             <AboutPanel key="about" />
           ) : (
