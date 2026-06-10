@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import type { SendShortcut } from "../../shortcuts";
 
-export type NavKey = "general" | "theme" | "fonts" | "shortcuts" | "skills" | "about" | "claude" | "codex";
+export type NavKey = "general" | "theme" | "fonts" | "shortcuts" | "skills" | "about" | "claude" | "codex" | "lingmiao-init" | "lingmiao-market";
 
 export interface AppSettings {
   claude_path: string;
@@ -16,7 +16,7 @@ export interface AgentVersions {
 
 export type AgentKey = "claude" | "codex";
 
-export type NavSection = "application" | "agents" | "about";
+export type NavSection = "application" | "agents" | "lingmiao" | "about";
 
 export interface AppSettingsNavItem {
   key: NavKey;

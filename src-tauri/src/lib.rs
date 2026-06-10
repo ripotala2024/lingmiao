@@ -19,6 +19,7 @@ mod skills;
 mod storage;
 mod subprocess;
 mod usage;
+mod lingmiao_init;
 
 use session::{ClaudeSessionInfo, CodexSessionInfo};
 
@@ -154,6 +155,14 @@ pub fn run() {
             skills::cleanup_installations_for_project,
             skills::delete_skill,
             skills::list_claude_skills,
+            lingmiao_init::lingmiao_marketplace_list,
+            lingmiao_init::lingmiao_sync_marketplaces,
+            lingmiao_init::lingmiao_plugin_action,
+            lingmiao_init::lingmiao_init_cleanup_git,
+            lingmiao_init::lingmiao_init_npm_packages,
+            lingmiao_init::lingmiao_init_agent_browser,
+            lingmiao_init::lingmiao_init_rtk,
+            lingmiao_init::lingmiao_init_lsp,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
