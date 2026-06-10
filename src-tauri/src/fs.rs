@@ -464,7 +464,7 @@ pub async fn create_directory(path: String, project_path: String) -> Result<(), 
 }
 
 /// First-segment names under the project root that are never deletable through this command.
-const PROTECTED_FIRST_SEGMENTS: &[&str] = &[".git", ".nezha"];
+const PROTECTED_FIRST_SEGMENTS: &[&str] = &[".git", ".lingmiao"];
 
 /// Validate a deletion target. Unlike `validate_path_within`, the target itself is NOT
 /// canonicalized — only its parent — so symlinks are moved to trash as themselves rather than

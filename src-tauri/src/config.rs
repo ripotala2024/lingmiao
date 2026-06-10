@@ -3,8 +3,7 @@ use std::path::Path;
 
 use crate::storage::atomic_write;
 
-const DEFAULT_CONFIG: &str = r#"# Nezha project configuration
-# https://github.com/hanshuaikang/nezha
+const DEFAULT_CONFIG: &str = r#"# Lingmiao project configuration
 
 [agent]
 # Default agent to use for new tasks: "claude" or "codex"
@@ -69,14 +68,28 @@ impl Default for ProjectConfig {
     }
 }
 
-/// Creates `.nezha/config.toml` in the project directory if it doesn't already exist.
-/// Also ensures `.nezha/attachments/` exists.
+/// 打开项目时把 `<project>/.nezha` 就地迁移到 `<project>/.lingmiao`（单向、幂等）。
+/// 失败不阻断流程，仅记录日志。
+fn migrate_legacy_project_dir(project_path: &str) {
+    let new_dir = Path::new(project_path).join(".lingmiao");
+    let legacy = Path::new(project_path).join(".nezha");
+    if new_dir.exists() || !legacy.exists() {
+        return;
+    }
+    if let Err(e) = fs::rename(&legacy, &new_dir) {
+        eprintln!("[migrate] 项目目录迁移失败 {legacy:?}: {e}");
+    }
+}
+
+/// Creates `.lingmiao/config.toml` in the project directory if it doesn't already exist.
+/// Also ensures `.lingmiao/attachments/` exists.
 /// Returns the parsed config.
 #[tauri::command]
 pub fn init_project_config(project_path: String) -> Result<ProjectConfig, String> {
-    let nezha_dir = Path::new(&project_path).join(".nezha");
-    let config_path = nezha_dir.join("config.toml");
-    let attachments_dir = nezha_dir.join("attachments");
+    migrate_legacy_project_dir(&project_path);
+    let lingmiao_dir = Path::new(&project_path).join(".lingmiao");
+    let config_path = lingmiao_dir.join("config.toml");
+    let attachments_dir = lingmiao_dir.join("attachments");
 
     fs::create_dir_all(&attachments_dir).map_err(|e| e.to_string())?;
 
@@ -110,11 +123,11 @@ pub fn init_project_config(project_path: String) -> Result<ProjectConfig, String
     Ok(config)
 }
 
-/// Reads `.nezha/config.toml` from the project directory.
+/// Reads `.lingmiao/config.toml` from the project directory.
 /// Returns the default config if the file doesn't exist yet.
 #[tauri::command]
 pub fn read_project_config(project_path: String) -> Result<ProjectConfig, String> {
-    let config_path = Path::new(&project_path).join(".nezha").join("config.toml");
+    let config_path = Path::new(&project_path).join(".lingmiao").join("config.toml");
     if !config_path.exists() {
         return Ok(ProjectConfig::default());
     }
@@ -123,12 +136,12 @@ pub fn read_project_config(project_path: String) -> Result<ProjectConfig, String
     Ok(config)
 }
 
-/// Writes updated config to `.nezha/config.toml`, creating the directory if needed.
+/// Writes updated config to `.lingmiao/config.toml`, creating the directory if needed.
 #[tauri::command]
 pub fn write_project_config(project_path: String, config: ProjectConfig) -> Result<(), String> {
-    let nezha_dir = Path::new(&project_path).join(".nezha");
-    fs::create_dir_all(&nezha_dir).map_err(|e| e.to_string())?;
-    let config_path = nezha_dir.join("config.toml");
+    let lingmiao_dir = Path::new(&project_path).join(".lingmiao");
+    fs::create_dir_all(&lingmiao_dir).map_err(|e| e.to_string())?;
+    let config_path = lingmiao_dir.join("config.toml");
     let raw = toml::to_string_pretty(&config).map_err(|e| e.to_string())?;
     atomic_write(&config_path, &raw)
 }
@@ -171,4 +184,44 @@ pub fn write_agent_config_file(agent: String, content: String) -> Result<(), Str
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     atomic_write(&path, &content)
+}
+
+#[cfg(test)]
+mod project_migration_tests {
+    use super::*;
+    use std::fs;
+
+    fn unique_tmp(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("lingmiao_proj_{}_{}", tag, std::process::id()))
+    }
+
+    #[test]
+    fn migrates_project_dir_preserving_config() {
+        let proj = unique_tmp("has_legacy");
+        let _ = fs::remove_dir_all(&proj);
+        let legacy = proj.join(".nezha");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("config.toml"), b"[agent]\nprompt_prefix = \"hi\"\n").unwrap();
+
+        migrate_legacy_project_dir(proj.to_str().unwrap());
+
+        assert!(!proj.join(".nezha").exists());
+        let moved = proj.join(".lingmiao").join("config.toml");
+        assert!(moved.exists());
+        assert!(fs::read_to_string(&moved).unwrap().contains("hi"));
+        fs::remove_dir_all(&proj).ok();
+    }
+
+    #[test]
+    fn skips_project_dir_when_new_exists() {
+        let proj = unique_tmp("both");
+        let _ = fs::remove_dir_all(&proj);
+        fs::create_dir_all(proj.join(".nezha")).unwrap();
+        fs::create_dir_all(proj.join(".lingmiao")).unwrap();
+
+        migrate_legacy_project_dir(proj.to_str().unwrap());
+
+        assert!(proj.join(".nezha").exists(), "legacy untouched when new exists");
+        fs::remove_dir_all(&proj).ok();
+    }
 }
