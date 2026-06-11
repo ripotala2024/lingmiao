@@ -417,6 +417,49 @@ fn uninstall_legacy_claude_mem() -> (bool, String) {
     (ok, notes.join("；"))
 }
 
+/// 卸载官版 claude-hud@claude-hud：uninstall 插件 + remove 市场 + 删插件缓存。
+/// 绝不触碰用户配置目录。返回 (ok, detail)。
+fn uninstall_legacy_claude_hud() -> (bool, String) {
+    let mut notes: Vec<String> = Vec::new();
+    let mut ok = true;
+
+    // 1) 卸载插件
+    let un = run_shell("claude plugin uninstall claude-hud@claude-hud");
+    if un.ok || legacy_cleanup_satisfied(&un.stderr) {
+        notes.push("插件已卸载/本就未装".into());
+    } else {
+        ok = false;
+        notes.push(format!("卸载失败：{}", un.stderr.trim()));
+    }
+
+    // 2) 移除市场源
+    let rm = run_shell("claude plugin marketplace remove claude-hud");
+    if rm.ok || legacy_cleanup_satisfied(&rm.stderr) {
+        notes.push("市场已移除/本就不存在".into());
+    } else {
+        ok = false;
+        notes.push(format!("移除市场失败：{}", rm.stderr.trim()));
+    }
+
+    // 3) 删插件缓存目录（不动用户配置目录）
+    if let Some(root) = plugin_cache_root() {
+        let dir = root.join("claude-hud").join("claude-hud");
+        if dir.exists() {
+            match std::fs::remove_dir_all(&dir) {
+                Ok(_) => notes.push("插件缓存已清除".into()),
+                Err(e) => {
+                    ok = false;
+                    notes.push(format!("清缓存失败：{e}"));
+                }
+            }
+        } else {
+            notes.push("无残留缓存".into());
+        }
+    }
+
+    (ok, notes.join("；"))
+}
+
 /// 插件缓存根目录 ~/.claude/plugins/cache。找不到 home 时返回 None。
 fn plugin_cache_root() -> Option<std::path::PathBuf> {
     crate::platform::home_dir().map(|h| h.join(".claude").join("plugins").join("cache"))
