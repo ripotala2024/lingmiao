@@ -28,7 +28,6 @@ pub const MARKETPLACES: &[(&str, &str)] = &[
         "openai-codex",
         "https://github.com/openai/codex-plugin-cc.git",
     ),
-    ("claude-hud", "jarrodwatts/claude-hud"), // owner/repo 简写，claude CLI 等价于完整 GitHub URL
 ];
 
 pub const INSTALL_PLUGINS: &[&str] = &[
@@ -39,7 +38,6 @@ pub const INSTALL_PLUGINS: &[&str] = &[
     "frontend-design@claude-plugins-official",
     "ui-ux-pro-max@ui-ux-pro-max-skill",
     "codex@openai-codex",
-    "claude-hud@claude-hud",
 ];
 
 pub const DISABLE_PLUGINS: &[&str] = &["example-skills@anthropic-agent-skills"];
@@ -346,6 +344,17 @@ fn sync_marketplaces_inner(app: &tauri::AppHandle, token: &str, force: bool) -> 
             &detail,
         );
     }
+    // 清理过时官版 claude-hud（HUD 已随 aib 自带）。不计入成败统计，仅 emit 告知。
+    {
+        let (ok, detail) = uninstall_legacy_claude_hud();
+        emit(
+            app,
+            "lingmiao-market-progress",
+            "清理过时插件 claude-hud@claude-hud",
+            ok,
+            &detail,
+        );
+    }
     emit(
         app,
         "lingmiao-market-progress",
@@ -401,6 +410,49 @@ fn uninstall_legacy_claude_mem() -> (bool, String) {
     // 3) 删插件缓存目录（不动数据目录 ~/.claude-mem/）
     if let Some(root) = plugin_cache_root() {
         let dir = root.join("thedotmack").join("claude-mem");
+        if dir.exists() {
+            match std::fs::remove_dir_all(&dir) {
+                Ok(_) => notes.push("插件缓存已清除".into()),
+                Err(e) => {
+                    ok = false;
+                    notes.push(format!("清缓存失败：{e}"));
+                }
+            }
+        } else {
+            notes.push("无残留缓存".into());
+        }
+    }
+
+    (ok, notes.join("；"))
+}
+
+/// 卸载官版 claude-hud@claude-hud：uninstall 插件 + remove 市场 + 删插件缓存。
+/// 绝不触碰用户配置目录。返回 (ok, detail)。
+fn uninstall_legacy_claude_hud() -> (bool, String) {
+    let mut notes: Vec<String> = Vec::new();
+    let mut ok = true;
+
+    // 1) 卸载插件
+    let un = run_shell("claude plugin uninstall claude-hud@claude-hud");
+    if un.ok || legacy_cleanup_satisfied(&un.stderr) {
+        notes.push("插件已卸载/本就未装".into());
+    } else {
+        ok = false;
+        notes.push(format!("卸载失败：{}", un.stderr.trim()));
+    }
+
+    // 2) 移除市场源
+    let rm = run_shell("claude plugin marketplace remove claude-hud");
+    if rm.ok || legacy_cleanup_satisfied(&rm.stderr) {
+        notes.push("市场已移除/本就不存在".into());
+    } else {
+        ok = false;
+        notes.push(format!("移除市场失败：{}", rm.stderr.trim()));
+    }
+
+    // 3) 删插件缓存目录（不动用户配置目录）
+    if let Some(root) = plugin_cache_root() {
+        let dir = root.join("claude-hud").join("claude-hud");
         if dir.exists() {
             match std::fs::remove_dir_all(&dir) {
                 Ok(_) => notes.push("插件缓存已清除".into()),
