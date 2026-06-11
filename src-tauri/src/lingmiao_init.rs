@@ -28,7 +28,6 @@ pub const MARKETPLACES: &[(&str, &str)] = &[
         "openai-codex",
         "https://github.com/openai/codex-plugin-cc.git",
     ),
-    ("claude-hud", "jarrodwatts/claude-hud"), // owner/repo 简写，claude CLI 等价于完整 GitHub URL
 ];
 
 pub const INSTALL_PLUGINS: &[&str] = &[
@@ -39,7 +38,6 @@ pub const INSTALL_PLUGINS: &[&str] = &[
     "frontend-design@claude-plugins-official",
     "ui-ux-pro-max@ui-ux-pro-max-skill",
     "codex@openai-codex",
-    "claude-hud@claude-hud",
 ];
 
 pub const DISABLE_PLUGINS: &[&str] = &["example-skills@anthropic-agent-skills"];
