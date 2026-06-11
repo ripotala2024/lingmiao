@@ -346,6 +346,17 @@ fn sync_marketplaces_inner(app: &tauri::AppHandle, token: &str, force: bool) -> 
             &detail,
         );
     }
+    // 清理过时官版 claude-hud（HUD 已随 aib 自带）。不计入成败统计，仅 emit 告知。
+    {
+        let (ok, detail) = uninstall_legacy_claude_hud();
+        emit(
+            app,
+            "lingmiao-market-progress",
+            "清理过时插件 claude-hud@claude-hud",
+            ok,
+            &detail,
+        );
+    }
     emit(
         app,
         "lingmiao-market-progress",
