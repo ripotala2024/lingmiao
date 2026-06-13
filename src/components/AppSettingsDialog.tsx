@@ -11,7 +11,6 @@ import {
   Boxes,
   Store,
   KeyRound,
-  Heart,
   ExternalLink,
 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -20,11 +19,7 @@ import { useI18n } from "../i18n";
 import s from "../styles";
 import claudeLogo from "../assets/claude.svg";
 import chatgptLogo from "../assets/chatgpt.svg";
-import wechatLogo from "../assets/wechat.png";
-
-const WECHAT_GROUP_URL = "https://github.com/hanshuaikang/nezha/issues/66";
 import { AboutPanel } from "./app-settings/AboutPanel";
-import { ThanksPanel } from "./app-settings/ThanksPanel";
 import { AgentConfigPanel } from "./app-settings/AgentConfigPanel";
 import { GeneralPanel } from "./app-settings/GeneralPanel";
 import { ShortcutsPanel } from "./app-settings/ShortcutsPanel";
@@ -64,22 +59,7 @@ const NAV_ITEMS: AppSettingsNavItem[] = [
   { key: "skills", labelKey: "appSettings.lingmiao.skills", section: "lingmiao", icon: Blocks },
   { key: "lingmiao-init", labelKey: "appSettings.lingmiao.init", section: "lingmiao", icon: Boxes },
   { key: "lingmiao-market", labelKey: "appSettings.lingmiao.market", section: "lingmiao", icon: Store },
-  {
-    key: "community",
-    labelKey: "appSettings.community",
-    section: "community",
-    logo: wechatLogo,
-    url: WECHAT_GROUP_URL,
-  },
   { key: "about", labelKey: "appSettings.about", section: "about", icon: Info },
-  {
-    key: "thanks",
-    labelKey: "appSettings.thanks",
-    section: "about",
-    icon: Heart,
-    iconColor: "#ef4444",
-    iconFill: "#ef4444",
-  },
 ];
 
 const SECTION_ORDER: NavSection[] = ["application", "agents", "lingmiao", "community", "about"];
@@ -254,8 +234,6 @@ export function AppSettingsDialog({
             <LingmiaoSettingsPanel key="lingmiao-settings" />
           ) : activeNav === "about" ? (
             <AboutPanel key="about" />
-          ) : activeNav === "thanks" ? (
-            <ThanksPanel key="thanks" />
           ) : (
             <AgentConfigPanel
               key={activeNav}

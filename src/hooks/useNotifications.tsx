@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NotificationResult } from "../types";
 import { useI18n } from "../i18n";
@@ -39,16 +39,6 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       setLoading(false);
     }
   }, [t]);
-
-  useEffect(() => {
-    fetchNotifications();
-    // Long-running desktop app: poll periodically so users who never restart
-    // still receive new notifications. The backend throttles actual remote
-    // fetches to once per hour, so this only triggers a network hit every 6h.
-    const POLL_INTERVAL_MS = 6 * 60 * 60 * 1000;
-    const interval = setInterval(fetchNotifications, POLL_INTERVAL_MS);
-    return () => clearInterval(interval);
-  }, [fetchNotifications]);
 
   const markRead = useCallback(async (id: string) => {
     try {

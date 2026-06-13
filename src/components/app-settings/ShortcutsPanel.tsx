@@ -103,6 +103,7 @@ export function ShortcutsPanel() {
     codex_path: "",
     send_shortcut: DEFAULT_SEND_SHORTCUT,
     terminal_shift_enter_newline: DEFAULT_SHIFT_ENTER_NEWLINE,
+    claude_long_context_1m: false,
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);

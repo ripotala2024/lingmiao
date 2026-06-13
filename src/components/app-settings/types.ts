@@ -40,6 +40,7 @@ export interface AppSettings {
   codex_path: string;
   send_shortcut: SendShortcut;
   terminal_shift_enter_newline: boolean;
+  claude_long_context_1m: boolean;
 }
 
 export interface AgentVersions {
