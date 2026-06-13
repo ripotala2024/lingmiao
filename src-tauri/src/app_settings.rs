@@ -48,6 +48,8 @@ pub struct AppSettings {
     pub send_shortcut: String,
     #[serde(default = "default_shift_enter_newline")]
     pub terminal_shift_enter_newline: bool,
+    #[serde(default)]
+    pub claude_long_context_1m: bool,
 }
 
 impl Default for AppSettings {
@@ -57,6 +59,7 @@ impl Default for AppSettings {
             codex_path: String::new(),
             send_shortcut: default_send_shortcut(),
             terminal_shift_enter_newline: default_shift_enter_newline(),
+            claude_long_context_1m: false,
         }
     }
 }
@@ -309,6 +312,7 @@ fn normalize_settings(settings: AppSettings) -> AppSettings {
         codex_path: resolve_agent_launch_spec_from_path("codex", &settings.codex_path).program,
         send_shortcut: normalize_send_shortcut(settings.send_shortcut),
         terminal_shift_enter_newline: settings.terminal_shift_enter_newline,
+        claude_long_context_1m: settings.claude_long_context_1m,
     }
 }
 
@@ -324,6 +328,7 @@ fn load_settings_unlocked() -> AppSettings {
             codex_path: detect_path("codex"),
             send_shortcut: default_send_shortcut(),
             terminal_shift_enter_newline: default_shift_enter_newline(),
+            claude_long_context_1m: false,
         });
         if let Ok(dir) = crate::storage::lingmiao_dir() {
             let _ = fs::create_dir_all(&dir);
