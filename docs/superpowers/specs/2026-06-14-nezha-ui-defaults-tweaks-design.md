@@ -11,7 +11,7 @@
 1. 彻底停用左下角通知按钮，并且不再发起任何版本/更新检查类的远程拉取。
 2. 设置页隐藏「社区（交流群）」与「感谢」两个导航入口。
 3. ClaudeCode 配置页一键应用灵妙配置时，写入 `~/.claude/settings.json` 的
-   `effectLevel` 默认 `max`、`model` 默认 `opus`；并新增一个「1M 上下文」开关，
+   `effortLevel` 默认 `max`、`model` 默认 `opus`；并新增一个「1M 上下文」开关，
    默认关闭，开启后 `model` 写为 `opus[1m]`。
 
 经探查确认：nezha **没有**独立的版本更新检查模块。唯一的远程网络拉取是
@@ -19,7 +19,7 @@
 `min_app_version` / `max_app_version` 过滤通知——这同时承担了「版本相关公告」职责。
 因此「关闭通知按钮 + 不做更新检查」本质是停用同一套通知系统。
 
-`effectLevel` 不是 Claude Code 原生字段，仓库内无既有定义。按用户字面要求，作为
+`effortLevel` 不是 Claude Code 原生字段，仓库内无既有定义。按用户字面要求，作为
 `settings.json` 顶层字段（与 `model` 平级）写入，值 `"max"`。
 
 ## 块 1 — 彻底停用通知与更新检查
@@ -79,7 +79,7 @@
 
 ## 块 3 — ClaudeCode 默认值 + 1M 上下文开关
 
-**目标：** 一键应用灵妙配置时强制写入 `effectLevel=max`、`model` 默认 `opus`；
+**目标：** 一键应用灵妙配置时强制写入 `effortLevel=max`、`model` 默认 `opus`；
 新增「1M 上下文」开关（默认关），开启时 `model=opus[1m]`。
 
 ### 3.1 后端：app_settings 新增开关字段
@@ -108,8 +108,8 @@
     const DEFAULT_EFFECT_LEVEL: &str = "max";
     ```
   - `merge_claude_settings` 签名改为接收最终 `model: &str`（由调用方按开关决定）
-    并新增写入 `effectLevel`：
-    - 顶层强制 `obj.insert("effectLevel", "max")`（无视渠道/用户原值）。
+    并新增写入 `effortLevel`：
+    - 顶层强制 `obj.insert("effortLevel", "max")`（无视渠道/用户原值）。
     - 顶层强制 `obj.insert("model", <model>)`（无视渠道返回）。
     - 其余逻辑不变（env 字段级 merge、移除 permissions、清 AUTH_TOKEN）。
   - `apply_lingmiao_claude_config`：
@@ -139,26 +139,26 @@
 ### 3.4 单测更新
 
 - `lingmiao_apply.rs` 测试：
-  - `merge_claude_settings` 断言写入 `effectLevel == "max"`。
+  - `merge_claude_settings` 断言写入 `effortLevel == "max"`。
   - 传 `"opus"` 时 `model == "opus"`；传 `"opus[1m]"` 时 `model == "opus[1m]"`。
   - 移除 `test_strip_model_suffix`（若函数删除）。
 
 **验证：**
 
 - `cargo +stable test`（lingmiao_apply 单测）通过。
-- 开关关闭时应用灵妙配置 → settings.json `model: "opus"`、`effectLevel: "max"`。
-- 开关开启时应用 → `model: "opus[1m]"`、`effectLevel: "max"`。
+- 开关关闭时应用灵妙配置 → settings.json `model: "opus"`、`effortLevel: "max"`。
+- 开关开启时应用 → `model: "opus[1m]"`、`effortLevel: "max"`。
 - `pnpm build`（tsc + vite）通过；`pnpm lint` 通过。
 
 ## 不做的事（YAGNI）
 
 - 不删除 `NotificationBell.tsx` / `ThanksPanel.tsx` 等文件，仅断开入口。
-- 不为 `effectLevel` 增加可配置 UI（固定 max）。
+- 不为 `effortLevel` 增加可配置 UI（固定 max）。
 - 不动 Codex 配置逻辑。
 - 不引入新依赖。
 
 ## 风险
 
-- `effectLevel` 顶层字段假设：若 Claude Code 实际不识别该顶层字段，仅是冗余
+- `effortLevel` 顶层字段假设：若 Claude Code 实际不识别该顶层字段，仅是冗余
   无副作用字段，不影响其它配置；如需改放 `env` 内可后续微调。
 - model 强制覆盖会忽略灵妙渠道返回的 model 名——这是用户明确要求的固定默认值策略。

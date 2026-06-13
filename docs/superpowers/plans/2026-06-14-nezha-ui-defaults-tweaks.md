@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use /aib:superpowers-subagent-driven-development (recommended) or superpowers-executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 停用 nezha 通知/更新检查、设置页隐藏社区与感谢、ClaudeCode 一键应用灵妙配置时强制写入 effectLevel=max + model 默认值并支持 1M 上下文开关。
+**Goal:** 停用 nezha 通知/更新检查、设置页隐藏社区与感谢、ClaudeCode 一键应用灵妙配置时强制写入 effortLevel=max + model 默认值并支持 1M 上下文开关。
 
 **Architecture:** 三块互相独立。块1/块2 为纯前端改动（断开通知数据源与渲染、移除导航项）；块3 横跨前后端：后端 `app_settings` 新增布尔字段、`lingmiao_apply` 改为强制默认值，前端在 ClaudeCode 配置页顶部加开关。
 
@@ -228,7 +228,7 @@ git add src-tauri/src/app_settings.rs
 git commit -m "feat(app-settings): AppSettings 新增 claude_long_context_1m 字段"
 ```
 
-### Task 5: 后端 merge 逻辑改为强制 effectLevel + model 默认值
+### Task 5: 后端 merge 逻辑改为强制 effortLevel + model 默认值
 
 **Files:**
 - Modify: `src-tauri/src/lingmiao_apply.rs:27-58,60-66,68-115,166-210`
@@ -236,7 +236,7 @@ git commit -m "feat(app-settings): AppSettings 新增 claude_long_context_1m 字
 
 - [ ] **Step 1: 更新单测断言（先写失败测试）**
 
-把现有 `test_merge_removes_permissions_keeps_rest`（第 171-203 行）中调用与断言更新为新签名+effectLevel，并替换 `test_strip_model_suffix`：
+把现有 `test_merge_removes_permissions_keeps_rest`（第 171-203 行）中调用与断言更新为新签名+effortLevel，并替换 `test_strip_model_suffix`：
 
 ```rust
     #[test]
@@ -260,15 +260,15 @@ git commit -m "feat(app-settings): AppSettings 新增 claude_long_context_1m 字
         assert!(out["env"].get("ANTHROPIC_AUTH_TOKEN").is_none());
         // model 覆盖为传入值
         assert_eq!(out["model"], "opus");
-        // effectLevel 强制写入 max
-        assert_eq!(out["effectLevel"], "max");
+        // effortLevel 强制写入 max
+        assert_eq!(out["effortLevel"], "max");
     }
 
     #[test]
     fn test_merge_model_1m() {
         let out = merge_claude_settings(json!({}), &serde_json::Map::new(), "opus[1m]");
         assert_eq!(out["model"], "opus[1m]");
-        assert_eq!(out["effectLevel"], "max");
+        assert_eq!(out["effortLevel"], "max");
     }
 ```
 
@@ -277,7 +277,7 @@ git commit -m "feat(app-settings): AppSettings 新增 claude_long_context_1m 字
 - [ ] **Step 2: 运行测试确认失败**
 
 Run: `cd src-tauri && cargo +stable test --lib lingmiao_apply 2>&1 | tail -25`
-Expected: FAIL —— `out["effectLevel"]` 不存在（当前 merge 未写）；或 `test_strip_model_suffix` 编译/找不到。
+Expected: FAIL —— `out["effortLevel"]` 不存在（当前 merge 未写）；或 `test_strip_model_suffix` 编译/找不到。
 
 - [ ] **Step 3: 新增常量**
 
@@ -289,9 +289,9 @@ const MODEL_1M: &str = "opus[1m]";
 const DEFAULT_EFFECT_LEVEL: &str = "max";
 ```
 
-- [ ] **Step 4: merge_claude_settings 写入 effectLevel**
+- [ ] **Step 4: merge_claude_settings 写入 effortLevel**
 
-在 `merge_claude_settings`（第 51-52 行 model 覆盖处之后、移除 permissions 之前）新增 effectLevel 强制写入。把：
+在 `merge_claude_settings`（第 51-52 行 model 覆盖处之后、移除 permissions 之前）新增 effortLevel 强制写入。把：
 
 ```rust
     // model 覆盖
@@ -304,9 +304,9 @@ const DEFAULT_EFFECT_LEVEL: &str = "max";
     // model 覆盖
     obj.insert("model".to_string(), Value::String(model.to_string()));
 
-    // effectLevel 强制写入默认值（无视渠道/用户原值）
+    // effortLevel 强制写入默认值（无视渠道/用户原值）
     obj.insert(
-        "effectLevel".to_string(),
+        "effortLevel".to_string(),
         Value::String(DEFAULT_EFFECT_LEVEL.to_string()),
     );
 ```
@@ -354,7 +354,7 @@ Expected: 编译通过，无警告致命错误。
 
 ```bash
 git add src-tauri/src/lingmiao_apply.rs
-git commit -m "feat(lingmiao): 一键应用强制 effectLevel=max 与 model 默认值，按 1M 开关决定后缀"
+git commit -m "feat(lingmiao): 一键应用强制 effortLevel=max 与 model 默认值，按 1M 开关决定后缀"
 ```
 
 ### Task 6: 前端 AppSettings 类型与字面量补字段
@@ -528,8 +528,8 @@ Expected: 通过或无相关用例（不回归）。
 - 左下角无通知铃铛；DevTools Network 无 `notifications.json` 请求、无 `get_notifications` 调用。
 - 应用设置导航无「社区」「感谢」，其余分区正常。
 - ClaudeCode 配置页顶部出现「1M 上下文」开关，默认关闭；切换后重开面板状态保持。
-- 开关关 → 一键应用灵妙配置 → `~/.claude/settings.json` 中 `model: "opus"`、`effectLevel: "max"`。
-- 开关开 → 一键应用 → `model: "opus[1m]"`、`effectLevel: "max"`。
+- 开关关 → 一键应用灵妙配置 → `~/.claude/settings.json` 中 `model: "opus"`、`effortLevel: "max"`。
+- 开关开 → 一键应用 → `model: "opus[1m]"`、`effortLevel: "max"`。
 
 - [ ] **Step 5: 更新 CHANGELOG（若项目维护）**
 

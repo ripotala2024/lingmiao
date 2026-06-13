@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 const DEFAULT_MODEL: &str = "opus";
 const MODEL_1M: &str = "opus[1m]";
-const DEFAULT_EFFECT_LEVEL: &str = "max";
+const DEFAULT_EFFORT_LEVEL: &str = "max";
 
 fn home() -> Result<PathBuf, String> {
     crate::platform::home_dir().ok_or_else(|| "找不到用户目录".to_string())
@@ -55,11 +55,13 @@ pub fn merge_claude_settings(
     // model 覆盖
     obj.insert("model".to_string(), Value::String(model.to_string()));
 
-    // effectLevel 强制写入默认值（无视渠道/用户原值）
+    // effortLevel 强制写入默认值（无视渠道/用户原值，覆盖历史残留）
     obj.insert(
-        "effectLevel".to_string(),
-        Value::String(DEFAULT_EFFECT_LEVEL.to_string()),
+        "effortLevel".to_string(),
+        Value::String(DEFAULT_EFFORT_LEVEL.to_string()),
     );
+    // 清除历史拼写错误遗留的 effectLevel 字段
+    obj.remove("effectLevel");
 
     // 移除 permissions，权限交由灵妙托管
     obj.remove("permissions");
@@ -201,14 +203,26 @@ mod tests {
         assert!(out["env"].get("ANTHROPIC_AUTH_TOKEN").is_none());
         // model 覆盖为传入值
         assert_eq!(out["model"], "opus");
-        // effectLevel 强制写入 max
-        assert_eq!(out["effectLevel"], "max");
+        // effortLevel 强制写入 max（Claude 最高档）
+        assert_eq!(out["effortLevel"], "max");
+        // 历史拼写错误字段 effectLevel 不应再写入
+        assert!(out.get("effectLevel").is_none());
     }
 
     #[test]
     fn test_merge_model_1m() {
         let out = merge_claude_settings(json!({}), &serde_json::Map::new(), "opus[1m]");
         assert_eq!(out["model"], "opus[1m]");
-        assert_eq!(out["effectLevel"], "max");
+        assert_eq!(out["effortLevel"], "max");
+    }
+
+    #[test]
+    fn test_merge_overrides_legacy_effort_field() {
+        // 用户原有错误的 effortLevel 值（如 codex 的 xhigh）应被覆盖为 max
+        let existing = json!({ "effortLevel": "xhigh", "effectLevel": "stale" });
+        let out = merge_claude_settings(existing, &serde_json::Map::new(), "opus");
+        assert_eq!(out["effortLevel"], "max");
+        // 不再写入也不保留拼错的 effectLevel
+        assert!(out.get("effectLevel").is_none());
     }
 }
