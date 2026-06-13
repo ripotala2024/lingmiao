@@ -1,12 +1,45 @@
 import type { LucideIcon } from "lucide-react";
 import type { SendShortcut } from "../../shortcuts";
 
-export type NavKey = "general" | "theme" | "fonts" | "shortcuts" | "skills" | "about" | "claude" | "codex" | "lingmiao-settings" | "lingmiao-init" | "lingmiao-market";
+export type NavKey =
+  | "general"
+  | "theme"
+  | "fonts"
+  | "shortcuts"
+  | "hooks"
+  | "skills"
+  | "about"
+  | "thanks"
+  | "community"
+  | "claude"
+  | "codex"
+  | "lingmiao-settings"
+  | "lingmiao-init"
+  | "lingmiao-market";
+
+export interface HookInstallStatus {
+  node_path: string;
+  script_path: string;
+  claude_installed: boolean;
+  codex_installed: boolean;
+  error?: string;
+}
+
+export type HookReadinessReason = "ok" | "no_node" | "not_installed" | "version_too_low";
+
+export interface HookAgentReadiness {
+  agent: "claude" | "codex";
+  usable: boolean;
+  reason: HookReadinessReason;
+  detectedVersion: string;
+  minVersion: string;
+}
 
 export interface AppSettings {
   claude_path: string;
   codex_path: string;
   send_shortcut: SendShortcut;
+  terminal_shift_enter_newline: boolean;
 }
 
 export interface AgentVersions {
@@ -16,16 +49,22 @@ export interface AgentVersions {
 
 export type AgentKey = "claude" | "codex";
 
-export type NavSection = "application" | "agents" | "lingmiao" | "about";
+export type NavSection = "application" | "agents" | "lingmiao" | "community" | "about";
 
 export interface AppSettingsNavItem {
   key: NavKey;
   labelKey: string;
   section: NavSection;
   icon?: LucideIcon;
+  /** 覆盖图标描边颜色（默认 var(--text-secondary)） */
+  iconColor?: string;
+  /** 图标填充色（默认 "none"，传入颜色即为实心图标） */
+  iconFill?: string;
   logo?: string;
   filePath?: string;
   lang?: string;
+  /** 设置后点击该项不切换面板，而是用浏览器打开此外链 */
+  url?: string;
 }
 
 export const APP_SETTINGS_CHANGED_EVENT = "lingmiao:app-settings-changed";

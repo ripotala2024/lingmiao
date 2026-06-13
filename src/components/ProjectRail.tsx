@@ -4,6 +4,7 @@ import type { Project, Task } from "../types";
 import { ProjectAvatar } from "./ProjectAvatar";
 import { useI18n } from "../i18n";
 import s from "../styles";
+import claudeWaveGif from "../assets/gif/claude-wave.gif";
 
 type ProjectStatus = "attention" | "running" | null;
 
@@ -33,21 +34,37 @@ function getProjectStatus(tasks: Task[], projectId: string): ProjectStatus {
   return null;
 }
 
-function StatusBadge({ status }: { status: ProjectStatus }) {
+// 待确认(input_required)任务数——用于黄色数量角标
+function getAttentionCount(tasks: Task[], projectId: string): number {
+  return tasks.filter((t) => t.projectId === projectId && t.status === "input_required").length;
+}
+
+// 项目状态指示:启用角标且存在待确认任务时显示数量角标,否则回退为小圆点。
+// borderColor 用于与所在容器背景描边融合(rail 与 drawer 背景不同)。
+function AttentionIndicator({
+  status,
+  count,
+  showBadge,
+  borderColor,
+}: {
+  status: ProjectStatus;
+  count: number;
+  showBadge: boolean;
+  borderColor: string;
+}) {
   if (!status) return null;
   const isAttention = status === "attention";
+  if (showBadge && isAttention && count > 0) {
+    return (
+      <span style={{ ...s.railAttentionBadge, borderColor }}>{count > 99 ? "99+" : count}</span>
+    );
+  }
   return (
     <span
       style={{
-        position: "absolute",
-        bottom: -1,
-        right: -1,
-        width: 9,
-        height: 9,
-        borderRadius: "50%",
+        ...s.railStatusDot,
         background: isAttention ? "var(--color-warning)" : "var(--color-success)",
-        border: "2px solid var(--bg-sidebar)",
-        boxSizing: "border-box" as const,
+        borderColor,
       }}
     />
   );
@@ -57,14 +74,30 @@ function RailItem({
   project,
   isActive,
   status,
+  attentionCount,
+  showBadge,
+  waveNonce,
   onSwitch,
 }: {
   project: Project;
   isActive: boolean;
   status: ProjectStatus;
+  attentionCount: number;
+  showBadge: boolean;
+  waveNonce: number;
   onSwitch: (p: Project) => void;
 }) {
   const [hov, setHov] = useState(false);
+  const [waving, setWaving] = useState(false);
+
+  // waveNonce 每次递增(出现新的待确认任务)就触发一次性招手,3.6s 后卸载。
+  // 卸载+重新挂载可让 gif 从首帧重播,同时重启 CSS 探头/缩回动画。
+  useEffect(() => {
+    if (waveNonce <= 0) return;
+    setWaving(true);
+    const id = setTimeout(() => setWaving(false), 3600);
+    return () => clearTimeout(id);
+  }, [waveNonce]);
 
   return (
     <button
@@ -94,8 +127,22 @@ function RailItem({
         transition: isActive ? "none" : "outline-color 0.12s",
       }}
     >
-      <ProjectAvatar name={project.name} size={28} />
-      <StatusBadge status={status} />
+      {waving && (
+        <img
+          key={waveNonce}
+          src={claudeWaveGif}
+          alt=""
+          className="rail-mascot-wave"
+          style={s.railMascot}
+        />
+      )}
+      <ProjectAvatar name={project.name} size={28} style={s.railAvatarStacked} />
+      <AttentionIndicator
+        status={status}
+        count={attentionCount}
+        showBadge={showBadge}
+        borderColor="var(--bg-sidebar)"
+      />
     </button>
   );
 }
@@ -104,12 +151,14 @@ function ProjectDrawer({
   projects,
   allTasks,
   activeProjectId,
+  showBadge,
   onSwitch,
   onClose,
 }: {
   projects: Project[];
   allTasks: Task[];
   activeProjectId: string;
+  showBadge: boolean;
   onSwitch: (p: Project) => void;
   onClose: () => void;
 }) {
@@ -205,6 +254,7 @@ function ProjectDrawer({
         )}
         {filteredProjects.map((project) => {
           const status = getProjectStatus(allTasks, project.id);
+          const attentionCount = getAttentionCount(allTasks, project.id);
           const isActive = project.id === activeProjectId;
           return (
             <button
@@ -236,22 +286,12 @@ function ProjectDrawer({
             >
               <div style={{ position: "relative", flexShrink: 0 }}>
                 <ProjectAvatar name={project.name} size={28} />
-                {status && (
-                  <span
-                    style={{
-                      position: "absolute",
-                      bottom: -1,
-                      right: -1,
-                      width: 9,
-                      height: 9,
-                      borderRadius: "50%",
-                      background:
-                        status === "attention" ? "var(--color-warning)" : "var(--color-success)",
-                      border: "2px solid var(--bg-panel)",
-                      boxSizing: "border-box",
-                    }}
-                  />
-                )}
+                <AttentionIndicator
+                  status={status}
+                  count={attentionCount}
+                  showBadge={showBadge}
+                  borderColor="var(--bg-panel)"
+                />
               </div>
               <span
                 style={{
@@ -285,6 +325,7 @@ export function ProjectRail({
   projects,
   allTasks,
   activeProjectId,
+  attentionBadge = true,
   onSwitch,
   onOpen,
   singleProjectMode = false,
@@ -292,6 +333,7 @@ export function ProjectRail({
   projects: Project[];
   allTasks: Task[];
   activeProjectId: string;
+  attentionBadge?: boolean;
   onSwitch: (project: Project) => void;
   onOpen: () => void;
   singleProjectMode?: boolean;
@@ -306,6 +348,29 @@ export function ProjectRail({
     () => projects.filter((p) => !p.hiddenFromRail || p.id === activeProjectId),
     [projects, activeProjectId],
   );
+
+  // 招手触发:记录每个项目上一次的待确认数量,数量增加(0→≥1 或 n→n+1)时给该项目
+  // 递增一个 nonce,RailItem 据此播一次招手动画。首帧只做初始化播种,不为已有任务招手。
+  const prevAttentionRef = useRef<Map<string, number>>(new Map());
+  const seededRef = useRef(false);
+  const [waveNonces, setWaveNonces] = useState<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    const triggered: string[] = [];
+    for (const p of railProjects) {
+      const count = getAttentionCount(allTasks, p.id);
+      const prev = prevAttentionRef.current.get(p.id) ?? 0;
+      if (seededRef.current && count > prev) triggered.push(p.id);
+      prevAttentionRef.current.set(p.id, count);
+    }
+    seededRef.current = true;
+    if (triggered.length === 0) return;
+    setWaveNonces((prev) => {
+      const next = new Map(prev);
+      for (const id of triggered) next.set(id, (next.get(id) ?? 0) + 1);
+      return next;
+    });
+  }, [allTasks, railProjects]);
 
   return (
     <div
@@ -331,6 +396,9 @@ export function ProjectRail({
           project={project}
           isActive={project.id === activeProjectId}
           status={getProjectStatus(allTasks, project.id)}
+          attentionCount={getAttentionCount(allTasks, project.id)}
+          showBadge={attentionBadge}
+          waveNonce={waveNonces.get(project.id) ?? 0}
           onSwitch={(p) => {
             onSwitch(p);
             setDrawerOpen(false);
@@ -404,6 +472,7 @@ export function ProjectRail({
           projects={projects}
           allTasks={allTasks}
           activeProjectId={activeProjectId}
+          showBadge={attentionBadge}
           onSwitch={onSwitch}
           onClose={() => setDrawerOpen(false)}
         />

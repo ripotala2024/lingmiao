@@ -12,8 +12,10 @@ mod common_config;
 mod lingmiao_apply;
 mod config;
 mod dev_tools;
+mod event_watcher;
 mod fs;
 mod git;
+mod hooks;
 mod notification;
 mod platform;
 mod pty;
@@ -53,10 +55,57 @@ impl TaskManager {
     }
 }
 
+/// macOS: 把主窗口收起到 Dock(hide 而非退出)。
+///
+/// 原生全屏窗口独占一个 Space,直接 hide 会留下空 Space(黑屏),必须先退出全屏。
+/// 但退出全屏是带动画的异步过渡:动画结束前 `is_fullscreen()` 仍为 true,且刚结束
+/// 的一小段时间内 `hide()` 仍会被系统忽略。故先轮询等退出完成,再间隔多次 hide,
+/// 让稍晚的调用落在 Space 收起之后生效(对已隐藏窗口为无操作)。
+/// 见 tauri-apps/tauri#12056、electron/electron#20263。
+#[cfg(target_os = "macos")]
+fn hide_window_to_dock(window: tauri::Window) {
+    use std::time::Duration;
+    if !window.is_fullscreen().unwrap_or(false) {
+        let _ = window.hide();
+        return;
+    }
+    let _ = window.set_fullscreen(false);
+    std::thread::spawn(move || {
+        // 轮询等退出全屏完成(~5s 兜底)。
+        let mut exited = false;
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(50));
+            if !window.is_fullscreen().unwrap_or(false) {
+                exited = true;
+                break;
+            }
+        }
+        // 仍处于全屏(退出失败/超时)时绝不 hide,否则会重新留下黑屏的空 Space。
+        if !exited {
+            return;
+        }
+        // 退出后仍可能短暂忽略 hide,间隔多次覆盖 Space 收起的残余时间。
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_millis(120));
+            let _ = window.hide();
+        }
+    });
+}
+
+/// 前端 Cmd+W 走此命令收起窗口,复用与关闭按钮一致的全屏感知隐藏逻辑。
+/// 仅 macOS 有实际行为(其他平台前端不会触发,见 App.tsx)。
+#[tauri::command]
+fn hide_main_window(window: tauri::Window) {
+    #[cfg(target_os = "macos")]
+    hide_window_to_dock(window);
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .setup(|_app| {
+        .setup(|app| {
             // 启动早期把 ~/.nezha 单向迁移到 ~/.lingmiao（幂等）
             if let Err(e) = crate::storage::migrate_legacy_global_dir() {
                 eprintln!("[migrate] 全局目录迁移失败: {e}");
@@ -65,6 +114,13 @@ pub fn run() {
             std::thread::spawn(|| {
                 crate::app_settings::get_login_shell_path();
             });
+            // 安装 hook 脚本与用户级配置注入(失败不阻塞启动,前端可查询状态)。
+            // 结果写入缓存,供 run_task/resume_task 的 hook 信任检查零阻塞读取。
+            std::thread::spawn(|| {
+                crate::hooks::cache_status(crate::hooks::ensure_installed());
+            });
+            // 启动 hook 事件文件 watcher
+            crate::event_watcher::start(app.handle().clone());
             Ok(())
         })
         .manage(TaskManager {
@@ -78,9 +134,22 @@ pub fn run() {
             claimed_session_paths: Mutex::new(HashSet::new()),
             codex_rpc: Arc::new(Mutex::new(None)),
         })
+        .on_window_event(|window, event| {
+            // macOS: 点关闭按钮(红灯)时隐藏窗口而非退出,与 Cmd+W 行为一致;
+            // 点 Dock 图标可唤回(见下方 Reopen 处理)。
+            // 其他平台没有托盘/Dock 唤回入口,保持默认退出行为,避免窗口隐藏后无法找回。
+            #[cfg(target_os = "macos")]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                hide_window_to_dock(window.clone());
+                api.prevent_close();
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (window, event);
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            hide_main_window,
             pty::run_task,
             pty::resume_task,
             pty::cancel_task,
@@ -114,10 +183,13 @@ pub fn run() {
             git::git_file_diff,
             git::git_stage,
             git::git_unstage,
+            git::git_stage_files,
+            git::git_unstage_files,
             git::git_stage_all,
             git::git_unstage_all,
             git::git_commit,
             git::git_discard_file,
+            git::git_discard_files,
             git::git_discard_all,
             git::git_push,
             git::git_pull,
@@ -143,8 +215,8 @@ pub fn run() {
             app_settings::save_app_settings,
             app_settings::save_agent_paths,
             app_settings::save_send_shortcut,
+            app_settings::save_shift_enter_newline,
             app_settings::detect_agent_paths,
-            app_settings::detect_agent_versions,
             app_settings::detect_agent_versions_for_settings,
             app_settings::get_system_fonts,
             app_settings::check_happy_available,
@@ -152,6 +224,10 @@ pub fn run() {
             notification::mark_notification_read,
             notification::mark_all_notifications_read,
             usage::read_usage_snapshot,
+            hooks::get_hook_status,
+            hooks::get_hook_readiness,
+            hooks::install_hooks,
+            hooks::uninstall_hooks,
             skills::get_skill_hub_config,
             skills::set_skill_hub_path,
             skills::clear_skill_hub,
@@ -185,6 +261,20 @@ pub fn run() {
             dev_tools::ensure_acemcp_running,
             dev_tools::ensure_claude_mem_running,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_app_handle, _event| {
+            // macOS: 当窗口被 Cmd+W 隐藏（hide）后，点击 Dock 图标会触发 Reopen，
+            // 此时没有可见窗口，需要手动把主窗口重新显示并聚焦。
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::Manager;
+                if let tauri::RunEvent::Reopen { .. } = _event {
+                    if let Some(window) = _app_handle.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
+            }
+        });
 }

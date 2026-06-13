@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import * as RadixSelect from "@radix-ui/react-select";
-import { X, FolderOpen, ChevronDown, Check, RefreshCw } from "lucide-react";
+import { X, FolderOpen, ChevronDown, Check } from "lucide-react";
 import { permissionModeLabel, type PermissionMode, type AgentType } from "../types";
 import { useI18n } from "../i18n";
 import s from "../styles";
@@ -11,18 +11,17 @@ interface ProjectConfig {
     default: string;
     default_permission_mode: string;
     prompt_prefix: string;
-    claude_version: string;
-    codex_version: string;
   };
-  git: { commit_prompt: string };
+  git: {
+    commit_prompt: string;
+    commit_message_timeout_secs?: number;
+  };
 }
 
 const PERMISSION_MODES: PermissionMode[] = ["ask", "auto_edit", "full_access"];
-
-interface AgentVersions {
-  claude_version: string;
-  codex_version: string;
-}
+const MIN_COMMIT_MESSAGE_TIMEOUT_SECS = 1;
+const MAX_COMMIT_MESSAGE_TIMEOUT_SECS = 120;
+const DEFAULT_COMMIT_MESSAGE_TIMEOUT_SECS = 15;
 
 type NavKey = "project";
 
@@ -84,9 +83,9 @@ function ProjectSettings({ projectPath, onClose }: { projectPath: string; onClos
   const [defaultPermissionMode, setDefaultPermissionMode] = useState<PermissionMode>("ask");
   const [promptPrefix, setPromptPrefix] = useState("");
   const [commitPrompt, setCommitPrompt] = useState("");
-  const [claudeVersion, setClaudeVersion] = useState("");
-  const [codexVersion, setCodexVersion] = useState("");
-  const [detecting, setDetecting] = useState(false);
+  const [commitMessageTimeoutSecs, setCommitMessageTimeoutSecs] = useState(
+    String(DEFAULT_COMMIT_MESSAGE_TIMEOUT_SECS),
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -101,27 +100,43 @@ function ProjectSettings({ projectPath, onClose }: { projectPath: string; onClos
         }
         setPromptPrefix(c.agent.prompt_prefix ?? "");
         setCommitPrompt(c.git.commit_prompt);
-        setClaudeVersion(c.agent.claude_version ?? "");
-        setCodexVersion(c.agent.codex_version ?? "");
-
-        // 若版本为空，自动检测一次
-        if (!c.agent.claude_version && !c.agent.codex_version) {
-          autoDetectVersions();
-        }
+        const timeoutSecs = c.git.commit_message_timeout_secs ?? DEFAULT_COMMIT_MESSAGE_TIMEOUT_SECS;
+        setCommitMessageTimeoutSecs(
+          String(
+            Math.min(
+              Math.max(timeoutSecs, MIN_COMMIT_MESSAGE_TIMEOUT_SECS),
+              MAX_COMMIT_MESSAGE_TIMEOUT_SECS,
+            ),
+          ),
+        );
       })
       .catch((e) => setError(String(e)));
   }, [projectPath]);
 
-  async function autoDetectVersions() {
-    setDetecting(true);
-    try {
-      const v = await invoke<AgentVersions>("detect_agent_versions");
-      if (v.claude_version) setClaudeVersion(v.claude_version);
-      if (v.codex_version) setCodexVersion(v.codex_version);
-    } catch {
-      // 检测失败不阻塞，版本字段保持空
-    } finally {
-      setDetecting(false);
+  function handleCommitMessageTimeoutChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const nextValue = e.target.value.trim();
+    if (!nextValue) {
+      setCommitMessageTimeoutSecs("");
+      return;
+    }
+    if (!/^\d+$/.test(nextValue)) return;
+
+    const timeoutSecs = Number(nextValue);
+    if (!Number.isSafeInteger(timeoutSecs)) return;
+
+    setCommitMessageTimeoutSecs(
+      String(
+        Math.min(
+          Math.max(timeoutSecs, MIN_COMMIT_MESSAGE_TIMEOUT_SECS),
+          MAX_COMMIT_MESSAGE_TIMEOUT_SECS,
+        ),
+      ),
+    );
+  }
+
+  function handleCommitMessageTimeoutBlur() {
+    if (!commitMessageTimeoutSecs) {
+      setCommitMessageTimeoutSecs(String(MIN_COMMIT_MESSAGE_TIMEOUT_SECS));
     }
   }
 
@@ -129,6 +144,16 @@ function ProjectSettings({ projectPath, onClose }: { projectPath: string; onClos
     setSaving(true);
     setError(null);
     try {
+      const timeoutSecs = Number(commitMessageTimeoutSecs);
+      if (
+        !Number.isInteger(timeoutSecs) ||
+        timeoutSecs < MIN_COMMIT_MESSAGE_TIMEOUT_SECS ||
+        timeoutSecs > MAX_COMMIT_MESSAGE_TIMEOUT_SECS
+      ) {
+        setError(t("settings.commitMessageTimeoutInvalid"));
+        return;
+      }
+
       await invoke("write_project_config", {
         projectPath,
         config: {
@@ -136,10 +161,11 @@ function ProjectSettings({ projectPath, onClose }: { projectPath: string; onClos
             default: agentDefault,
             default_permission_mode: defaultPermissionMode,
             prompt_prefix: promptPrefix,
-            claude_version: claudeVersion,
-            codex_version: codexVersion,
           },
-          git: { commit_prompt: commitPrompt },
+          git: {
+            commit_prompt: commitPrompt,
+            commit_message_timeout_secs: timeoutSecs,
+          },
         },
       });
       onClose();
@@ -207,61 +233,30 @@ function ProjectSettings({ projectPath, onClose }: { projectPath: string; onClos
                   placeholder={t("settings.promptPrefixPlaceholder")}
                 />
               </div>
-              <div style={s.modalField}>
-                <label style={s.modalLabel}>
-                  {t("settings.agentVersions")}
-                  <span style={s.modalLabelHint}>
-                    {t("settings.agentVersionsHint")}
-                  </span>
-                </label>
-                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: 11, color: "var(--text-hint)", marginBottom: 4 }}>
-                      Claude Code
-                    </div>
-                    <input
-                      style={s.modalInput}
-                      value={claudeVersion}
-                      onChange={(e) => setClaudeVersion(e.target.value)}
-                      placeholder={t("common.notDetected")}
-                      spellCheck={false}
-                    />
-                  </div>
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: 11, color: "var(--text-hint)", marginBottom: 4 }}>
-                      Codex
-                    </div>
-                    <input
-                      style={s.modalInput}
-                      value={codexVersion}
-                      onChange={(e) => setCodexVersion(e.target.value)}
-                      placeholder={t("common.notDetected")}
-                      spellCheck={false}
-                    />
-                  </div>
-                  <button
-                    style={{
-                      ...s.modalCancelBtn,
-                      padding: "6px 10px",
-                      marginTop: 16,
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 4,
-                      opacity: detecting ? 0.6 : 1,
-                    }}
-                    onClick={autoDetectVersions}
-                    disabled={detecting}
-                    title={t("settings.redetectVersions")}
-                  >
-                    <RefreshCw size={13} style={detecting ? { animation: "spin 1s linear infinite" } : undefined} />
-                    {detecting ? t("appSettings.detecting") : t("settings.detect")}
-                  </button>
-                </div>
-              </div>
             </div>
 
             <div style={s.modalSection}>
               <div style={s.modalSectionTitle}>{t("settings.git")}</div>
+              <div style={s.modalField}>
+                <label style={s.modalLabel}>
+                  {t("settings.commitMessageTimeout")}
+                  <span style={s.modalLabelHint}>
+                    {t("settings.commitMessageTimeoutHint")}
+                  </span>
+                </label>
+                <div style={s.settingsFlexRow}>
+                  <input
+                    style={{ ...s.modalInput, ...s.settingsInputWithFlex }}
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    value={commitMessageTimeoutSecs}
+                    onChange={handleCommitMessageTimeoutChange}
+                    onBlur={handleCommitMessageTimeoutBlur}
+                  />
+                  <span style={s.settingsUnitText}>{t("settings.secondsUnit")}</span>
+                </div>
+              </div>
               <div style={s.modalField}>
                 <label style={s.modalLabel}>
                   {t("settings.commitPrompt")}

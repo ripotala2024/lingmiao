@@ -74,6 +74,8 @@ export function ProjectPage({
   onTerminalFontSizeChange,
   taskDisplayWindow,
   onTaskDisplayWindowChange,
+  attentionBadge,
+  onAttentionBadgeChange,
   uiFontFamily,
   onUiFontFamilyChange,
   monoFontFamily,
@@ -139,6 +141,8 @@ export function ProjectPage({
   onTerminalFontSizeChange: (size: TerminalFontSize) => void;
   taskDisplayWindow: TaskDisplayWindow;
   onTaskDisplayWindowChange: (window: TaskDisplayWindow) => void;
+  attentionBadge: boolean;
+  onAttentionBadgeChange: (enabled: boolean) => void;
   uiFontFamily: FontFamily;
   onUiFontFamilyChange: (family: FontFamily) => void;
   monoFontFamily: FontFamily;
@@ -270,6 +274,36 @@ export function ProjectPage({
     onNewTask();
   }, [onNewTask, clearFileAndDiff]);
 
+  const collapseTaskPanelForNewDiff = useCallback(() => {
+    if (!openDiff) {
+      setTaskPanelCollapsed(true);
+    }
+  }, [openDiff]);
+
+  const handleDiffFileSelectWithCollapse = useCallback(
+    (filePath: string, staged: boolean, label: string) => {
+      collapseTaskPanelForNewDiff();
+      handleDiffFileSelect(filePath, staged, label);
+    },
+    [collapseTaskPanelForNewDiff, handleDiffFileSelect],
+  );
+
+  const handleCommitSelectWithCollapse = useCallback(
+    (hash: string, message: string) => {
+      collapseTaskPanelForNewDiff();
+      handleCommitSelect(hash, message);
+    },
+    [collapseTaskPanelForNewDiff, handleCommitSelect],
+  );
+
+  const handleCommitFileClickWithCollapse = useCallback(
+    (hash: string, filePath: string, label: string) => {
+      collapseTaskPanelForNewDiff();
+      handleCommitFileClick(hash, filePath, label);
+    },
+    [collapseTaskPanelForNewDiff, handleCommitFileClick],
+  );
+
   const currentTaskCreatedAt = selectedTask?.createdAt ?? null;
 
   return (
@@ -293,6 +327,7 @@ export function ProjectPage({
         projects={allProjects}
         allTasks={tasks}
         activeProjectId={project.id}
+        attentionBadge={attentionBadge}
         onSwitch={onSwitchProject}
         onOpen={onOpen}
         singleProjectMode={hubMode}
@@ -319,6 +354,8 @@ export function ProjectPage({
         onTerminalFontSizeChange={onTerminalFontSizeChange}
         taskDisplayWindow={taskDisplayWindow}
         onTaskDisplayWindowChange={onTaskDisplayWindowChange}
+        attentionBadge={attentionBadge}
+        onAttentionBadgeChange={onAttentionBadgeChange}
         uiFontFamily={uiFontFamily}
         onUiFontFamilyChange={onUiFontFamilyChange}
         monoFontFamily={monoFontFamily}
@@ -540,7 +577,7 @@ export function ProjectPage({
               <GitChanges
                 projectPath={gitContextPath}
                 currentTaskCreatedAt={currentTaskCreatedAt}
-                onFileSelect={handleDiffFileSelect}
+                onFileSelect={handleDiffFileSelectWithCollapse}
                 width={rightPanelWidth}
               />
             </ErrorBoundary>
@@ -549,8 +586,8 @@ export function ProjectPage({
             <ErrorBoundary label="Git 历史">
               <GitHistory
                 projectPath={gitContextPath}
-                onCommitSelect={handleCommitSelect}
-                onFileClick={handleCommitFileClick}
+                onCommitSelect={handleCommitSelectWithCollapse}
+                onFileClick={handleCommitFileClickWithCollapse}
                 width={rightPanelWidth}
               />
             </ErrorBoundary>
