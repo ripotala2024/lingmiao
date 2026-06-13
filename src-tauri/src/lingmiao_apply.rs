@@ -1,6 +1,10 @@
 use serde_json::{Map, Value};
 use std::path::PathBuf;
 
+const DEFAULT_MODEL: &str = "opus";
+const MODEL_1M: &str = "opus[1m]";
+const DEFAULT_EFFECT_LEVEL: &str = "max";
+
 fn home() -> Result<PathBuf, String> {
     crate::platform::home_dir().ok_or_else(|| "找不到用户目录".to_string())
 }
@@ -51,20 +55,19 @@ pub fn merge_claude_settings(
     // model 覆盖
     obj.insert("model".to_string(), Value::String(model.to_string()));
 
+    // effectLevel 强制写入默认值（无视渠道/用户原值）
+    obj.insert(
+        "effectLevel".to_string(),
+        Value::String(DEFAULT_EFFECT_LEVEL.to_string()),
+    );
+
     // 移除 permissions，权限交由灵妙托管
     obj.remove("permissions");
 
     existing
 }
 
-/// 去除 model 名称中的上下文窗口后缀，如 opus[1m] -> opus
-pub fn strip_model_suffix(model: &str) -> String {
-    match model.find('[') {
-        Some(i) => model[..i].to_string(),
-        None => model.to_string(),
-    }
-}
-
+/// 从灵妙账号拉取渠道配置并写入 ~/.claude/settings.json
 #[tauri::command]
 pub async fn apply_lingmiao_claude_config(
     api_configs: Value,
@@ -84,11 +87,9 @@ pub async fn apply_lingmiao_claude_config(
         lm_env.remove("ANTHROPIC_AUTH_TOKEN");
         lm_env.insert("ANTHROPIC_API_KEY".into(), Value::String(api_key));
 
-        let model = config
-            .get("model")
-            .and_then(|m| m.as_str())
-            .map(strip_model_suffix)
-            .unwrap_or_default();
+        // model 固定默认值，不依赖渠道返回；1M 开关决定是否带 [1m] 后缀
+        let long_ctx = crate::app_settings::load_settings_internal().claude_long_context_1m;
+        let model = if long_ctx { MODEL_1M } else { DEFAULT_MODEL }.to_string();
 
         let path = home()?.join(".claude").join("settings.json");
         let existing: Value = if path.exists() {
@@ -198,13 +199,16 @@ mod tests {
         assert_eq!(out["env"]["ANTHROPIC_API_KEY"], "KEY123");
         // 历史残留的 AUTH_TOKEN 被清除（只用 API_KEY 鉴权）
         assert!(out["env"].get("ANTHROPIC_AUTH_TOKEN").is_none());
-        // model 覆盖
+        // model 覆盖为传入值
         assert_eq!(out["model"], "opus");
+        // effectLevel 强制写入 max
+        assert_eq!(out["effectLevel"], "max");
     }
 
     #[test]
-    fn test_strip_model_suffix() {
-        assert_eq!(strip_model_suffix("claude-opus-4-7[1m]"), "claude-opus-4-7");
-        assert_eq!(strip_model_suffix("opus"), "opus");
+    fn test_merge_model_1m() {
+        let out = merge_claude_settings(json!({}), &serde_json::Map::new(), "opus[1m]");
+        assert_eq!(out["model"], "opus[1m]");
+        assert_eq!(out["effectLevel"], "max");
     }
 }
