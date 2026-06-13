@@ -3,7 +3,6 @@ import { Settings, Moon, Sun } from "lucide-react";
 import type { ThemeMode, ThemeVariant, TerminalFontSize, TaskDisplayWindow, FontFamily } from "../types";
 import { AppSettingsDialog } from "./AppSettingsDialog";
 import { OPEN_APP_SETTINGS_EVENT } from "./app-settings/types";
-import { NotificationBell } from "./NotificationBell";
 import { ENABLE_USAGE_INSIGHTS } from "../platform";
 import { UsagePopover } from "./UsagePopover";
 import { useI18n } from "../i18n";
@@ -55,7 +54,6 @@ export function SidebarFooterActions({
   return (
     <>
       <div style={s.sidebarFooterActions}>
-        <NotificationBell />
         <button
           style={s.sidebarIconBtn}
           title={t("appSettings.title")}
