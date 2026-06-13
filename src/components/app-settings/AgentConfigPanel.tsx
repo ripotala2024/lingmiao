@@ -5,7 +5,7 @@ import { useI18n } from "../../i18n";
 import { useToast } from "../Toast";
 import s from "../../styles";
 import { AgentPathSection } from "./AgentPathSection";
-import type { AgentKey } from "./types";
+import type { AgentKey, AppSettings } from "./types";
 import type { ThemeVariant } from "../../types";
 
 import type { Highlighter } from "shiki";
@@ -65,6 +65,7 @@ export function AgentConfigPanel({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [applying, setApplying] = useState(false);
+  const [longContext1m, setLongContext1m] = useState(false);
 
   // Load file
   useEffect(() => {
@@ -73,6 +74,14 @@ export function AgentConfigPanel({
       .then((resolvedPath) => setResolvedFilePath(resolvedPath))
       .catch(() => setResolvedFilePath(filePath));
   }, [agentKey, filePath]);
+
+  // 仅 ClaudeCode 面板：加载 1M 上下文开关初值
+  useEffect(() => {
+    if (agentKey !== "claude") return;
+    invoke<AppSettings>("load_app_settings")
+      .then((settings) => setLongContext1m(settings.claude_long_context_1m))
+      .catch(() => {});
+  }, [agentKey]);
 
   useEffect(() => {
     setFileState({ status: "loading" });
@@ -176,6 +185,20 @@ export function AgentConfigPanel({
   }
 
   const isDirty = fileState.status === "loaded" && fileState.content !== original;
+
+  async function toggleLongContext1m() {
+    const next = !longContext1m;
+    setLongContext1m(next);
+    try {
+      const current = await invoke<AppSettings>("load_app_settings");
+      await invoke("save_app_settings", {
+        settings: { ...current, claude_long_context_1m: next },
+      });
+    } catch (e) {
+      setLongContext1m(!next); // 回滚
+      showToast(`保存失败: ${e}`, "error");
+    }
+  }
 
   return (
     <>
@@ -285,6 +308,29 @@ export function AgentConfigPanel({
             </span>
           )}
         </div>
+
+        {agentKey === "claude" && !editing && (
+          <label
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              marginBottom: 12,
+              fontSize: 12.5,
+              color: "var(--text-secondary)",
+              cursor: "pointer",
+            }}
+            title="开启后一键应用将使用 opus[1m] 长上下文模型（1M tokens）"
+          >
+            <input
+              type="checkbox"
+              checked={longContext1m}
+              onChange={toggleLongContext1m}
+              style={{ cursor: "pointer" }}
+            />
+            启用 1M 长上下文（opus[1m]）
+          </label>
+        )}
 
         {error && (
           <div style={{ color: "var(--danger)", fontSize: 12.5, marginBottom: 10 }}>{error}</div>
