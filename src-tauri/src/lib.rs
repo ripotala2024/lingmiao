@@ -11,6 +11,7 @@ mod analytics;
 mod app_settings;
 mod common_config;
 mod lingmiao_apply;
+mod lingmiao_usage;
 mod config;
 mod dev_tools;
 mod event_watcher;
