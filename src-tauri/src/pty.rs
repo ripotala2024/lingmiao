@@ -428,11 +428,8 @@ fn spawn_exit_monitor(app: AppHandle, task_id: String, project_path: String, is_
 }
 
 /// 为 Claude 命令构建 CommandBuilder，并根据 permission_mode 添加权限标志。
-fn build_claude_cmd(agent_bin: &str, prefix_args: &[String], permission_mode: &str) -> CommandBuilder {
+fn build_claude_cmd(agent_bin: &str, permission_mode: &str) -> CommandBuilder {
     let mut c = CommandBuilder::new(agent_bin);
-    for a in prefix_args {
-        c.arg(a);
-    }
     // 仅 macOS 注入：Claude Code v2.1.150+ 默认开 xterm 鼠标上报（mode 1002），
     // 会吞掉 macOS 端 xterm.js 的原生拖动框选；关掉后滚轮回退到 xterm scrollback。
     // Windows 上 xterm.js + Claude 默认就能框选+滚轮（v0.4.0 已验证），加这个反而
@@ -457,11 +454,8 @@ fn build_claude_cmd(agent_bin: &str, prefix_args: &[String], permission_mode: &s
 }
 
 /// 为 Codex 命令构建 CommandBuilder，并根据 permission_mode 添加全局执行标志。
-fn build_codex_cmd(agent_bin: &str, prefix_args: &[String], permission_mode: &str) -> CommandBuilder {
+fn build_codex_cmd(agent_bin: &str, permission_mode: &str) -> CommandBuilder {
     let mut c = CommandBuilder::new(agent_bin);
-    for a in prefix_args {
-        c.arg(a);
-    }
     match permission_mode {
         "auto_edit" => {
             // 等价于已弃用的 --full-auto（codex >= 0.128 已移除该别名）：
@@ -479,24 +473,6 @@ fn build_codex_cmd(agent_bin: &str, prefix_args: &[String], permission_mode: &st
     c
 }
 
-/// 当启用 happy 且 happy 可用时，返回 ("happy", 需前置的 args)。
-/// 否则返回 (原 agent_bin, 空)。is_codex 决定是否前置 "codex" 子命令。
-fn resolve_happy_launch(agent_bin: &str, use_happy: bool, is_codex: bool) -> (String, Vec<String>) {
-    if !use_happy {
-        return (agent_bin.to_string(), Vec::new());
-    }
-    let happy = crate::platform::detect_path("happy");
-    if happy.is_empty() {
-        return (agent_bin.to_string(), Vec::new());
-    }
-    let prefix = if is_codex {
-        vec!["codex".to_string()]
-    } else {
-        Vec::new()
-    };
-    (happy, prefix)
-}
-
 // ── Tauri 命令 ───────────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -512,7 +488,6 @@ pub async fn run_task(
     texts: Option<Vec<String>>,
     cols: Option<u16>,
     rows: Option<u16>,
-    use_happy: Option<bool>,
     on_output: Channel<String>,
 ) -> Result<(), String> {
     task_manager.cancelled_tasks.lock().remove(&task_id);
@@ -568,21 +543,16 @@ pub async fn run_task(
 
     let launch = crate::app_settings::get_agent_launch_spec(&agent);
     let is_codex = agent == "codex";
-    let (agent_bin, happy_prefix) =
-        resolve_happy_launch(&launch.program, use_happy.unwrap_or(false), is_codex);
+    let agent_bin = launch.program.clone();
 
-    // happy 模式下不透传 --session-id（happy 自身管理会话），回退到终端输出兜底发现
-    let use_happy_flag =
-        use_happy.unwrap_or(false) && !crate::platform::detect_path("happy").is_empty();
     // 版本统一走全局探测（带缓存），判断是否支持 --session-id。
     // 缓存未命中时 *_version_gte 会启子进程探测，故放进 spawn_blocking 避免阻塞 async runtime。
     let use_explicit_session = !is_codex
-        && !use_happy_flag
         && tokio::task::spawn_blocking(|| crate::app_settings::claude_version_gte("2.1.87"))
             .await
             .unwrap_or(false);
 
-    // 预生成 session id（仅 Claude >= 2.1.87 且非 happy 模式使用）
+    // 预生成 session id（仅 Claude >= 2.1.87 使用）
     let pre_session_id = if use_explicit_session {
         Some(uuid::Uuid::new_v4().to_string())
     } else {
@@ -603,7 +573,7 @@ pub async fn run_task(
     };
 
     let mut cmd = if is_codex {
-        let mut c = build_codex_cmd(&agent_bin, &happy_prefix, &permission_mode);
+        let mut c = build_codex_cmd(&agent_bin, &permission_mode);
         // Codex 对非 managed 的 command hook 默认要求 trust,Nezha 注入的是新 hash 会被
         // skip;由 Nezha 注入、来源可信,这里免 trust 直接运行。必须在 `--`/prompt 之前。
         if use_hooks {
@@ -616,7 +586,7 @@ pub async fn run_task(
         }
         c
     } else {
-        let mut c = build_claude_cmd(&agent_bin, &happy_prefix, &permission_mode);
+        let mut c = build_claude_cmd(&agent_bin, &permission_mode);
         // Claude >= 2.1.87：通过 --session-id 指定会话，跳过 /status 发现
         if let Some(ref sid) = pre_session_id {
             c.arg("--session-id");
@@ -817,7 +787,6 @@ pub async fn resume_task(
     permission_mode: String,
     cols: Option<u16>,
     rows: Option<u16>,
-    use_happy: Option<bool>,
     on_output: Channel<String>,
 ) -> Result<(), String> {
     task_manager.cancelled_tasks.lock().remove(&task_id);
@@ -837,8 +806,7 @@ pub async fn resume_task(
 
     let launch = crate::app_settings::get_agent_launch_spec(&agent);
     let is_codex = agent == "codex";
-    let (agent_bin, happy_prefix) =
-        resolve_happy_launch(&launch.program, use_happy.unwrap_or(false), is_codex);
+    let agent_bin = launch.program.clone();
     // hook 可信时会话发现/状态由 event_watcher 驱动,跳过轮询 watcher;否则回退,
     // 且不注入 NEZHA_* 守卫变量,避免旧版但已安装 hook 的 agent 与轮询路径并行重复
     // 上报。版本统一走全局带缓存的探测。
@@ -851,7 +819,7 @@ pub async fn resume_task(
     };
 
     let mut cmd = if is_codex {
-        let mut c = build_codex_cmd(&agent_bin, &happy_prefix, &permission_mode);
+        let mut c = build_codex_cmd(&agent_bin, &permission_mode);
         // Nezha 注入的 hook 默认未信任会被 Codex skip;来源可信,免 trust 直接运行。
         if use_hooks {
             c.arg("--dangerously-bypass-hook-trust");
@@ -861,7 +829,7 @@ pub async fn resume_task(
         c
     } else {
         // resume 时 session_id 已知，使用 --resume 标志
-        let mut c = build_claude_cmd(&agent_bin, &happy_prefix, &permission_mode);
+        let mut c = build_claude_cmd(&agent_bin, &permission_mode);
         c.arg("--resume");
         c.arg(&session_id);
         // Claude:命令行 `--settings` 传入 Nezha 自有 hooks 文件,不改用户配置。
