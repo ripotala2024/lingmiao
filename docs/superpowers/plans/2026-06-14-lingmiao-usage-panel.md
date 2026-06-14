@@ -1928,6 +1928,21 @@ git commit -m "docs(plan): 灵妙用量面板验收记录"
 
 ---
 
+## Spike 结论（Task 1 产出）
+
+**结论：A — Tauri 2.10.3 原生支持，走主路径。**
+
+- `WebviewWindow::set_cookie(cookie: tauri::Cookie)` 是稳定公开 API（`tauri-2.10.3/src/webview/webview_window.rs:2479`），无需 `with_webview` unsafe。
+- 三平台底层全部实现（wry 0.54.3）：macOS `WKHTTPCookieStore.setCookie`、Windows `WebView2 CookieManager.AddOrUpdateCookie`、Linux `webkitgtk SoupCookieJar`。
+- cookie crate 版本 0.18.1，通过 `tauri::webview::cookie::Cookie::build(("name","value")).domain(".lingmiaoai.com").path("/").secure(true).http_only(true).same_site(SameSite::Lax).build()` 构造。
+- 回读用 `webview.cookies_for_url(url)`。
+- 已编译验证（`cargo +stable check` 通过）；运行时"cookie 真能让 iframe 免登录"留待 Task 13 手测兜底。
+- **Task 5 采用结论 A 骨架（直接 `webview.set_cookie`）。**
+
+> Windows 注意：`cookies()` / `cookies_for_url()` 在同步 command 里会死锁（wry#583），必须用 async command。本设计 ensure/refresh 均为 async，已满足。
+
+---
+
 ## Self-Review
 
 - **Spec 覆盖**：spec § 1.3 四个目标 → Task 8/12（左下 + 主区）/ Task 5（cookie 注入）/ Task 1+5（spike+降级）；§ 1.4 非目标已避开（不动 useUsageSnapshot/不自建图表）。§ 2 探查事实由 Task 4 Step 6 端到端验证。§ 3.1 14 个文件改动一对一对应到 Task 2/4/5/6/7/8/10/12。§ 4 全部签名落到 Task 2/3/4/5。§ 5 全部前端改动落到 Task 6/7/8/10/12。§ 6 错误分类落到 Task 8/10 的错误处理 + Task 13 手测。§ 7 测试计划：Rust 单测 → Task 3 Step 5、前端单测 → Task 7+9+11、手测 → Task 13。§ 8 实施顺序与本 plan Task 顺序一致。§ 9 风险表已搬入"风险与回滚"段。
