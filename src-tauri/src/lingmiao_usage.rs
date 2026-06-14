@@ -301,7 +301,9 @@ fn inject_cookie_to_webview(
         .path("/")
         .secure(true)
         .http_only(true)
-        .same_site(tauri::webview::cookie::SameSite::Lax)
+        // iframe 加载 nexus 是跨站上下文（父窗口 tauri://localhost vs https://api.nexus.lingmiaoai.com），
+        // SameSite=Lax 的 cookie 不会随跨站 iframe 请求发送；必须 None 才能让 nexus 在 iframe 内识别登录态。
+        .same_site(tauri::webview::cookie::SameSite::None)
         .expires(expires)
         .build();
     webview.set_cookie(cookie).map_err(|e| e.to_string())

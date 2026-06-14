@@ -34,7 +34,7 @@ export const common = {
     marginTop: 4,
   },
   usagePopoverContent: {
-    width: 204,
+    width: 260,
     padding: "10px 12px",
     borderRadius: 9,
     border: "1px solid var(--border-medium)",
