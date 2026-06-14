@@ -1,156 +1,125 @@
-import { useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Activity } from "lucide-react";
-import type { ClaudeUsageData, CodexUsageData, UsageSource, UsageWindow } from "../types";
-import { useUsageSnapshot } from "../hooks/useUsageSnapshot";
-import { getUsageColor } from "../utils";
+import { invoke } from "@tauri-apps/api/core";
+import type { LingmiaoUsageSnapshot } from "../types";
 import { useI18n } from "../i18n";
+import { formatUsd, formatLimit } from "../utils/usage-format";
+import { OPEN_APP_SETTINGS_EVENT } from "./app-settings/types";
 import s from "../styles";
 
 export const OPEN_LINGMIAO_USAGE_PANEL = "lingmiao:open-my-usage-panel";
 
-
-function formatResetTime(resetAt?: number | null): string | null {
-  if (!resetAt) return null;
-  const date = new Date(resetAt * 1000);
-  if (Number.isNaN(date.getTime())) return null;
-  return new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
-}
-
-function UsageMetricRow({ label, window }: { label: string; window: UsageWindow }) {
-  const { t } = useI18n();
-  const color = getUsageColor(window.remainingPercent);
-  const resetLabel = formatResetTime(window.resetAt);
-
-  return (
-    <div style={s.usageMetricRow}>
-      <span style={s.usageMetricLabel}>{label}</span>
-      <span style={{ ...s.usageMetricValue, color }}>
-        {window.remainingPercent}{t("usage.left")}
-      </span>
-      {resetLabel && <span style={s.usageMetricMeta}>{resetLabel}</span>}
-    </div>
-  );
-}
-
-function SourceCard<T>({
-  title,
-  subtitle,
-  source,
-  metrics,
-}: {
-  title: string;
-  subtitle?: string | null;
-  source: UsageSource<T>;
-  metrics: Array<{ label: string; window?: UsageWindow | null }>;
-}) {
-  const { t } = useI18n();
-  return (
-    <section style={s.usageSourceSection}>
-      <div style={s.usageSourceHead}>
-        <div style={s.usageSourceTitle}>{title}</div>
-        {subtitle ? <div style={s.usageSourceSubtitle}>{subtitle}</div> : null}
-      </div>
-
-      {source.status === "unavailable" ? (
-        <div style={s.usageUnavailableText}>{source.reason}</div>
-      ) : (
-        <div style={s.usageMetricList}>
-          {metrics.some((metric) => metric.window) ? (
-            metrics.map((metric) =>
-              metric.window ? (
-                <UsageMetricRow key={metric.label} label={metric.label} window={metric.window} />
-              ) : null,
-            )
-          ) : (
-            <div style={s.usageUnavailableText}>{t("usage.noWindows")}</div>
-          )}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function codexSubtitle(source: UsageSource<CodexUsageData>): string | null {
-  if (source.status !== "available") return null;
-  const parts = [source.data.planType, source.data.email].filter(Boolean);
-  return parts.length > 0 ? parts.join(" · ") : null;
-}
+const CACHE_TTL_SECONDS = 30;
 
 export function UsagePopover() {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const { snapshot, loading, error } = useUsageSnapshot(open);
+  const [snapshot, setSnapshot] = useState<LingmiaoUsageSnapshot | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inFlightRef = useRef(false);
 
-  const claudeMetrics = useMemo(
-    () => [
-      {
-        label: t("usage.fiveHour"),
-        window: snapshot?.claude.status === "available" ? snapshot.claude.data.fiveHour : null,
-      },
-      {
-        label: t("usage.sevenDay"),
-        window: snapshot?.claude.status === "available" ? snapshot.claude.data.sevenDay : null,
-      },
-    ],
-    [snapshot, t],
-  );
+  const fetchSnapshot = async () => {
+    if (inFlightRef.current) return;
+    if (snapshot && Date.now() / 1000 - snapshot.fetchedAt < CACHE_TTL_SECONDS) return;
+    inFlightRef.current = true;
+    setLoading(true);
+    setError(null);
+    try {
+      const next = await invoke<LingmiaoUsageSnapshot>("read_lingmiao_usage_snapshot");
+      setSnapshot(next);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setLoading(false);
+      inFlightRef.current = false;
+    }
+  };
 
-  const codexMetrics = useMemo(
-    () => [
-      {
-        label: t("usage.fiveHour"),
-        window: snapshot?.codex.status === "available" ? snapshot.codex.data.primary : null,
-      },
-      {
-        label: t("usage.sevenDay"),
-        window: snapshot?.codex.status === "available" ? snapshot.codex.data.secondary : null,
-      },
-    ],
-    [snapshot, t],
-  );
+  useEffect(() => {
+    if (open) void fetchSnapshot();
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const openSettings = () => {
+    setOpen(false);
+    window.dispatchEvent(new Event(OPEN_APP_SETTINGS_EVENT));
+  };
+
+  const openFullPage = () => {
+    setOpen(false);
+    window.dispatchEvent(new Event(OPEN_LINGMIAO_USAGE_PANEL));
+  };
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <button style={s.sidebarIconBtn} title={t("usage.title")}>
+        <button style={s.sidebarIconBtn} title={t("usage.lingmiaoTitle")}>
           <Activity size={14} strokeWidth={1.8} color="var(--text-hint)" />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content side="top" align="start" sideOffset={8} style={s.usagePopoverContent}>
-          <div style={s.usagePopoverHeader}>
-            <div style={s.usagePopoverTitle}>{t("usage.title")}</div>
-          </div>
-
-          {loading ? (
+          {loading && !snapshot ? (
             <div style={s.usageStatusText}>{t("usage.loading")}</div>
           ) : error ? (
-            <div style={s.usageStatusText}>{t("usage.failed", { error })}</div>
-          ) : snapshot ? (
-            <div style={s.usageSourceList}>
-              <SourceCard<ClaudeUsageData>
-                title="Claude Code"
-                source={snapshot.claude}
-                metrics={claudeMetrics}
-              />
-              <SourceCard<CodexUsageData>
-                title="Codex"
-                subtitle={codexSubtitle(snapshot.codex)}
-                source={snapshot.codex}
-                metrics={codexMetrics}
-              />
+            <div style={s.usageStatusText}>
+              <div>{error}</div>
+              <button onClick={openSettings} style={s.usageLingmiaoFooterLink}>
+                {t("usage.openSettings")}
+              </button>
+              <button onClick={fetchSnapshot} style={s.usageLingmiaoFooterLink}>
+                {t("usage.retry")}
+              </button>
             </div>
+          ) : snapshot ? (
+            <SnapshotView snapshot={snapshot} onOpenFullPage={openFullPage} t={t} />
           ) : (
             <div style={s.usageStatusText}>{t("usage.noDataYet")}</div>
           )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+function SnapshotView({
+  snapshot,
+  onOpenFullPage,
+  t,
+}: {
+  snapshot: LingmiaoUsageSnapshot;
+  onOpenFullPage: () => void;
+  t: (k: string, p?: Record<string, string | number>) => string;
+}) {
+  const { quota, metadata } = snapshot;
+  const rows: Array<{ label: string; value: string }> = [
+    { label: t("usage.window5h"), value: `${formatUsd(quota.keyCurrent5hUsd)} / ${formatLimit(quota.keyLimit5hUsd)}` },
+    { label: t("usage.windowDaily"), value: `${formatUsd(quota.keyCurrentDailyUsd)} / ${formatLimit(quota.keyLimitDailyUsd)}` },
+    { label: t("usage.windowWeekly"), value: `${formatUsd(quota.keyCurrentWeeklyUsd)} / ${formatLimit(quota.keyLimitWeeklyUsd)}` },
+    { label: t("usage.windowMonthly"), value: `${formatUsd(quota.keyCurrentMonthlyUsd)} / ${formatLimit(quota.keyLimitMonthlyUsd)}` },
+    { label: t("usage.windowTotal"), value: formatUsd(quota.keyCurrentTotalUsd) },
+    { label: t("usage.concurrent"), value: String(quota.keyCurrentConcurrentSessions) },
+  ];
+
+  return (
+    <>
+      <div style={s.usageLingmiaoTitle}>
+        <span>{t("usage.lingmiaoTitle")}</span>
+        <span style={{ color: "var(--text-secondary)", fontWeight: 400 }}>{metadata.keyName}</span>
+      </div>
+      {rows.map((r) => (
+        <div key={r.label} style={s.usageLingmiaoRow}>
+          <span style={s.usageLingmiaoRowLabel}>{r.label}</span>
+          <span style={s.usageLingmiaoRowValue}>{r.value}</span>
+        </div>
+      ))}
+      <div style={s.usageLingmiaoFooter}>
+        <span>{t("usage.resetAt", { time: metadata.dailyResetTime, mode: metadata.dailyResetMode })}</span>
+        <button onClick={onOpenFullPage} style={s.usageLingmiaoFooterLink}>
+          {t("usage.viewFullPage")}
+        </button>
+      </div>
+    </>
   );
 }
