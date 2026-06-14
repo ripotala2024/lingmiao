@@ -294,6 +294,31 @@ pub async fn generate_commit_message(project_path: String) -> Result<String, Str
     let config = crate::config::read_project_config(project_path.clone())?;
     let commit_prompt = config.git.commit_prompt;
     let timeout_secs = config.git.commit_message_timeout_secs.clamp(1, 120);
+
+    // 3. Build full prompt
+    let full_prompt = format!(
+        "{}\n\nGit diff:\n```diff\n{}\n```\n\nOutput only the commit message, nothing else.",
+        commit_prompt, diff
+    );
+
+    // 4. 优先级：① ~/.claude/settings.json 有 sk → 直 HTTP haiku（最快）；
+    //    ② codex 可用 → 子进程兜底；③ 都没有 → 报错。
+    if let Some(creds) = crate::agent_assist_http::read_claude_credentials() {
+        match crate::agent_assist_http::call_haiku_messages(
+            &creds,
+            &full_prompt,
+            1024,
+            Duration::from_secs(timeout_secs),
+        )
+        .await
+        {
+            Ok(text) => return Ok(text),
+            Err(e) => {
+                eprintln!("[generate_commit_message] HTTP 快路径失败，回落 CLI: {}", e);
+            }
+        }
+    }
+
     // 临时策略：claude `-p` 计费变动期间，提交信息一律改用 codex（headless）生成，
     // 规避 claude headless 额度消耗。codex 未安装则直接报错——不回落项目默认 agent
     // （claude -p 当前不可用，回落也无意义）。
@@ -303,13 +328,7 @@ pub async fn generate_commit_message(project_path: String) -> Result<String, Str
         return Err("codex 未安装，无法生成提交信息。请安装 codex 后重试。".to_string());
     };
 
-    // 3. Build full prompt
-    let full_prompt = format!(
-        "{}\n\nGit diff:\n```diff\n{}\n```\n\nOutput only the commit message, nothing else.",
-        commit_prompt, diff
-    );
-
-    // 4. Run agent in non-interactive exec mode with configurable timeout
+    // 5. Run agent in non-interactive exec mode with configurable timeout
     let output = tokio::time::timeout(
         Duration::from_secs(timeout_secs),
         tokio::task::spawn_blocking(move || {

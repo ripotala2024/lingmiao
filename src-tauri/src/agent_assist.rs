@@ -287,18 +287,6 @@ pub async fn generate_task_name(
     }
     let is_codex = agent == "codex";
 
-    // 临时策略：claude `-p` 计费变动期间，命名一律改用 codex（headless）生成，
-    // 规避 claude headless 额度消耗。codex 未安装则直接报错——不回落 claude
-    // （claude -p 当前不可用）。注意 session 摘要仍按任务真实 agent（is_codex）
-    // 读取，只有“生成标题的模型 + 输出解析”改用 naming_agent，故 claude 任务依旧
-    // 能带上自己的会话上下文。
-    let naming_agent = if crate::app_settings::codex_available() {
-        "codex"
-    } else {
-        return Err("codex 未安装，无法生成任务名称。请安装 codex 后重试。".to_string());
-    };
-    let naming_is_codex = naming_agent == "codex";
-
     // 1. 校验 project_path 合法（M-3）
     let project_for_validation = project_path.clone();
     tokio::task::spawn_blocking(move || validate_project_path_for_naming(&project_for_validation))
@@ -329,7 +317,45 @@ pub async fn generate_task_name(
     let truncated_prompt = truncate_prompt(original_prompt);
     let full_prompt = build_naming_prompt(&truncated_prompt, summary.as_deref());
 
-    // 4. 调用 agent 子进程（kill-on-timeout）
+    // 4. 优先级：① ~/.claude/settings.json 有 sk → 直 HTTP haiku（最快）；
+    //    ② codex 可用 → 子进程兜底；③ 都没有 → 报错。
+    if let Some(creds) = crate::agent_assist_http::read_claude_credentials() {
+        match crate::agent_assist_http::call_haiku_messages(
+            &creds,
+            &full_prompt,
+            512,
+            NAMING_TIMEOUT,
+        )
+        .await
+        {
+            Ok(raw) => {
+                let answer =
+                    extract_titled_answer(&raw).unwrap_or_else(|| raw.trim().to_string());
+                let sanitized = sanitize_title(&answer);
+                if !sanitized.is_empty() {
+                    return Ok(sanitized);
+                }
+                eprintln!("[generate_task_name] HTTP 返回空标题，回落 CLI");
+            }
+            Err(e) => {
+                eprintln!("[generate_task_name] HTTP 快路径失败，回落 CLI: {}", e);
+            }
+        }
+    }
+
+    // 临时策略：claude `-p` 计费变动期间，命名一律改用 codex（headless）生成，
+    // 规避 claude headless 额度消耗。codex 未安装则直接报错——不回落 claude
+    // （claude -p 当前不可用）。注意 session 摘要仍按任务真实 agent（is_codex）
+    // 读取，只有"生成标题的模型 + 输出解析"改用 naming_agent，故 claude 任务依旧
+    // 能带上自己的会话上下文。
+    let naming_agent = if crate::app_settings::codex_available() {
+        "codex"
+    } else {
+        return Err("codex 未安装，无法生成任务名称。请安装 codex 后重试。".to_string());
+    };
+    let naming_is_codex = naming_agent == "codex";
+
+    // 5. 调用 agent 子进程（kill-on-timeout）
     let output =
         run_naming_agent_with_timeout(naming_agent, &project_path, &full_prompt, NAMING_TIMEOUT)
             .await?;

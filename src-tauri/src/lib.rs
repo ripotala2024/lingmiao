@@ -6,6 +6,7 @@ use std::sync::Arc;
 use usage::CodexRpcClient;
 
 mod agent_assist;
+mod agent_assist_http;
 mod analytics;
 mod app_settings;
 mod common_config;
