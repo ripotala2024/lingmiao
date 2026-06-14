@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { IconButton } from "./IconButton";
-import { Folder, Search, GitBranch, History, Settings, Terminal, Database, Brain, Activity } from "lucide-react";
+import { Folder, Search, GitBranch, History, Settings, Terminal, Database, Brain } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { RightPanel, MainTool } from "../hooks/useProjectPanels";
 
@@ -42,7 +42,6 @@ export function RightToolbar({
   }> = [
     { key: "code-index", icon: <Database size={17} />, title: t("toolbar.codeIndex") },
     { key: "memory", icon: <Brain size={17} />, title: t("toolbar.memory") },
-    { key: "my-usage", icon: <Activity size={17} />, title: t("toolbar.myUsage") },
   ];
 
   const footerItems = [

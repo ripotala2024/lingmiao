@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { UsagePopover, OPEN_LINGMIAO_USAGE_PANEL } from "../components/UsagePopover";
+import { UsagePopover } from "../components/UsagePopover";
 import { I18nProvider } from "../i18n";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -70,17 +70,5 @@ describe("UsagePopover", () => {
     fireEvent.click(trigger); // 再开
     await waitFor(() => screen.getByText("$68.28 / 无限"));
     expect(invoke).toHaveBeenCalledTimes(1);
-  });
-
-  it("查看完整页面派发事件", async () => {
-    vi.mocked(invoke).mockResolvedValueOnce(mockSnapshot);
-    const handler = vi.fn();
-    window.addEventListener(OPEN_LINGMIAO_USAGE_PANEL, handler);
-    renderPopover();
-    fireEvent.click(screen.getByRole("button"));
-    await waitFor(() => screen.getByText("查看完整页面 →"));
-    fireEvent.click(screen.getByText("查看完整页面 →"));
-    expect(handler).toHaveBeenCalled();
-    window.removeEventListener(OPEN_LINGMIAO_USAGE_PANEL, handler);
   });
 });

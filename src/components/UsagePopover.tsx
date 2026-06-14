@@ -8,8 +8,6 @@ import { formatUsd, formatLimit } from "../utils/usage-format";
 import { OPEN_APP_SETTINGS_EVENT } from "./app-settings/types";
 import s from "../styles";
 
-export const OPEN_LINGMIAO_USAGE_PANEL = "lingmiao:open-my-usage-panel";
-
 const CACHE_TTL_SECONDS = 30;
 
 export function UsagePopover() {
@@ -46,11 +44,6 @@ export function UsagePopover() {
     window.dispatchEvent(new Event(OPEN_APP_SETTINGS_EVENT));
   };
 
-  const openFullPage = () => {
-    setOpen(false);
-    window.dispatchEvent(new Event(OPEN_LINGMIAO_USAGE_PANEL));
-  };
-
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -73,7 +66,7 @@ export function UsagePopover() {
               </button>
             </div>
           ) : snapshot ? (
-            <SnapshotView snapshot={snapshot} onOpenFullPage={openFullPage} t={t} />
+            <SnapshotView snapshot={snapshot} t={t} />
           ) : (
             <div style={s.usageStatusText}>{t("usage.noDataYet")}</div>
           )}
@@ -85,11 +78,9 @@ export function UsagePopover() {
 
 function SnapshotView({
   snapshot,
-  onOpenFullPage,
   t,
 }: {
   snapshot: LingmiaoUsageSnapshot;
-  onOpenFullPage: () => void;
   t: (k: string, p?: Record<string, string | number>) => string;
 }) {
   const { quota, metadata } = snapshot;
@@ -116,9 +107,6 @@ function SnapshotView({
       ))}
       <div style={s.usageLingmiaoFooter}>
         <span>{t("usage.resetAt", { time: metadata.dailyResetTime, mode: metadata.dailyResetMode })}</span>
-        <button onClick={onOpenFullPage} style={s.usageLingmiaoFooterLink}>
-          {t("usage.viewFullPage")}
-        </button>
       </div>
     </>
   );

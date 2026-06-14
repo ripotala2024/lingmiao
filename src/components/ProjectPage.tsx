@@ -24,8 +24,6 @@ import { GitDiffViewer } from "./GitDiffViewer";
 import { ProjectRail } from "./ProjectRail";
 import { SettingsDialog } from "./SettingsDialog";
 import { RightToolbar } from "./RightToolbar";
-import { LingmiaoUsagePanel } from "./LingmiaoUsagePanel";
-import { OPEN_LINGMIAO_USAGE_PANEL } from "./UsagePopover";
 import { TodoTaskView } from "./TodoTaskView";
 import { ShellTerminalPanel, type ShellTerminalPanelHandle } from "./ShellTerminalPanel";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -231,13 +229,6 @@ export function ProjectPage({
       setMountedTools((prev) => new Set(prev).add(mainTool));
     }
   }, [mainTool, mountedTools]);
-
-  // 左下用量 popover 的「查看完整页面」→ 切到主区「我的用量」
-  useEffect(() => {
-    const onOpen = () => handleToggleMainTool("my-usage");
-    window.addEventListener(OPEN_LINGMIAO_USAGE_PANEL, onOpen);
-    return () => window.removeEventListener(OPEN_LINGMIAO_USAGE_PANEL, onOpen);
-  }, [handleToggleMainTool]);
 
   // diff viewer 打开/关闭时自动联动任务面板的折叠态，但只在 "无 diff → 有 diff" 或
   // "有 diff → 无 diff" 跨界的那一刻同步一次。用户中途手动展/收，以及切换不同 diff
@@ -534,11 +525,6 @@ export function ProjectPage({
                     title={t("toolbar.memory")}
                     visible={mainTool === "memory"}
                   />
-                </ErrorBoundary>
-              )}
-              {mountedTools.has("my-usage") && (
-                <ErrorBoundary label="我的用量">
-                  <LingmiaoUsagePanel visible={mainTool === "my-usage"} />
                 </ErrorBoundary>
               )}
             </div>

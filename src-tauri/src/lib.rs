@@ -227,8 +227,6 @@ pub fn run() {
             notification::mark_all_notifications_read,
             usage::read_usage_snapshot,
             lingmiao_usage::read_lingmiao_usage_snapshot,
-            lingmiao_usage::ensure_lingmiao_usage_session,
-            lingmiao_usage::refresh_lingmiao_usage_session,
             hooks::get_hook_status,
             hooks::get_hook_readiness,
             hooks::install_hooks,

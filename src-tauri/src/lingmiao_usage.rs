@@ -102,14 +102,6 @@ pub struct LingmiaoUsageSnapshot {
     pub fetched_at: i64,
 }
 
-#[derive(Debug, Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct EnsureSessionResult {
-    pub injected: bool,
-    pub fallback_reason: Option<String>,
-    pub iframe_url: String,
-}
-
 use reqwest::header::{HeaderMap, SET_COOKIE};
 use sha2::{Digest, Sha256};
 
@@ -280,80 +272,6 @@ pub async fn read_lingmiao_usage_snapshot() -> Result<LingmiaoUsageSnapshot, Str
         metadata,
         fetched_at,
     })
-}
-
-/// cookie 注入到 webview（结论 A：Tauri 2.10 WebviewWindow::set_cookie 原生支持）。
-/// raw 形如 "auth-token=sid_xxx"。
-fn inject_cookie_to_webview(
-    webview: &tauri::WebviewWindow,
-    raw: &str,
-    expires_at: DateTime<Utc>,
-) -> Result<(), String> {
-    let (name, value) = raw
-        .split_once('=')
-        .ok_or_else(|| "cookie 格式异常，缺少 '='".to_string())?;
-    let expires = tauri::webview::cookie::time::OffsetDateTime::from_unix_timestamp(
-        expires_at.timestamp(),
-    )
-    .map_err(|e| format!("过期时间转换失败: {e}"))?;
-    let cookie = tauri::webview::cookie::Cookie::build((name.to_string(), value.to_string()))
-        .domain(".lingmiaoai.com")
-        .path("/")
-        .secure(true)
-        .http_only(true)
-        // iframe 加载 nexus 是跨站上下文（父窗口 tauri://localhost vs https://api.nexus.lingmiaoai.com），
-        // SameSite=Lax 的 cookie 不会随跨站 iframe 请求发送；必须 None 才能让 nexus 在 iframe 内识别登录态。
-        .same_site(tauri::webview::cookie::SameSite::None)
-        .expires(expires)
-        .build();
-    webview.set_cookie(cookie).map_err(|e| e.to_string())
-}
-
-async fn ensure_session_inner(
-    app: &tauri::AppHandle,
-    force: bool,
-) -> Result<EnsureSessionResult, String> {
-    use tauri::Manager;
-    let cookie = if force {
-        force_refresh_cookie().await?
-    } else {
-        get_or_refresh_cookie().await?
-    };
-    let expires_at = SESSION
-        .lock()
-        .await
-        .as_ref()
-        .map(|e| e.expires_at)
-        .unwrap_or_else(|| Utc::now() + chrono::Duration::hours(1));
-    let webview = app
-        .get_webview_window("main")
-        .ok_or_else(|| "no main webview".to_string())?;
-    match inject_cookie_to_webview(&webview, &cookie, expires_at) {
-        Ok(_) => Ok(EnsureSessionResult {
-            injected: true,
-            fallback_reason: None,
-            iframe_url: format!("{NEXUS_BASE}/zh-CN/my-usage"),
-        }),
-        Err(e) => Ok(EnsureSessionResult {
-            injected: false,
-            fallback_reason: Some(e),
-            iframe_url: format!("{NEXUS_BASE}/zh-CN/login?from=%2Fmy-usage"),
-        }),
-    }
-}
-
-#[tauri::command]
-pub async fn ensure_lingmiao_usage_session(
-    app: tauri::AppHandle,
-) -> Result<EnsureSessionResult, String> {
-    ensure_session_inner(&app, false).await
-}
-
-#[tauri::command]
-pub async fn refresh_lingmiao_usage_session(
-    app: tauri::AppHandle,
-) -> Result<EnsureSessionResult, String> {
-    ensure_session_inner(&app, true).await
 }
 
 #[cfg(test)]

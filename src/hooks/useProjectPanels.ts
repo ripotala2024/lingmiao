@@ -2,7 +2,7 @@ import { useState, useCallback, useRef } from "react";
 
 type RightPanel = "files" | "git-changes" | "git-history" | null;
 // 主编辑区工具（整页 Web UI，右栏窄栏装不下，挪到主区全宽显示）
-type MainTool = "code-index" | "memory" | "my-usage" | null;
+type MainTool = "code-index" | "memory" | null;
 type OpenFileTab = { path: string; name: string };
 
 type OpenDiff =

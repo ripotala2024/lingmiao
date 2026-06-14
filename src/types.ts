@@ -338,9 +338,3 @@ export interface LingmiaoUsageSnapshot {
   metadata: LingmiaoUsageMetadata;
   fetchedAt: number;
 }
-
-export interface EnsureSessionResult {
-  injected: boolean;
-  fallbackReason: string | null;
-  iframeUrl: string;
-}
