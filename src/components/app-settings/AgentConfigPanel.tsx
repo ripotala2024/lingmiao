@@ -66,6 +66,8 @@ export function AgentConfigPanel({
   const [saved, setSaved] = useState(false);
   const [applying, setApplying] = useState(false);
   const [longContext1m, setLongContext1m] = useState(false);
+  const [fable5Enabled, setFable5Enabled] = useState(false);
+  const [fable5Mode, setFable5Mode] = useState("append");
 
   // Load file
   useEffect(() => {
@@ -75,11 +77,15 @@ export function AgentConfigPanel({
       .catch(() => setResolvedFilePath(filePath));
   }, [agentKey, filePath]);
 
-  // 仅 ClaudeCode 面板：加载 1M 上下文开关初值
+  // 仅 ClaudeCode 面板：加载 1M 上下文开关 + Fable5 提示词开关初值
   useEffect(() => {
     if (agentKey !== "claude") return;
     invoke<AppSettings>("load_app_settings")
-      .then((settings) => setLongContext1m(settings.claude_long_context_1m))
+      .then((settings) => {
+        setLongContext1m(settings.claude_long_context_1m);
+        setFable5Enabled(settings.claude_fable5_enabled);
+        setFable5Mode(settings.claude_fable5_mode === "replace" ? "replace" : "append");
+      })
       .catch(() => {});
   }, [agentKey]);
 
@@ -196,6 +202,34 @@ export function AgentConfigPanel({
       });
     } catch (e) {
       setLongContext1m(!next); // 回滚
+      showToast(`保存失败: ${e}`, "error");
+    }
+  }
+
+  async function toggleFable5Enabled() {
+    const next = !fable5Enabled;
+    setFable5Enabled(next);
+    try {
+      const current = await invoke<AppSettings>("load_app_settings");
+      await invoke("save_app_settings", {
+        settings: { ...current, claude_fable5_enabled: next },
+      });
+    } catch (e) {
+      setFable5Enabled(!next); // 回滚
+      showToast(`保存失败: ${e}`, "error");
+    }
+  }
+
+  async function changeFable5Mode(mode: string) {
+    const prev = fable5Mode;
+    setFable5Mode(mode);
+    try {
+      const current = await invoke<AppSettings>("load_app_settings");
+      await invoke("save_app_settings", {
+        settings: { ...current, claude_fable5_mode: mode },
+      });
+    } catch (e) {
+      setFable5Mode(prev); // 回滚
       showToast(`保存失败: ${e}`, "error");
     }
   }
@@ -330,6 +364,63 @@ export function AgentConfigPanel({
             />
             启用 1M 长上下文（opus[1m]）
           </label>
+        )}
+
+        {agentKey === "claude" && !editing && (
+          <div style={{ marginBottom: 12 }}>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                fontSize: 12.5,
+                color: "var(--text-secondary)",
+                cursor: "pointer",
+              }}
+              title="开启后启动 Claude 会注入 Fable5 系统提示词（~/.lingmiao/CLAUDE-FABLE-5.md）"
+            >
+              <input
+                type="checkbox"
+                checked={fable5Enabled}
+                onChange={toggleFable5Enabled}
+                style={{ cursor: "pointer" }}
+              />
+              启用 Fable5 系统提示词
+            </label>
+            {fable5Enabled && (
+              <div
+                style={{
+                  display: "flex",
+                  gap: 16,
+                  marginTop: 8,
+                  marginLeft: 24,
+                  fontSize: 12.5,
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                  <input
+                    type="radio"
+                    name="fable5-mode"
+                    checked={fable5Mode === "append"}
+                    onChange={() => changeFable5Mode("append")}
+                    style={{ cursor: "pointer" }}
+                  />
+                  追加（append）
+                </label>
+                <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                  <input
+                    type="radio"
+                    name="fable5-mode"
+                    checked={fable5Mode === "replace"}
+                    onChange={() => changeFable5Mode("replace")}
+                    style={{ cursor: "pointer" }}
+                  />
+                  替换（replace）
+                </label>
+              </div>
+            )}
+          </div>
         )}
 
         {error && (
