@@ -453,6 +453,28 @@ fn build_claude_cmd(agent_bin: &str, permission_mode: &str) -> CommandBuilder {
     c
 }
 
+/// 若全局开关开启，向 Claude 命令追加 Fable5 系统提示词标志。
+/// 失败（释放文件出错）时记 warn 并跳过，不阻断任务启动。
+fn apply_fable5(c: &mut CommandBuilder, settings: &crate::app_settings::AppSettings) {
+    if !settings.claude_fable5_enabled {
+        return;
+    }
+    match crate::lingmiao::ensure_fable5_prompt() {
+        Ok(path) => {
+            let flag = if settings.claude_fable5_mode == "replace" {
+                "--system-prompt-file"
+            } else {
+                "--append-system-prompt-file"
+            };
+            c.arg(flag);
+            c.arg(path.to_string_lossy().as_ref());
+        }
+        Err(e) => {
+            eprintln!("[fable5] 释放提示词失败，跳过注入: {e}");
+        }
+    }
+}
+
 /// 为 Codex 命令构建 CommandBuilder，并根据 permission_mode 添加全局执行标志。
 fn build_codex_cmd(agent_bin: &str, permission_mode: &str) -> CommandBuilder {
     let mut c = CommandBuilder::new(agent_bin);
@@ -572,6 +594,10 @@ pub async fn run_task(
             .unwrap_or(false)
     };
 
+    let app_settings = tokio::task::spawn_blocking(crate::app_settings::load_settings_internal)
+        .await
+        .unwrap_or_default();
+
     let mut cmd = if is_codex {
         let mut c = build_codex_cmd(&agent_bin, &permission_mode);
         // Codex 对非 managed 的 command hook 默认要求 trust,Nezha 注入的是新 hash 会被
@@ -587,6 +613,7 @@ pub async fn run_task(
         c
     } else {
         let mut c = build_claude_cmd(&agent_bin, &permission_mode);
+        apply_fable5(&mut c, &app_settings);
         // Claude >= 2.1.87：通过 --session-id 指定会话，跳过 /status 发现
         if let Some(ref sid) = pre_session_id {
             c.arg("--session-id");
@@ -818,6 +845,10 @@ pub async fn resume_task(
             .unwrap_or(false)
     };
 
+    let app_settings = tokio::task::spawn_blocking(crate::app_settings::load_settings_internal)
+        .await
+        .unwrap_or_default();
+
     let mut cmd = if is_codex {
         let mut c = build_codex_cmd(&agent_bin, &permission_mode);
         // Nezha 注入的 hook 默认未信任会被 Codex skip;来源可信,免 trust 直接运行。
@@ -830,6 +861,7 @@ pub async fn resume_task(
     } else {
         // resume 时 session_id 已知，使用 --resume 标志
         let mut c = build_claude_cmd(&agent_bin, &permission_mode);
+        apply_fable5(&mut c, &app_settings);
         c.arg("--resume");
         c.arg(&session_id);
         // Claude:命令行 `--settings` 传入 Nezha 自有 hooks 文件,不改用户配置。
