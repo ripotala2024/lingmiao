@@ -285,3 +285,62 @@ export interface LingmiaoCmdResult {
   stdout: string;
   stderr: string;
 }
+
+// ─── 灵妙用量（lingmiao_usage.rs 配套类型）───
+export interface LingmiaoQuota {
+  keyCurrent5hUsd: number;
+  keyCurrentDailyUsd: number;
+  keyCurrentWeeklyUsd: number;
+  keyCurrentMonthlyUsd: number;
+  keyCurrentTotalUsd: number;
+  keyCurrentConcurrentSessions: number;
+
+  userCurrent5hUsd: number;
+  userCurrentDailyUsd: number;
+  userCurrentWeeklyUsd: number;
+  userCurrentMonthlyUsd: number;
+  userCurrentTotalUsd: number;
+  userCurrentConcurrentSessions: number;
+
+  keyLimit5hUsd: number | null;
+  keyLimitDailyUsd: number | null;
+  keyLimitWeeklyUsd: number | null;
+  keyLimitMonthlyUsd: number | null;
+  keyLimitTotalUsd: number | null;
+  keyLimitConcurrentSessions: number | null;
+
+  userLimit5hUsd: number | null;
+  userLimitDailyUsd: number | null;
+  userLimitWeeklyUsd: number | null;
+  userLimitMonthlyUsd: number | null;
+  userLimitTotalUsd: number | null;
+  userLimitConcurrentSessions: number | null;
+  userRpmLimit: number | null;
+}
+
+export interface LingmiaoUsageMetadata {
+  keyName: string;
+  keyProviderGroup: string;
+  keyExpiresAt: string | null;
+  keyIsEnabled: boolean;
+  userName: string;
+  userProviderGroup: string;
+  userExpiresAt: string | null;
+  userIsEnabled: boolean;
+  dailyResetMode: string;
+  dailyResetTime: string;
+  currencyCode: string;
+  billingModelSource: string;
+}
+
+export interface LingmiaoUsageSnapshot {
+  quota: LingmiaoQuota;
+  metadata: LingmiaoUsageMetadata;
+  fetchedAt: number;
+}
+
+export interface EnsureSessionResult {
+  injected: boolean;
+  fallbackReason: string | null;
+  iframeUrl: string;
+}

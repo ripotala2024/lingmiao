@@ -7,6 +7,9 @@ import { getUsageColor } from "../utils";
 import { useI18n } from "../i18n";
 import s from "../styles";
 
+export const OPEN_LINGMIAO_USAGE_PANEL = "lingmiao:open-my-usage-panel";
+
+
 function formatResetTime(resetAt?: number | null): string | null {
   if (!resetAt) return null;
   const date = new Date(resetAt * 1000);

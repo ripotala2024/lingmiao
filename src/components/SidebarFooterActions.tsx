@@ -3,7 +3,7 @@ import { Settings, Moon, Sun } from "lucide-react";
 import type { ThemeMode, ThemeVariant, TerminalFontSize, TaskDisplayWindow, FontFamily } from "../types";
 import { AppSettingsDialog } from "./AppSettingsDialog";
 import { OPEN_APP_SETTINGS_EVENT } from "./app-settings/types";
-import { ENABLE_USAGE_INSIGHTS } from "../platform";
+import { ENABLE_LINGMIAO_USAGE } from "../platform";
 import { UsagePopover } from "./UsagePopover";
 import { useI18n } from "../i18n";
 import s from "../styles";
@@ -72,7 +72,7 @@ export function SidebarFooterActions({
             <Moon size={14} strokeWidth={1.8} color="var(--text-hint)" />
           )}
         </button>
-        {ENABLE_USAGE_INSIGHTS ? <UsagePopover /> : null}
+        {ENABLE_LINGMIAO_USAGE ? <UsagePopover /> : null}
       </div>
 
       {showAppSettings && (

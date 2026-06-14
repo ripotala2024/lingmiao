@@ -9,7 +9,7 @@ import { SessionView } from "./SessionView";
 import { useToast } from "./Toast";
 import { shortenPath, getUsageColor } from "../utils";
 import { useUsageSnapshot } from "../hooks/useUsageSnapshot";
-import { ENABLE_USAGE_INSIGHTS } from "../platform";
+import { ENABLE_AGENT_USAGE_INSIGHTS } from "../platform";
 import { useI18n } from "../i18n";
 import s from "../styles";
 import {
@@ -113,7 +113,7 @@ export function RunningView({
   const resumeSessionId = task.agent === "codex" ? task.codexSessionId : task.claudeSessionId;
   const restoreState = getRestoreState?.() ?? {};
 
-  const { snapshot: usageSnapshot } = useUsageSnapshot(visible && ENABLE_USAGE_INSIGHTS);
+  const { snapshot: usageSnapshot } = useUsageSnapshot(visible && ENABLE_AGENT_USAGE_INSIGHTS);
 
   const [metrics, setMetrics] = useState<SessionMetrics | null>(null);
   const [editingTitle, setEditingTitle] = useState(false);
@@ -464,7 +464,7 @@ export function RunningView({
             {task.agent === "claude" ? "✦ Claude Code" : "⬡ Codex"} ·{" "}
             {permissionModeLabel(task.permissionMode, task.agent)}
           </span>
-          {ENABLE_USAGE_INSIGHTS && usageSnapshot && (task.agent === "claude"
+          {ENABLE_AGENT_USAGE_INSIGHTS && usageSnapshot && (task.agent === "claude"
             ? usageSnapshot.claude.status === "available" && (
                 <>
                   {usageSnapshot.claude.data.fiveHour && (
