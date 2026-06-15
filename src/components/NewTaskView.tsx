@@ -203,7 +203,7 @@ export function NewTaskView({
     )
       .then((cfg) => {
         const defaultAgent = cfg.agent.default;
-        if (defaultAgent === "claude" || defaultAgent === "codex") {
+        if (defaultAgent === "claude" || defaultAgent === "codex" || defaultAgent === "happy") {
           setAgent(defaultAgent);
         }
         const defaultPerm = cfg.agent.default_permission_mode;
@@ -219,7 +219,7 @@ export function NewTaskView({
 
   useEffect(() => {
     setHasMdFile(null);
-    const filename = agent === "claude" ? "CLAUDE.md" : "AGENTS.md";
+    const filename = agent !== "codex" ? "CLAUDE.md" : "AGENTS.md";
     invoke<string>("read_file_content", {
       path: `${project.path}/${filename}`,
       projectPath: project.path,
@@ -248,7 +248,7 @@ export function NewTaskView({
   const agentReadiness = hookReadiness?.find((r) => r.agent === agent) ?? null;
   const hookBanner = (() => {
     if (!agentReadiness || agentReadiness.usable) return null;
-    const agentName = agent === "claude" ? "Claude Code" : "Codex";
+    const agentName = agent === "codex" ? "Codex" : agent === "happy" ? "Happy" : "Claude Code";
     if (agentReadiness.reason === "version_too_low") {
       return t("newTask.hookVersionLow", {
         agent: agentName,
@@ -374,7 +374,7 @@ export function NewTaskView({
 
     // `/` 技能触发：仅在行首（`/` 之前同行只有空白）生效，且仅 claude
     const slashIdx = textBefore.lastIndexOf("/");
-    if (agent === "claude" && slashIdx !== -1) {
+    if (agent !== "codex" && slashIdx !== -1) {
       const lineStart = textBefore.lastIndexOf("\n") + 1;
       const slashQuery = textBefore.substring(slashIdx + 1);
       if (
@@ -406,7 +406,7 @@ export function NewTaskView({
   }
 
   function handleInitializeMd() {
-    const filename = agent === "claude" ? "CLAUDE.md" : "AGENTS.md";
+    const filename = agent !== "codex" ? "CLAUDE.md" : "AGENTS.md";
     const prompt = t("newTask.initializePrompt", { file: filename });
     // 初始化 md 文件不涉及代码改动，强制走本地，避免无谓的 worktree 开销
     onSubmit({
@@ -475,7 +475,7 @@ export function NewTaskView({
       {/* Header */}
       <div style={s.newTaskHeader}>
         <img
-          src={agent === "claude" ? claudeGif : codexGif}
+          src={agent !== "codex" ? claudeGif : codexGif}
           alt=""
           style={s.newTaskClaudeGif}
         />
@@ -490,8 +490,8 @@ export function NewTaskView({
             <div style={{ fontSize: 13, lineHeight: 1.55, color: "var(--text-secondary)" }}>
               <span style={{ fontWeight: 650, color: "var(--text-primary)" }}>
                 {t("newTask.instructionsMissing", {
-                  file: agent === "claude" ? "CLAUDE.md" : "AGENTS.md",
-                }).split(agent === "claude" ? "CLAUDE.md" : "AGENTS.md")[0]}
+                  file: agent !== "codex" ? "CLAUDE.md" : "AGENTS.md",
+                }).split(agent !== "codex" ? "CLAUDE.md" : "AGENTS.md")[0]}
                 <code
                   style={{
                     fontFamily: "var(--font-mono)",
@@ -501,15 +501,15 @@ export function NewTaskView({
                     borderRadius: 3,
                   }}
                 >
-                  {agent === "claude" ? "CLAUDE.md" : "AGENTS.md"}
+                  {agent !== "codex" ? "CLAUDE.md" : "AGENTS.md"}
                 </code>{" "}
                 {t("newTask.instructionsMissing", {
-                  file: agent === "claude" ? "CLAUDE.md" : "AGENTS.md",
-                }).split(agent === "claude" ? "CLAUDE.md" : "AGENTS.md")[1]}
+                  file: agent !== "codex" ? "CLAUDE.md" : "AGENTS.md",
+                }).split(agent !== "codex" ? "CLAUDE.md" : "AGENTS.md")[1]}
               </span>{" "}
               {t("newTask.addInstructions", {
-                file: agent === "claude" ? "CLAUDE.md" : "AGENTS.md",
-                agent: agent === "claude" ? "Claude Code" : "Codex",
+                file: agent !== "codex" ? "CLAUDE.md" : "AGENTS.md",
+                agent: agent === "codex" ? "Codex" : agent === "happy" ? "Happy" : "Claude Code",
               })}
             </div>
             <button
@@ -670,7 +670,7 @@ export function NewTaskView({
           onSetLaunchMode={setLaunchMode}
           onSetBaseBranch={setBaseBranch}
         />
-        {agent === "claude" && (
+        {agent !== "codex" && (
           <SkillSelector
             skills={skills}
             onPick={(slashName) => editorHandle.insertSkill(slashName)}

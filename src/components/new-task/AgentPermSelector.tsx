@@ -17,16 +17,21 @@ import { useI18n } from "../../i18n";
 import s from "../../styles";
 import claudeLogo from "../../assets/claude.svg";
 import chatgptLogo from "../../assets/chatgpt.svg";
+import happyLogo from "../../assets/happy.svg";
 
-const AGENTS: AgentType[] = ["claude", "codex"];
+const AGENTS: AgentType[] = ["claude", "codex", "happy"];
 const PERMS: PermissionMode[] = ["ask", "auto_edit", "full_access"];
 
 function agentLabel(agent: AgentType): string {
-  return agent === "claude" ? "Claude Code" : "Codex";
+  if (agent === "claude") return "Claude Code";
+  if (agent === "happy") return "Happy";
+  return "Codex";
 }
 
 function agentIcon(agent: AgentType): string {
-  return agent === "claude" ? claudeLogo : chatgptLogo;
+  if (agent === "claude") return claudeLogo;
+  if (agent === "happy") return happyLogo;
+  return chatgptLogo;
 }
 
 function setMenuItemHover(el: HTMLElement, hover: boolean) {
@@ -200,7 +205,7 @@ export function AgentPermSelector({
               src={agentIcon(agent)}
               style={{
                 ...s.toolbarMenuItemIcon,
-                opacity: agent === "claude" ? 1 : 0.72,
+                opacity: agent === "codex" ? 0.72 : 1,
               }}
             />
             <span>{agentLabel(agent)}</span>
@@ -225,7 +230,7 @@ export function AgentPermSelector({
                       src={agentIcon(item)}
                       style={{
                         ...s.toolbarMenuItemIcon,
-                        opacity: item === "claude" ? 1 : 0.72,
+                        opacity: item === "codex" ? 0.72 : 1,
                       }}
                     />
                     <Select.ItemText>{agentLabel(item)}</Select.ItemText>
