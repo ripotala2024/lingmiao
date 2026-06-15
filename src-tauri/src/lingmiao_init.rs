@@ -67,6 +67,13 @@ pub(crate) enum ShellKind {
     PowerShell,
 }
 
+/// 兜底归档解压方式。
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum ArchiveKind {
+    TarGz,
+    Zip,
+}
+
 /// 返回 (程序名, 前置参数)。运行时按平台分叉，故两平台分支都参与编译、可被测试覆盖。
 fn shell_program_args(kind: ShellKind) -> (&'static str, &'static [&'static str]) {
     if cfg!(windows) {
@@ -174,6 +181,28 @@ pub(crate) fn rg_pkg_install_command(is_windows: bool) -> (ShellKind, Vec<String
         )
     } else {
         (ShellKind::Default, vec!["brew install ripgrep".to_string()])
+    }
+}
+
+/// 由平台 + 架构算出 ripgrep release 下载 URL 与解压方式。
+/// mac 区分 aarch64 / x86_64；win 仅支持 x86_64-msvc，其它架构返回 None。
+pub(crate) fn rg_release_asset(is_windows: bool, arch: &str) -> Option<(String, ArchiveKind)> {
+    let base =
+        format!("https://github.com/BurntSushi/ripgrep/releases/download/{RG_VERSION}");
+    if is_windows {
+        if arch == "arm64" || arch == "aarch64" {
+            return None;
+        }
+        let asset = format!("ripgrep-{RG_VERSION}-x86_64-pc-windows-msvc.zip");
+        Some((format!("{base}/{asset}"), ArchiveKind::Zip))
+    } else {
+        let triple = if arch == "arm64" || arch == "aarch64" {
+            "aarch64-apple-darwin"
+        } else {
+            "x86_64-apple-darwin"
+        };
+        let asset = format!("ripgrep-{RG_VERSION}-{triple}.tar.gz");
+        Some((format!("{base}/{asset}"), ArchiveKind::TarGz))
     }
 }
 
@@ -1265,5 +1294,27 @@ mod tests {
         assert!(cmds[0].contains("winget install"));
         assert!(cmds[0].contains("BurntSushi.ripgrep"));
         assert!(cmds[1].contains("scoop install ripgrep"));
+    }
+
+    #[test]
+    fn test_rg_release_asset_per_platform_arch() {
+        // mac Apple Silicon
+        let (url, kind) = super::rg_release_asset(false, "arm64").unwrap();
+        assert!(url.contains("14.1.1"));
+        assert!(url.ends_with("ripgrep-14.1.1-aarch64-apple-darwin.tar.gz"));
+        assert_eq!(kind, super::ArchiveKind::TarGz);
+
+        // mac Intel
+        let (url, kind) = super::rg_release_asset(false, "x86_64").unwrap();
+        assert!(url.ends_with("ripgrep-14.1.1-x86_64-apple-darwin.tar.gz"));
+        assert_eq!(kind, super::ArchiveKind::TarGz);
+
+        // win x64
+        let (url, kind) = super::rg_release_asset(true, "x86_64").unwrap();
+        assert!(url.ends_with("ripgrep-14.1.1-x86_64-pc-windows-msvc.zip"));
+        assert_eq!(kind, super::ArchiveKind::Zip);
+
+        // win arm64 不支持 → None
+        assert!(super::rg_release_asset(true, "arm64").is_none());
     }
 }
