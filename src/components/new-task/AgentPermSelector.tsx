@@ -79,6 +79,7 @@ export function AgentPermSelector({
   hasImages,
   saveAsTodoDisabledReason,
   sendShortcutKeys,
+  happyAvailable,
   onSetAgent,
   onSetPermMode,
   onTogglePlanMode,
@@ -92,6 +93,7 @@ export function AgentPermSelector({
   hasImages: boolean;
   saveAsTodoDisabledReason?: string;
   sendShortcutKeys: string[];
+  happyAvailable: boolean;
   onSetAgent: (agent: AgentType) => void;
   onSetPermMode: (mode: PermissionMode) => void;
   onTogglePlanMode: () => void;
@@ -216,7 +218,7 @@ export function AgentPermSelector({
           <Select.Portal>
             <Select.Content position="popper" sideOffset={6} style={s.toolbarMenuContent}>
               <Select.Viewport>
-                {AGENTS.map((item) => (
+                {AGENTS.filter((item) => item !== "happy" || happyAvailable).map((item) => (
                   <Select.Item
                     key={item}
                     value={item}

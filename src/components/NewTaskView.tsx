@@ -215,6 +215,18 @@ export function NewTaskView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
 
+  // happy 未安装时不应能选；探测前默认不可用更安全。
+  const [happyAvailable, setHappyAvailable] = useState(false);
+  useEffect(() => {
+    invoke<boolean>("happy_available")
+      .then((ok) => {
+        setHappyAvailable(ok);
+        // 已选 happy 但实际不可用（如配置遗留），回退到 claude。
+        if (!ok) setAgent((cur) => (cur === "happy" ? "claude" : cur));
+      })
+      .catch(() => setHappyAvailable(false));
+  }, []);
+
   const [hasMdFile, setHasMdFile] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -644,6 +656,7 @@ export function NewTaskView({
             launchMode === "worktree" ? t("newTask.worktreeMustSend") : undefined
           }
           sendShortcutKeys={getSendShortcutKeys(sendShortcut, APP_PLATFORM)}
+          happyAvailable={happyAvailable}
           onSetAgent={setAgent}
           onSetPermMode={setPermMode}
           onTogglePlanMode={() => setPlanMode((v) => !v)}
