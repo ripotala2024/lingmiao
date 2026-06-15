@@ -132,7 +132,11 @@ export function TodoTaskView({
                   padding: "2px 7px",
                 }}
               >
-                {task.agent === "claude" ? "Claude Code" : "Codex"}
+                {task.agent === "codex"
+                  ? "Codex"
+                  : task.agent === "happy"
+                    ? "Happy"
+                    : "Claude Code"}
               </span>
               <span
                 style={{
