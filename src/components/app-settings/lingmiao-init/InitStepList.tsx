@@ -14,6 +14,7 @@ export const INIT_STEPS: InitStep[] = [
   { key: "market", label: "插件市场 + 默认插件", command: "lingmiao_sync_marketplaces", emitsProgress: true },
   { key: "browser", label: "agent-browser", command: "lingmiao_init_agent_browser" },
   { key: "rtk", label: "RTK Token 压缩", command: "lingmiao_init_rtk" },
+  { key: "rg", label: "ripgrep (rg)", command: "lingmiao_init_rg" },
   { key: "lsp", label: "LSP 环境", command: "lingmiao_init_lsp", emitsProgress: true },
 ];
 

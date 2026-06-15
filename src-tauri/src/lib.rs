@@ -259,6 +259,7 @@ pub fn run() {
             lingmiao_init::lingmiao_init_npm_packages,
             lingmiao_init::lingmiao_init_agent_browser,
             lingmiao_init::lingmiao_init_rtk,
+            lingmiao_init::lingmiao_init_rg,
             lingmiao_init::lingmiao_init_lsp,
             common_config::save_lingmiao_credentials,
             common_config::save_lingmiao_git_token,
