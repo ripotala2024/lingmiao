@@ -195,7 +195,7 @@ run_task / resume_task (Rust)         │ 读取
 1. `--system-prompt-file` 与 `--session-id`/恢复会话的共存性（决定 resume 是否注入）。
 2. `claude_long_context_1m` 在 TS 侧的实际键名（确定新字段命名约定）。
 3. `build_claude_cmd`/`build_codex_cmd` 的 `prefix_args` 移除 happy 后是否还有其它来源。
-4. 内置源文件落盘：`ctx_fetch_and_index` 已完整索引上游 117KB；实现阶段从该缓存导出到 `src-tauri/assets/CLAUDE-FABLE-5.md`，若失败请用户提供完整文件。
+4. ~~内置源文件落盘~~（已完成）：完整文件已就位于 `src-tauri/assets/CLAUDE-FABLE-5.md`（120040 字节，1585 行），供 `include_str!` 编译期内置。
 
 ---
 
