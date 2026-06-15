@@ -18,6 +18,7 @@ mod dev_tools;
 mod event_watcher;
 mod fs;
 mod git;
+mod happy;
 mod hooks;
 mod notification;
 mod platform;
@@ -201,6 +202,11 @@ pub fn run() {
             git::merge_task_worktree,
             git::remove_task_worktree,
             git::worktree_diff_stats,
+            happy::happy_available,
+            happy::happy_daemon_status,
+            happy::happy_daemon_ensure,
+            happy::happy_list_remote_sessions,
+            happy::happy_stop_remote_session,
             analytics::read_session_metrics,
             session::read_session_messages,
             session::export_session_markdown,
