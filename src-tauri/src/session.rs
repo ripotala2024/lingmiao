@@ -24,6 +24,46 @@ pub(crate) struct ClaudeSessionInfo {
     pub(crate) is_placeholder: bool,
 }
 
+/// 从 happy 日志解析出的 SessionStart hook 信息（claude 侧）。
+pub(crate) struct HappyHook {
+    /// claude 真实 session id（uuid），用于复用 claude 会话回放路径。
+    pub(crate) session_id: String,
+    pub(crate) transcript_path: String,
+    /// hook 记录的工作目录（macOS 上为 realpath，比较前需归一化）。
+    pub(crate) cwd: String,
+}
+
+/// 解析 happy 日志里的 `[hookServer] Received session hook: {...}` 行。
+/// 非 hook 行 / 畸形 JSON 返回 None。
+pub(crate) fn parse_happy_hook_line(line: &str) -> Option<HappyHook> {
+    if !line.contains("Received session hook") {
+        return None;
+    }
+    let start = line.find('{')?;
+    let v: serde_json::Value = serde_json::from_str(&line[start..]).ok()?;
+    Some(HappyHook {
+        session_id: v.get("session_id")?.as_str()?.to_string(),
+        transcript_path: v.get("transcript_path")?.as_str()?.to_string(),
+        cwd: v.get("cwd")?.as_str()?.to_string(),
+    })
+}
+
+/// 解析 happy 日志里的 `Session created: <cuid>` 行，提取 happy 自己的 session id
+/// （cuid，形如 `cmqemzvbf08jrtp0uc92drcmf`）。用于 `happy resume <id>`。
+/// 注意：这与 hook 行里的 claude `session_id`（uuid）不是同一个东西。
+pub(crate) fn parse_happy_session_created(line: &str) -> Option<String> {
+    let marker = "Session created: ";
+    let idx = line.find(marker)?;
+    let rest = &line[idx + marker.len()..];
+    // cuid 是首个空白前的 token（后面可能跟 "(tag: ...)"）。
+    let id = rest.split_whitespace().next()?;
+    if id.is_empty() {
+        None
+    } else {
+        Some(id.to_string())
+    }
+}
+
 // ── 公共辅助函数 ──────────────────────────────────────────────────────────────
 
 pub(crate) fn emit_task_status(app: &AppHandle, task_id: &str, status: &str) {
@@ -2213,5 +2253,49 @@ mod tests {
             .expect("temp dir export path should validate");
         assert!(canonical.is_absolute());
         assert_eq!(canonical.extension().and_then(|e| e.to_str()), Some("md"));
+    }
+}
+
+#[cfg(test)]
+mod happy_log_tests {
+    use super::*;
+
+    // Task 0 spike 抄回的真实 hook 行（cwd 是 realpath /private/tmp/...）。
+    const SAMPLE: &str = r#"[11:11:43.103] [hookServer] Received session hook: {"session_id":"fe2de3bd-b40d-4905-9d1d-6e17c64455be","transcript_path":"/Users/sirius/.claude/projects/-private-tmp-happy-spike/fe2de3bd-b40d-4905-9d1d-6e17c64455be.jsonl","cwd":"/private/tmp/happy-spike","hook_event_name":"SessionStart","source":"startup"}"#;
+
+    #[test]
+    fn parses_session_id_and_paths() {
+        let got = parse_happy_hook_line(SAMPLE).expect("应解析出 hook");
+        assert_eq!(got.session_id, "fe2de3bd-b40d-4905-9d1d-6e17c64455be");
+        assert_eq!(got.cwd, "/private/tmp/happy-spike");
+        assert_eq!(
+            got.transcript_path,
+            "/Users/sirius/.claude/projects/-private-tmp-happy-spike/fe2de3bd-b40d-4905-9d1d-6e17c64455be.jsonl"
+        );
+    }
+
+    #[test]
+    fn ignores_non_hook_line() {
+        assert!(parse_happy_hook_line("[11:11:41] [daemon] heartbeat ok").is_none());
+    }
+
+    #[test]
+    fn ignores_malformed_json() {
+        assert!(parse_happy_hook_line("Received session hook: {not json}").is_none());
+    }
+
+    #[test]
+    fn parses_happy_cuid_with_tag() {
+        // 真实行：`Session created/loaded: <cuid> (tag: <uuid>)`
+        let line = "[11:11:41.986] Session created: cmqemzvbf08jrtp0uc92drcmf (tag: 77abce7f-c9d6-42c5-a146-1a4484d1d040)";
+        assert_eq!(
+            parse_happy_session_created(line).as_deref(),
+            Some("cmqemzvbf08jrtp0uc92drcmf")
+        );
+    }
+
+    #[test]
+    fn ignores_line_without_session_created() {
+        assert!(parse_happy_session_created("[START] Reporting to daemon").is_none());
     }
 }
