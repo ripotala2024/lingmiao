@@ -2334,6 +2334,7 @@ dependencies = [
  "parking_lot",
  "pbkdf2",
  "portable-pty",
+ "rand 0.8.5",
  "reqwest",
  "serde",
  "serde_json",

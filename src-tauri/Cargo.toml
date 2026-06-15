@@ -47,6 +47,11 @@ flate2 = "1"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha2 = "0.10"
 hmac = "0.12"
+rand = "0.8"
 
 [profile.dev]
 debug = 0
+
+[[bin]]
+name = "config_upload"
+path = "src/bin/config_upload.rs"
