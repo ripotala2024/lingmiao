@@ -49,6 +49,9 @@ pub const NPM_PACKAGES: &[&str] = &[
     "acemcp-node",
 ];
 
+/// ripgrep 兜底二进制锁定版本（GitHub release tag）。手动跟进升级，换取可复现 + 不被 API 限流。
+const RG_VERSION: &str = "14.1.1";
+
 #[derive(Serialize, Clone)]
 pub struct CmdResult {
     pub ok: bool,
@@ -155,6 +158,22 @@ pub(crate) fn claude_install_command(is_windows: bool) -> (ShellKind, String) {
             ShellKind::Default,
             "curl -fsSL https://claude.ai/install.sh | bash".into(),
         )
+    }
+}
+
+/// rg 包管理器安装命令序列。mac=brew 单条；win=winget 优先 + scoop 兜底。
+/// 返回 (shell 类型, 命令序列)。命令序列按顺序执行，任一条让 rg 进 PATH 即成功。
+pub(crate) fn rg_pkg_install_command(is_windows: bool) -> (ShellKind, Vec<String>) {
+    if is_windows {
+        (
+            ShellKind::Default,
+            vec![
+                "winget install --id BurntSushi.ripgrep -e --accept-source-agreements --accept-package-agreements".to_string(),
+                "scoop install ripgrep".to_string(),
+            ],
+        )
+    } else {
+        (ShellKind::Default, vec!["brew install ripgrep".to_string()])
     }
 }
 
@@ -1230,5 +1249,21 @@ mod tests {
         // claude 改走原生安装，不应再出现在 npm 列表
         assert!(!super::NPM_PACKAGES.contains(&"@anthropic-ai/claude-code"));
         assert!(super::NPM_PACKAGES.contains(&"@openai/codex"));
+    }
+
+    #[test]
+    fn test_rg_pkg_command_per_platform() {
+        // mac: 单条 brew
+        let (kind, cmds) = super::rg_pkg_install_command(false);
+        assert_eq!(kind, super::ShellKind::Default);
+        assert_eq!(cmds, vec!["brew install ripgrep".to_string()]);
+
+        // win: winget 在前，scoop 兜底在后
+        let (kind, cmds) = super::rg_pkg_install_command(true);
+        assert_eq!(kind, super::ShellKind::Default);
+        assert_eq!(cmds.len(), 2);
+        assert!(cmds[0].contains("winget install"));
+        assert!(cmds[0].contains("BurntSushi.ripgrep"));
+        assert!(cmds[1].contains("scoop install ripgrep"));
     }
 }
