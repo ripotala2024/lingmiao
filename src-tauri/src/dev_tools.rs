@@ -72,6 +72,17 @@ fn write_acemcp_settings(base_url: &str, token: &str) -> Result<(), String> {
     crate::storage::atomic_write(&dir.join("settings.toml"), &toml)
 }
 
+/// 读当前 acemcp 凭证，缺失时返回空串（用于刷新前后比对，不报错）。
+/// pub(crate)：供 common_config 编排取「刷新前/后」基线。
+pub(crate) fn current_acemcp_credentials() -> (String, String) {
+    read_acemcp_credentials().unwrap_or_default()
+}
+
+/// acemcp 凭证(baseUrl, token)是否变化。
+fn acemcp_creds_changed(old: &(String, String), new: &(String, String)) -> bool {
+    old != new
+}
+
 /// 与插件 acemcpSetup.ts 的 TOML_CONFIG 完全一致
 fn acemcp_toml(base_url: &str, token: &str) -> String {
     const TEXT_EXTENSIONS: &[&str] = &[
@@ -282,6 +293,17 @@ fn run_shell_wait(cmd_line: &str, _timeout_secs: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_acemcp_creds_changed() {
+        let a = ("https://a".to_string(), "tok1".to_string());
+        let b = ("https://a".to_string(), "tok2".to_string());
+        let c = ("https://a".to_string(), "tok1".to_string());
+        assert!(acemcp_creds_changed(&a, &b)); // token 变
+        assert!(!acemcp_creds_changed(&a, &c)); // 完全相同
+        let d = ("https://x".to_string(), "tok1".to_string());
+        assert!(acemcp_creds_changed(&a, &d)); // baseUrl 变
+    }
 
     #[test]
     fn test_port_fallback_default() {
