@@ -51,16 +51,17 @@ pub fn merge_claude_settings(
     }
     // 只用 ANTHROPIC_API_KEY 鉴权，清除历史残留的 AUTH_TOKEN（用户既有配置里可能写过）
     env_obj.remove("ANTHROPIC_AUTH_TOKEN");
+    // 推理强度改为环境变量注入（无视渠道/用户原值，强制最高档）
+    env_obj.insert(
+        "CLAUDE_CODE_EFFORT_LEVEL".to_string(),
+        Value::String(DEFAULT_EFFORT_LEVEL.to_string()),
+    );
 
     // model 覆盖
     obj.insert("model".to_string(), Value::String(model.to_string()));
 
-    // effortLevel 强制写入默认值（无视渠道/用户原值，覆盖历史残留）
-    obj.insert(
-        "effortLevel".to_string(),
-        Value::String(DEFAULT_EFFORT_LEVEL.to_string()),
-    );
-    // 清除历史拼写错误遗留的 effectLevel 字段
+    // 清除历史遗留的顶层 effortLevel（已改为 env 环境变量）及拼写错误的 effectLevel 字段
+    obj.remove("effortLevel");
     obj.remove("effectLevel");
 
     // 移除 permissions，权限交由灵妙托管
@@ -203,8 +204,10 @@ mod tests {
         assert!(out["env"].get("ANTHROPIC_AUTH_TOKEN").is_none());
         // model 覆盖为传入值
         assert_eq!(out["model"], "opus");
-        // effortLevel 强制写入 max（Claude 最高档）
-        assert_eq!(out["effortLevel"], "max");
+        // 推理强度改为 env 环境变量注入（Claude 最高档）
+        assert_eq!(out["env"]["CLAUDE_CODE_EFFORT_LEVEL"], "max");
+        // 不再写入顶层 effortLevel
+        assert!(out.get("effortLevel").is_none());
         // 历史拼写错误字段 effectLevel 不应再写入
         assert!(out.get("effectLevel").is_none());
     }
@@ -213,16 +216,19 @@ mod tests {
     fn test_merge_model_1m() {
         let out = merge_claude_settings(json!({}), &serde_json::Map::new(), "opus[1m]");
         assert_eq!(out["model"], "opus[1m]");
-        assert_eq!(out["effortLevel"], "max");
+        assert_eq!(out["env"]["CLAUDE_CODE_EFFORT_LEVEL"], "max");
     }
 
     #[test]
     fn test_merge_overrides_legacy_effort_field() {
-        // 用户原有错误的 effortLevel 值（如 codex 的 xhigh）应被覆盖为 max
+        // 用户原有错误的顶层 effortLevel 值（如 codex 的 xhigh）应被移除，改由 env 注入
         let existing = json!({ "effortLevel": "xhigh", "effectLevel": "stale" });
         let out = merge_claude_settings(existing, &serde_json::Map::new(), "opus");
-        assert_eq!(out["effortLevel"], "max");
+        // 顶层字段被移除
+        assert!(out.get("effortLevel").is_none());
         // 不再写入也不保留拼错的 effectLevel
         assert!(out.get("effectLevel").is_none());
+        // 改为 env 环境变量
+        assert_eq!(out["env"]["CLAUDE_CODE_EFFORT_LEVEL"], "max");
     }
 }
