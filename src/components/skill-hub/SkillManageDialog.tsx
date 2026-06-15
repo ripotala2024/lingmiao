@@ -18,11 +18,13 @@ interface Props {
 const AGENT_LABEL: Record<AgentType, string> = {
   claude: "Claude",
   codex: "Codex",
+  happy: "Happy",
 };
 
 const AGENT_LOGO: Record<AgentType, string> = {
   claude: claudeLogo,
   codex: chatgptLogo,
+  happy: claudeLogo,
 };
 
 export function SkillManageDialog({ skill, allProjects, onClose, onChanged }: Props) {

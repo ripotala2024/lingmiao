@@ -47,6 +47,10 @@ pub struct Task {
     pub codex_session_id: Option<String>,
     #[serde(rename = "codexSessionPath", skip_serializing_if = "Option::is_none")]
     pub codex_session_path: Option<String>,
+    #[serde(rename = "happySessionId", skip_serializing_if = "Option::is_none")]
+    pub happy_session_id: Option<String>,
+    #[serde(rename = "happyStartingMode", skip_serializing_if = "Option::is_none")]
+    pub happy_starting_mode: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub starred: Option<bool>,
     #[serde(rename = "failureReason", skip_serializing_if = "Option::is_none")]
