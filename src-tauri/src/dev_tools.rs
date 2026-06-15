@@ -201,6 +201,29 @@ pub async fn ensure_acemcp_running() -> Result<ServiceStatus, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// 当 acemcp 正在运行且凭证已变化时，热重启使新凭证生效。
+/// - 端口未在运行：不主动启动（保持按需语义），仅在凭证有效时刷新 settings.toml。
+/// - 凭证无变化：不打断正在运行的进程。
+/// 返回 Ok(true) 表示执行了重启，Ok(false) 表示未重启。
+pub(crate) fn reload_acemcp_if_running(
+    old: &(String, String),
+    new_base_url: &str,
+    new_token: &str,
+) -> Result<bool, String> {
+    let new = (new_base_url.to_string(), new_token.to_string());
+    if !acemcp_creds_changed(old, &new) {
+        return Ok(false);
+    }
+    // 凭证已变：始终把新值写入 settings.toml（下次启动也能用上）
+    write_acemcp_settings(new_base_url, new_token)?;
+    if !port_in_use(ACEMCP_PORT) {
+        return Ok(false); // 本来没跑，不主动起
+    }
+    kill_port(ACEMCP_PORT)?;
+    spawn_background(&format!("npx acemcp-node --web-port {ACEMCP_PORT}"))?;
+    Ok(true)
+}
+
 #[tauri::command]
 pub async fn ensure_claude_mem_running() -> Result<ServiceStatus, String> {
     tokio::task::spawn_blocking(|| {
