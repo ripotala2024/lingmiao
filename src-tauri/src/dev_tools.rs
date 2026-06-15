@@ -72,6 +72,17 @@ fn write_acemcp_settings(base_url: &str, token: &str) -> Result<(), String> {
     crate::storage::atomic_write(&dir.join("settings.toml"), &toml)
 }
 
+/// 读当前 acemcp 凭证，缺失时返回空串（用于刷新前后比对，不报错）。
+/// pub(crate)：供 common_config 编排取「刷新前/后」基线。
+pub(crate) fn current_acemcp_credentials() -> (String, String) {
+    read_acemcp_credentials().unwrap_or_default()
+}
+
+/// acemcp 凭证(baseUrl, token)是否变化。
+fn acemcp_creds_changed(old: &(String, String), new: &(String, String)) -> bool {
+    old != new
+}
+
 /// 与插件 acemcpSetup.ts 的 TOML_CONFIG 完全一致
 fn acemcp_toml(base_url: &str, token: &str) -> String {
     const TEXT_EXTENSIONS: &[&str] = &[
@@ -122,6 +133,33 @@ fn spawn_background(cmd_line: &str) -> Result<(), String> {
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// 构造按端口杀监听进程的 shell 命令（跨平台，便于单测）。
+fn kill_port_cmd(port: u16) -> String {
+    #[cfg(not(windows))]
+    {
+        format!("lsof -ti tcp:{port} -sTCP:LISTEN | xargs -r kill")
+    }
+    #[cfg(windows)]
+    {
+        format!("for /f \"tokens=5\" %a in ('netstat -ano ^| findstr :{port} ^| findstr LISTENING') do taskkill /F /PID %a")
+    }
+}
+
+/// 杀掉监听指定端口的进程。失败返回 Err，调用方自行决定是否容错。
+fn kill_port(port: u16) -> Result<(), String> {
+    let shell = if cfg!(windows) { "cmd" } else { "sh" };
+    let flag = if cfg!(windows) { "/C" } else { "-c" };
+    let mut cmd = Command::new(shell);
+    crate::subprocess::configure_background_command(&mut cmd);
+    cmd.arg(flag)
+        .arg(kill_port_cmd(port))
+        .env("PATH", crate::app_settings::get_login_shell_path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd.status().map(|_| ()).map_err(|e| e.to_string())
+}
+
 fn wait_port(port: u16, attempts: u32) -> bool {
     for _ in 0..attempts {
         if port_in_use(port) {
@@ -161,6 +199,29 @@ pub async fn ensure_acemcp_running() -> Result<ServiceStatus, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// 当 acemcp 正在运行且凭证已变化时，热重启使新凭证生效。
+/// - 端口未在运行：不主动启动（保持按需语义），仅在凭证有效时刷新 settings.toml。
+/// - 凭证无变化：不打断正在运行的进程。
+/// 返回 Ok(true) 表示执行了重启，Ok(false) 表示未重启。
+pub(crate) fn reload_acemcp_if_running(
+    old: &(String, String),
+    new_base_url: &str,
+    new_token: &str,
+) -> Result<bool, String> {
+    let new = (new_base_url.to_string(), new_token.to_string());
+    if !acemcp_creds_changed(old, &new) {
+        return Ok(false);
+    }
+    // 凭证已变：始终把新值写入 settings.toml（下次启动也能用上）
+    write_acemcp_settings(new_base_url, new_token)?;
+    if !port_in_use(ACEMCP_PORT) {
+        return Ok(false); // 本来没跑，不主动起
+    }
+    kill_port(ACEMCP_PORT)?;
+    spawn_background(&format!("npx acemcp-node --web-port {ACEMCP_PORT}"))?;
+    Ok(true)
 }
 
 #[tauri::command]
@@ -282,6 +343,26 @@ fn run_shell_wait(cmd_line: &str, _timeout_secs: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_acemcp_creds_changed() {
+        let a = ("https://a".to_string(), "tok1".to_string());
+        let b = ("https://a".to_string(), "tok2".to_string());
+        let c = ("https://a".to_string(), "tok1".to_string());
+        assert!(acemcp_creds_changed(&a, &b)); // token 变
+        assert!(!acemcp_creds_changed(&a, &c)); // 完全相同
+        let d = ("https://x".to_string(), "tok1".to_string());
+        assert!(acemcp_creds_changed(&a, &d)); // baseUrl 变
+    }
+
+    #[test]
+    fn test_kill_port_cmd() {
+        let cmd = kill_port_cmd(34988);
+        #[cfg(not(windows))]
+        assert_eq!(cmd, "lsof -ti tcp:34988 -sTCP:LISTEN | xargs -r kill");
+        #[cfg(windows)]
+        assert!(cmd.contains("34988") && cmd.contains("taskkill"));
+    }
 
     #[test]
     fn test_port_fallback_default() {

@@ -196,12 +196,79 @@ pub async fn fetch_api_configs(serial: String) -> Result<serde_json::Value, Stri
     serde_json::from_slice(&json_bytes).map_err(|e| format!("解析失败: {e}"))
 }
 
+/// 判定是否需要当日刷新：mtime 缺失或不在「今天」（本地自然日）则需要刷新。
+fn needs_daily_refresh(
+    mtime: Option<std::time::SystemTime>,
+    now: chrono::DateTime<chrono::Local>,
+) -> bool {
+    use chrono::{DateTime, Local};
+    match mtime {
+        None => true,
+        Some(t) => {
+            let mtime_local: DateTime<Local> = t.into();
+            mtime_local.date_naive() != now.date_naive()
+        }
+    }
+}
+
+/// 每日首次启动时调用：当日未刷新则拉取 common_configs，
+/// 若 acemcp 凭证变化且进程在跑则热重启。全程失败仅记日志，不向上抛断启动。
+pub(crate) async fn run_daily_refresh() {
+    let serial = match load_lingmiao_credentials().await {
+        Ok(c) if !c.serial.is_empty() => c.serial,
+        Ok(_) => return, // 未配置 serial，跳过
+        Err(e) => {
+            eprintln!("[daily-refresh] 读取凭证失败: {e}");
+            return;
+        }
+    };
+
+    // mtime 判定（文件不存在 -> None -> 需要刷新）
+    let mtime = common_configs_cache_path()
+        .ok()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .and_then(|m| m.modified().ok());
+    if !needs_daily_refresh(mtime, chrono::Local::now()) {
+        return;
+    }
+
+    // 刷新前基线
+    let old = crate::dev_tools::current_acemcp_credentials();
+
+    if let Err(e) = fetch_common_configs(serial).await {
+        eprintln!("[daily-refresh] 拉取 common_configs 失败: {e}");
+        return; // 保留旧配置
+    }
+
+    // 刷新后新凭证
+    let new = crate::dev_tools::current_acemcp_credentials();
+    match crate::dev_tools::reload_acemcp_if_running(&old, &new.0, &new.1) {
+        Ok(true) => eprintln!("[daily-refresh] acemcp 凭证已更新并重启"),
+        Ok(false) => {}
+        Err(e) => eprintln!("[daily-refresh] acemcp 重启失败: {e}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use aes_gcm::aead::Aead;
     use flate2::{write::GzEncoder, Compression};
     use std::io::Write;
+
+    #[test]
+    fn test_needs_daily_refresh() {
+        use chrono::{Local, TimeZone};
+        let now = Local.with_ymd_and_hms(2026, 6, 15, 9, 0, 0).unwrap();
+        // 文件不存在 -> 需要刷新
+        assert!(needs_daily_refresh(None, now));
+        // mtime 同一天 -> 不需要
+        let today = Local.with_ymd_and_hms(2026, 6, 15, 1, 0, 0).unwrap();
+        assert!(!needs_daily_refresh(Some(today.into()), now));
+        // mtime 昨天 -> 需要
+        let yesterday = Local.with_ymd_and_hms(2026, 6, 14, 23, 59, 0).unwrap();
+        assert!(needs_daily_refresh(Some(yesterday.into()), now));
+    }
 
     fn encrypt_and_compress(plain: &[u8], serial: &str) -> Vec<u8> {
         let mut gz = GzEncoder::new(Vec::new(), Compression::default());

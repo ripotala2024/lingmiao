@@ -125,6 +125,10 @@ pub fn run() {
             });
             // 启动 hook 事件文件 watcher
             crate::event_watcher::start(app.handle().clone());
+            // 每日首次启动：后台刷新 common_configs（失败不阻塞启动）
+            tauri::async_runtime::spawn(async {
+                crate::common_config::run_daily_refresh().await;
+            });
             Ok(())
         })
         .manage(TaskManager {
