@@ -590,11 +590,19 @@ pub async fn run_task(
 
     let launch = crate::app_settings::get_agent_launch_spec(&agent);
     let is_codex = agent == "codex";
-    let agent_bin = launch.program.clone();
+    let is_happy = agent == "happy";
+    // happy 用 happy 二进制（get_agent_launch_spec 对未知 agent 回退 claude path，故单独探测）。
+    let agent_bin = if is_happy {
+        crate::platform::detect_path("happy")
+    } else {
+        launch.program.clone()
+    };
 
     // 版本统一走全局探测（带缓存），判断是否支持 --session-id。
     // 缓存未命中时 *_version_gte 会启子进程探测，故放进 spawn_blocking 避免阻塞 async runtime。
+    // happy 不预生成 session id（happy 自分配 cuid，--session-id 会被忽略）。
     let use_explicit_session = !is_codex
+        && !is_happy
         && tokio::task::spawn_blocking(|| crate::app_settings::claude_version_gte("2.1.87"))
             .await
             .unwrap_or(false);
@@ -612,7 +620,10 @@ pub async fn run_task(
     // 会同时触发已安装 hook 与轮询 watcher,导致 session 注册/状态重复上报。
     // 先于 cmd 构建计算,因为 Codex 的 --dangerously-bypass-hook-trust 必须加在
     // `--`/positional prompt 之前。
-    let use_hooks = {
+    let use_hooks = if is_happy {
+        // happy 吞掉 nezha 注入的 --settings（用于自己的 session tracking），hook 链路失效。
+        false
+    } else {
         let agent = agent.clone();
         tokio::task::spawn_blocking(move || crate::hooks::usable_for(&agent))
             .await
@@ -623,7 +634,15 @@ pub async fn run_task(
         .await
         .unwrap_or_default();
 
-    let mut cmd = if is_codex {
+    let mut cmd = if is_happy {
+        // happy 不加子命令即包装 claude。不注入 --session-id（happy 自分配 cuid）、
+        // 不注入 --settings（happy 会吞掉），会话发现走专属日志 watcher。
+        let mut c = build_happy_cmd(&agent_bin, &permission_mode);
+        if !final_prompt.is_empty() {
+            c.arg(&final_prompt);
+        }
+        c
+    } else if is_codex {
         let mut c = build_codex_cmd(&agent_bin, &permission_mode);
         // Codex 对非 managed 的 command hook 默认要求 trust,Nezha 注入的是新 hash 会被
         // skip;由 Nezha 注入、来源可信,这里免 trust 直接运行。必须在 `--`/prompt 之前。
@@ -679,7 +698,15 @@ pub async fn run_task(
     );
 
     // hook 可信时不创建 session 转发通道,也不拉起轮询 watcher。
-    let session_tx = if use_hooks {
+    let session_tx = if is_happy {
+        // happy 走专属日志 watcher（解析 ~/.happy/logs），不走 /status 轮询通道。
+        crate::session::spawn_happy_session_watcher(
+            app.clone(),
+            task_id.clone(),
+            project_path.clone(),
+        );
+        None
+    } else if use_hooks {
         None
     } else {
         let (session_tx, session_rx) = std::sync::mpsc::channel::<String>();
@@ -858,12 +885,19 @@ pub async fn resume_task(
 
     let launch = crate::app_settings::get_agent_launch_spec(&agent);
     let is_codex = agent == "codex";
-    let agent_bin = launch.program.clone();
+    let is_happy = agent == "happy";
+    let agent_bin = if is_happy {
+        crate::platform::detect_path("happy")
+    } else {
+        launch.program.clone()
+    };
     // hook 可信时会话发现/状态由 event_watcher 驱动,跳过轮询 watcher;否则回退,
     // 且不注入 NEZHA_* 守卫变量,避免旧版但已安装 hook 的 agent 与轮询路径并行重复
     // 上报。版本统一走全局带缓存的探测。
     // 先于 cmd 构建计算,因 Codex 的 bypass flag 需加在 `resume` 子命令之前。
-    let use_hooks = {
+    let use_hooks = if is_happy {
+        false
+    } else {
         let agent = agent.clone();
         tokio::task::spawn_blocking(move || crate::hooks::usable_for(&agent))
             .await
@@ -874,7 +908,13 @@ pub async fn resume_task(
         .await
         .unwrap_or_default();
 
-    let mut cmd = if is_codex {
+    let mut cmd = if is_happy {
+        // happy resume <happySessionId>（happy 自己的 cuid，非 claude uuid）。
+        let mut c = build_happy_cmd(&agent_bin, &permission_mode);
+        c.arg("resume");
+        c.arg(&session_id);
+        c
+    } else if is_codex {
         let mut c = build_codex_cmd(&agent_bin, &permission_mode);
         // Nezha 注入的 hook 默认未信任会被 Codex skip;来源可信,免 trust 直接运行。
         if use_hooks {
@@ -919,7 +959,15 @@ pub async fn resume_task(
     );
 
     // resume 时 session_id 已知，直接查找文件并开始监视(hook 可信时跳过)
-    if !use_hooks {
+    if is_happy {
+        // happy resume：session_id 是 happy cuid，无法直接定位 claude jsonl，
+        // 仍走日志 watcher 重新发现 claude 会话以支持回放。
+        crate::session::spawn_happy_session_watcher(
+            app.clone(),
+            task_id.clone(),
+            project_path.clone(),
+        );
+    } else if !use_hooks {
         spawn_resume_session_watcher(
             app.clone(),
             task_id.clone(),
