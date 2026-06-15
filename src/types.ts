@@ -8,7 +8,7 @@ export interface Project {
   hiddenFromRail?: boolean;
 }
 
-export type AgentType = "claude" | "codex";
+export type AgentType = "claude" | "codex" | "happy";
 export type ThemeMode = "system" | "dark" | "light" | "eyecare";
 export type ThemeVariant = "dark" | "light" | "eyecare";
 export type PermissionMode = "ask" | "auto_edit" | "full_access";
@@ -71,6 +71,10 @@ export interface Task {
   codexSessionPath?: string;
   claudeSessionId?: string;
   claudeSessionPath?: string;
+  /** happy 自分配的 session id（cuid），用于 happy resume <id>。缺省=无法 resume。 */
+  happySessionId?: string;
+  /** happy 启动模式，默认 local。 */
+  happyStartingMode?: "local" | "remote";
   worktreePath?: string;
   worktreeBranch?: string;
   baseBranch?: string;

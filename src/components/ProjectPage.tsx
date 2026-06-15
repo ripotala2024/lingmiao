@@ -24,7 +24,7 @@ import { GitDiffViewer } from "./GitDiffViewer";
 import { ProjectRail } from "./ProjectRail";
 import { SettingsDialog } from "./SettingsDialog";
 import { RightToolbar } from "./RightToolbar";
-import { TodoTaskView } from "./TodoTaskView";
+import { HappyRemotePanel } from "./HappyRemotePanel";import { TodoTaskView } from "./TodoTaskView";
 import { ShellTerminalPanel, type ShellTerminalPanelHandle } from "./ShellTerminalPanel";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useProjectPanels } from "../hooks/useProjectPanels";
@@ -589,6 +589,13 @@ export function ProjectPage({
                 onFileClick={handleCommitFileClickWithCollapse}
                 width={rightPanelWidth}
               />
+            </ErrorBoundary>
+          )}
+          {rightPanel === "happy-remote" && (
+            <ErrorBoundary label="Happy 远程会话">
+              <div style={{ width: rightPanelWidth, borderLeft: "1px solid var(--border-dim)" }}>
+                <HappyRemotePanel />
+              </div>
             </ErrorBoundary>
           )}
         </div>

@@ -421,9 +421,17 @@ function App() {
         updateTaskSession(task_id, session_id, session_path);
       },
     );
+    const p3 = listen<{ task_id: string; happy_session_id: string }>(
+      "task-happy-session",
+      (e) => {
+        const { task_id, happy_session_id } = e.payload;
+        updateTaskHappySession(task_id, happy_session_id);
+      },
+    );
     return () => {
       p1.then((fn) => fn());
       p2.then((fn) => fn());
+      p3.then((fn) => fn());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -699,7 +707,13 @@ function App() {
 
   function handleResumeTask(taskId: string) {
     const task = tasks.find((t) => t.id === taskId);
-    const sessionId = task?.agent === "codex" ? task.codexSessionId : task?.claudeSessionId;
+    // happy resume 用 happy 自己的 cuid（happySessionId），claude/codex 用各自的 session id。
+    const sessionId =
+      task?.agent === "codex"
+        ? task.codexSessionId
+        : task?.agent === "happy"
+          ? task.happySessionId
+          : task?.claudeSessionId;
     if (!task) return;
     if (!sessionId) {
       showToast(t("running.resumeUnavailable"), "warning");
@@ -729,7 +743,12 @@ function App() {
   async function handleReconnectTask(taskId: string) {
     const task = tasks.find((t) => t.id === taskId);
     if (!task) return;
-    const sessionId = task.agent === "codex" ? task.codexSessionId : task.claudeSessionId;
+    const sessionId =
+      task.agent === "codex"
+        ? task.codexSessionId
+        : task.agent === "happy"
+          ? task.happySessionId
+          : task.claudeSessionId;
     if (!sessionId) {
       showToast(t("running.resumeUnavailable"), "warning");
       return;
@@ -1021,7 +1040,10 @@ function App() {
       let changed = false;
       const next = prev.map((task) => {
         if (task.id !== taskId) return task;
-        if (task.agent === "claude") {
+        // happy 跑的就是 claude，task-session 携带的是 claude transcript，
+        // 与 claude 一样存进 claudeSession* 供回放。happy resume 用的 cuid 走
+        // 独立的 task-happy-session 事件存入 happySessionId。
+        if (task.agent === "claude" || task.agent === "happy") {
           if (task.claudeSessionId === sessionId && task.claudeSessionPath === sessionPath)
             return task;
           changed = true;
@@ -1034,6 +1056,24 @@ function App() {
         }
       });
 
+      if (changed) {
+        const task = next.find((t) => t.id === taskId);
+        if (task) persistProjectTasks(task.projectId, next, showToast, formatSaveTasksError);
+      }
+      return changed ? next : prev;
+    });
+  }
+
+  // happy 自分配的 cuid，供 `happy resume <id>`。与 claude transcript（claudeSession*）分开存。
+  function updateTaskHappySession(taskId: string, happySessionId: string) {
+    setTasks((prev) => {
+      let changed = false;
+      const next = prev.map((task) => {
+        if (task.id !== taskId) return task;
+        if (task.happySessionId === happySessionId) return task;
+        changed = true;
+        return { ...task, happySessionId };
+      });
       if (changed) {
         const task = next.find((t) => t.id === taskId);
         if (task) persistProjectTasks(task.projectId, next, showToast, formatSaveTasksError);

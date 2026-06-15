@@ -2,7 +2,7 @@
 
 ## 项目概述
 
-Nezha 是一款面向 AI 编程智能体（Claude Code、Codex）的桌面任务管理器，提供多项目工作区、实时终端输出、会话自动发现、权限感知执行、Git 集成和用量分析等核心功能。
+Nezha 是一款面向 AI 编程智能体（Claude Code、Codex、Happy）的桌面任务管理器，提供多项目工作区、实时终端输出、会话自动发现、权限感知执行、Git 集成和用量分析等核心功能。
 
 **技术栈：** React 19 + TypeScript + Vite（前端） · Tauri 2 + Rust（桌面壳） · xterm.js（终端） · Shiki（语法高亮）
 
@@ -77,7 +77,8 @@ App
 | 模块 | 职责 |
 |--------|---------------|
 | `pty.rs` | 任务和 Shell 的 PTY 创建/读写（`run_task`、`resume_task`、`cancel_task`、`send_input`、`resize_pty`、`open_shell`、`kill_shell`） |
-| `session.rs` | Claude & Codex 的会话文件监听；终端输出兜底提取；`read_session_messages` |
+| `session.rs` | Claude & Codex & Happy 的会话文件监听；终端输出兜底提取；`read_session_messages` |
+| `happy.rs` | happy daemon 本地 HTTP 只读代理（`happy_available`、`happy_daemon_status`、`happy_daemon_ensure`、`happy_list_remote_sessions`、`happy_stop_remote_session`） |
 | `storage.rs` | 基于文件的持久化（`load_projects`、`save_projects`、`load_project_tasks`、`save_project_tasks`） |
 | `fs.rs` | 文件系统命令（`read_dir_entries`、`read_file_content`、`read_image_preview`、`write_file_content`、`list_project_files`） |
 | `git.rs` | 完整 Git 集成：状态、分支、日志、差异、暂存/取消暂存、提交、推送、拉取、`generate_commit_message` |
@@ -94,6 +95,14 @@ App
 | `auto_edit` | `--permission-mode acceptEdits` |
 | `full_access` | `--dangerously-skip-permissions` |
 
+### Happy 类型（第三种 agent）
+
+happy 包装 claude（透传所有 claude flag）。本地任务直 spawn `happy` PTY，进程自连 backend → web/app 可见。
+- 权限映射：ask→`--permission-mode default`，auto_edit→`acceptEdits`，full_access→`--yolo`（happy 自己的 sugar，非 claude 的 `--dangerously-skip-permissions`）。
+- 会话发现：解析 `~/.happy/logs/*.log` 的 SessionStart hook 行（不走 hook 注入/`/status`，happy 会拦截两者）。比较 cwd 时两边都做 `canonicalize` 归一化（macOS `/tmp`→`/private/tmp`）。
+- resume：`happy resume <happySessionId>`（happy 自己的 cuid，非 hook 行里的 claude session uuid）。会话回放仍用 hook 行的 `transcript_path`（claude 的 `.jsonl`）。
+- 远程会话：`happy.rs` 经本机 happy daemon HTTP（`~/.happy/daemon.state.json` 的 `httpPort`，端点全为 POST）提供只读列表 + stop（`HappyRemotePanel`）。
+
 ---
 
 ## 数据模型
@@ -107,7 +116,7 @@ interface Task {
   projectId: string;
   name?: string;
   prompt: string;
-  agent: "claude" | "codex";
+  agent: "claude" | "codex" | "happy";
   permissionMode: "ask" | "auto_edit" | "full_access";
   status: TaskStatus;
   createdAt: number;
@@ -118,7 +127,8 @@ interface Task {
   claudeSessionPath?: string;
   codexSessionId?: string;
   codexSessionPath?: string;
-  useHappy?: boolean;        // 是否经 happy CLI 启动 agent
+  happySessionId?: string;   // happy 自分配的 session id，用于 happy resume <id>
+  happyStartingMode?: "local" | "remote";  // happy 启动模式，默认 local
 }
 ```
 
