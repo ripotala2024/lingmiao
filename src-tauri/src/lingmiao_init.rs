@@ -206,6 +206,36 @@ pub(crate) fn rg_release_asset(is_windows: bool, arch: &str) -> Option<(String, 
     }
 }
 
+/// 兜底二进制放置目录。mac=~/.local/bin，win=~/.nezha/bin。home 作参数便于单测。
+pub(crate) fn rg_bin_dir(home: &std::path::Path, is_windows: bool) -> std::path::PathBuf {
+    if is_windows {
+        home.join(".nezha").join("bin")
+    } else {
+        home.join(".local").join("bin")
+    }
+}
+
+/// 由 $SHELL 推断主 rc 文件。zsh→.zshrc，bash→.bashrc，其它回退 .profile。
+pub(crate) fn rg_shell_rc(shell: &str, home: &std::path::Path) -> std::path::PathBuf {
+    if shell.contains("zsh") {
+        home.join(".zshrc")
+    } else if shell.contains("bash") {
+        home.join(".bashrc")
+    } else {
+        home.join(".profile")
+    }
+}
+
+/// 追加进 rc 的 PATH 行，带 nezha 标记便于回溯。
+pub(crate) fn rg_path_export_line(bin_dir: &str) -> String {
+    format!("export PATH=\"{bin_dir}:$PATH\" # added by nezha")
+}
+
+/// rc 内容是否还需要写入该行（幂等：已含则不写）。
+pub(crate) fn rg_rc_needs_line(existing: &str, line: &str) -> bool {
+    !existing.contains(line)
+}
+
 /// 市场 add 结果判定：成功，或 stderr 表明市场已存在，均视为 ok（claude CLI 无非交互 marketplace update）。
 pub(crate) fn marketplace_add_ok(res: &CmdResult) -> bool {
     if res.ok {
@@ -1316,5 +1346,38 @@ mod tests {
 
         // win arm64 不支持 → None
         assert!(super::rg_release_asset(true, "arm64").is_none());
+    }
+
+    #[test]
+    fn test_rg_bin_dir_per_platform() {
+        let home = std::path::Path::new("/home/u");
+        // mac: ~/.local/bin
+        let d = super::rg_bin_dir(home, false);
+        assert!(d.ends_with(".local/bin"));
+        // win: ~/.nezha/bin
+        let d = super::rg_bin_dir(home, true);
+        assert!(d.ends_with(".nezha/bin"));
+    }
+
+    #[test]
+    fn test_rg_shell_rc_selection() {
+        let home = std::path::Path::new("/home/u");
+        assert!(super::rg_shell_rc("/bin/zsh", home).ends_with(".zshrc"));
+        assert!(super::rg_shell_rc("/usr/bin/bash", home).ends_with(".bashrc"));
+        // 未知 shell 回退 .profile
+        assert!(super::rg_shell_rc("/usr/bin/fish", home).ends_with(".profile"));
+    }
+
+    #[test]
+    fn test_rg_path_export_line_and_idempotency() {
+        let line = super::rg_path_export_line("/home/u/.local/bin");
+        assert!(line.contains("/home/u/.local/bin"));
+        assert!(line.contains("# added by nezha"));
+
+        // 已含该行 → 不需再写
+        let existing = format!("export A=1\n{line}\n");
+        assert!(!super::rg_rc_needs_line(&existing, &line));
+        // 不含 → 需要写
+        assert!(super::rg_rc_needs_line("export A=1\n", &line));
     }
 }
