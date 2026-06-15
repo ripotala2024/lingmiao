@@ -1,0 +1,14 @@
+{
+  "acemcp": {
+    "baseUrl": "https://your-proxy.example.com/",
+    "token": "<acemcp-token>"
+  },
+  "diansi": {
+    "devServerPort": 62678
+  },
+  "dify": {
+    "apiUrl": "https://your-dify.example.com",
+    "apiKey": "dataset-<your-key>",
+    "datasetId": "<dataset-id>"
+  }
+}

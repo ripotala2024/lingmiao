@@ -83,3 +83,9 @@ logs/
 
 # 本地开发管理脚本运行态目录（dev.sh）
 .dev/
+
+# 配置加密工具：真实明文与加密产物不入库（仅 *.example 与 upload.sh 入库）
+configs/commonConfigs.json
+configs/apiConfigs-cc.json
+configs/search-ak.yaml
+configs/*.enc

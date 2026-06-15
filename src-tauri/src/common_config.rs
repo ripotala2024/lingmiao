@@ -2,9 +2,13 @@ use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::aes::Aes256;
 use aes_gcm::{AesGcm, Nonce};
 use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use pbkdf2::pbkdf2_hmac;
+use rand::RngCore;
 use sha2::Sha256;
 use std::io::Read;
+use std::io::Write;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -70,6 +74,29 @@ pub fn decrypt_and_decompress(enc: &[u8], serial: &str) -> Result<Vec<u8>, Strin
     let mut gz = GzDecoder::new(&compressed[..]);
     let mut out = Vec::new();
     gz.read_to_end(&mut out).map_err(|e| format!("解压失败: {e}"))?;
+    Ok(out)
+}
+
+/// 压缩并加密：明文 -> gzip -> AES-256-GCM(随机16字节IV) -> [IV | ciphertext | authTag]
+/// 与 decrypt_and_decompress 对称，输出布局与 TS 端、OSS 现存 .enc 逐字节一致。
+pub fn encrypt_and_compress(plain: &[u8], serial: &str) -> Result<Vec<u8>, String> {
+    let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+    gz.write_all(plain).map_err(|e| format!("压缩失败: {e}"))?;
+    let compressed = gz.finish().map_err(|e| format!("压缩失败: {e}"))?;
+
+    let mut iv = [0u8; IV_LENGTH];
+    rand::thread_rng().fill_bytes(&mut iv);
+
+    let key = derive_key(serial);
+    let cipher = Aes256Gcm16::new_from_slice(&key).map_err(|e| e.to_string())?;
+    let nonce = Nonce::<aes_gcm::aead::consts::U16>::from_slice(&iv);
+    let ct_and_tag = cipher
+        .encrypt(nonce, compressed.as_ref())
+        .map_err(|_| "加密失败".to_string())?;
+
+    let mut out = Vec::with_capacity(IV_LENGTH + ct_and_tag.len());
+    out.extend_from_slice(&iv);
+    out.extend_from_slice(&ct_and_tag);
     Ok(out)
 }
 
@@ -252,9 +279,6 @@ pub(crate) async fn run_daily_refresh() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aes_gcm::aead::Aead;
-    use flate2::{write::GzEncoder, Compression};
-    use std::io::Write;
 
     #[test]
     fn test_needs_daily_refresh() {
@@ -271,21 +295,28 @@ mod tests {
     }
 
     fn encrypt_and_compress(plain: &[u8], serial: &str) -> Vec<u8> {
-        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
-        gz.write_all(plain).unwrap();
-        let compressed = gz.finish().unwrap();
+        super::encrypt_and_compress(plain, serial).unwrap()
+    }
 
-        let key = derive_key(serial);
-        let cipher = Aes256Gcm16::new_from_slice(&key).unwrap();
-        let iv = [7u8; IV_LENGTH]; // 固定 IV 便于测试
-        let nonce = Nonce::<aes_gcm::aead::consts::U16>::from_slice(&iv);
-        let ct_and_tag = cipher.encrypt(nonce, compressed.as_ref()).unwrap();
+    #[test]
+    fn test_encrypt_round_trip_random_iv() {
+        let serial = "TEST-SERIAL-123";
+        let plain = br#"{"acemcp":{"baseUrl":"https://x/","token":"t"}}"#;
+        let enc = super::encrypt_and_compress(plain, serial).unwrap();
+        let got = decrypt_and_decompress(&enc, serial).unwrap();
+        assert_eq!(got, plain.to_vec());
+    }
 
-        // 输出布局 [IV | ciphertext | tag]；aes-gcm 的输出已是 ciphertext||tag
-        let mut out = Vec::new();
-        out.extend_from_slice(&iv);
-        out.extend_from_slice(&ct_and_tag);
-        out
+    #[test]
+    fn test_encrypt_uses_random_iv() {
+        let serial = "TEST-SERIAL-123";
+        let plain = b"same plaintext";
+        let a = super::encrypt_and_compress(plain, serial).unwrap();
+        let b = super::encrypt_and_compress(plain, serial).unwrap();
+        // 随机 IV ⇒ 两次密文必然不同；但都能解回同一明文
+        assert_ne!(a, b, "IV 未随机化：两次加密结果相同");
+        assert_eq!(decrypt_and_decompress(&a, serial).unwrap(), plain.to_vec());
+        assert_eq!(decrypt_and_decompress(&b, serial).unwrap(), plain.to_vec());
     }
 
     #[test]

@@ -9,7 +9,7 @@ mod agent_assist;
 mod agent_assist_http;
 mod analytics;
 mod app_settings;
-mod common_config;
+pub mod common_config;
 mod lingmiao;
 mod lingmiao_apply;
 mod lingmiao_usage;
