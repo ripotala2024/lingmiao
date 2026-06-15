@@ -495,6 +495,31 @@ fn build_codex_cmd(agent_bin: &str, permission_mode: &str) -> CommandBuilder {
     c
 }
 
+/// 为 happy 命令构建 CommandBuilder。happy 不加子命令即包装 claude，透传所有
+/// claude flag；权限映射复用 claude 三态，但 full_access 用 happy 专属的 --yolo
+/// （= claude 的 --dangerously-skip-permissions）。
+fn build_happy_cmd(agent_bin: &str, permission_mode: &str) -> CommandBuilder {
+    let mut c = CommandBuilder::new(agent_bin);
+    // 同 build_claude_cmd：happy 包装 claude，macOS 下同样需要关闭鼠标上报。
+    #[cfg(target_os = "macos")]
+    c.env("CLAUDE_CODE_DISABLE_MOUSE", "1");
+    match permission_mode {
+        "ask" => {
+            c.arg("--permission-mode");
+            c.arg("default");
+        }
+        "auto_edit" => {
+            c.arg("--permission-mode");
+            c.arg("acceptEdits");
+        }
+        "full_access" => {
+            c.arg("--yolo");
+        }
+        _ => {}
+    }
+    c
+}
+
 // ── Tauri 命令 ───────────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -1040,4 +1065,52 @@ pub async fn kill_shell(
     }
     task_manager.remove_pty_handles(&shell_id);
     Ok(())
+}
+
+#[cfg(test)]
+mod happy_cmd_tests {
+    use super::*;
+
+    // CommandBuilder::get_argv() 返回含 program 在 [0] 的全部 argv。
+    fn argv_of(c: &CommandBuilder) -> Vec<String> {
+        c.get_argv()
+            .iter()
+            .map(|s| s.to_string_lossy().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn happy_ask_uses_permission_default() {
+        let c = build_happy_cmd("happy", "ask");
+        let argv = argv_of(&c);
+        assert!(
+            argv.windows(2)
+                .any(|w| w[0] == "--permission-mode" && w[1] == "default"),
+            "ask 应映射 --permission-mode default, got {:?}",
+            argv
+        );
+    }
+
+    #[test]
+    fn happy_auto_edit_uses_accept_edits() {
+        let c = build_happy_cmd("happy", "auto_edit");
+        let argv = argv_of(&c);
+        assert!(
+            argv.windows(2)
+                .any(|w| w[0] == "--permission-mode" && w[1] == "acceptEdits"),
+            "auto_edit 应映射 acceptEdits, got {:?}",
+            argv
+        );
+    }
+
+    #[test]
+    fn happy_full_access_uses_yolo() {
+        let c = build_happy_cmd("happy", "full_access");
+        let argv = argv_of(&c);
+        assert!(
+            argv.iter().any(|a| a == "--yolo"),
+            "full_access 应映射 --yolo, got {:?}",
+            argv
+        );
+    }
 }
