@@ -26,6 +26,10 @@ fn default_shift_enter_newline() -> bool {
     true
 }
 
+fn default_fable5_mode() -> String {
+    "append".to_string()
+}
+
 static CACHED_CLAUDE_VERSION: OnceLock<Mutex<Option<Option<String>>>> = OnceLock::new();
 static CACHED_CODEX_VERSION: OnceLock<Mutex<Option<Option<String>>>> = OnceLock::new();
 static SETTINGS_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -50,6 +54,10 @@ pub struct AppSettings {
     pub terminal_shift_enter_newline: bool,
     #[serde(default)]
     pub claude_long_context_1m: bool,
+    #[serde(default)]
+    pub claude_fable5_enabled: bool,
+    #[serde(default = "default_fable5_mode")]
+    pub claude_fable5_mode: String,
 }
 
 impl Default for AppSettings {
@@ -60,6 +68,8 @@ impl Default for AppSettings {
             send_shortcut: default_send_shortcut(),
             terminal_shift_enter_newline: default_shift_enter_newline(),
             claude_long_context_1m: false,
+            claude_fable5_enabled: false,
+            claude_fable5_mode: default_fable5_mode(),
         }
     }
 }
@@ -313,6 +323,12 @@ fn normalize_settings(settings: AppSettings) -> AppSettings {
         send_shortcut: normalize_send_shortcut(settings.send_shortcut),
         terminal_shift_enter_newline: settings.terminal_shift_enter_newline,
         claude_long_context_1m: settings.claude_long_context_1m,
+        claude_fable5_enabled: settings.claude_fable5_enabled,
+        claude_fable5_mode: if settings.claude_fable5_mode == "replace" {
+            "replace".to_string()
+        } else {
+            default_fable5_mode()
+        },
     }
 }
 
@@ -329,6 +345,8 @@ fn load_settings_unlocked() -> AppSettings {
             send_shortcut: default_send_shortcut(),
             terminal_shift_enter_newline: default_shift_enter_newline(),
             claude_long_context_1m: false,
+            claude_fable5_enabled: false,
+            claude_fable5_mode: default_fable5_mode(),
         });
         if let Ok(dir) = crate::storage::lingmiao_dir() {
             let _ = fs::create_dir_all(&dir);
@@ -577,11 +595,4 @@ pub async fn get_system_fonts() -> Vec<String> {
     })
     .await
     .unwrap_or_default()
-}
-
-#[tauri::command]
-pub async fn check_happy_available() -> Result<bool, String> {
-    tokio::task::spawn_blocking(|| !crate::platform::detect_path("happy").is_empty())
-        .await
-        .map_err(|e| e.to_string())
 }

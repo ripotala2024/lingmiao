@@ -41,6 +41,8 @@ export interface AppSettings {
   send_shortcut: SendShortcut;
   terminal_shift_enter_newline: boolean;
   claude_long_context_1m: boolean;
+  claude_fable5_enabled: boolean;
+  claude_fable5_mode: string;
 }
 
 export interface AgentVersions {

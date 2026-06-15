@@ -33,11 +33,6 @@ import claudeGif from "../assets/gif/claude.gif";
 import codexGif from "../assets/gif/codex.gif";
 import s from "../styles";
 
-// happy「同步到移动端」暂时默认隐藏：happy 包装层下 lingmiao 无法可靠捕获 claude
-// 真实 session id（/status 注入被拦截），导致任务完成后无法点开会话、happy 侧也恢复不了。
-// 待该集成修复后将此开关恢复为 true。
-const HAPPY_SYNC_ENABLED = false;
-
 interface PastedImage {
   id: string;
   dataUrl: string;
@@ -52,7 +47,6 @@ export interface NewTaskDraft {
   pastedTexts?: PastedText[];
   launchMode?: LaunchMode;
   baseBranch?: string;
-  useHappy?: boolean;
 }
 
 type CrossProjectFileMap = Map<string, FileEntry[]>;
@@ -91,7 +85,6 @@ export function NewTaskView({
     immediate: boolean;
     launchMode: LaunchMode;
     baseBranch: string;
-    useHappy: boolean;
   }) => void;
   initialDraft?: NewTaskDraft | null;
   onCacheDraft?: (draft: NewTaskDraft | null) => void;
@@ -104,10 +97,6 @@ export function NewTaskView({
   const [launchMode, setLaunchMode] = useState<LaunchMode>(initialDraft?.launchMode ?? "local");
   const [baseBranch, setBaseBranch] = useState<string>(initialDraft?.baseBranch ?? "");
   const [skills, setSkills] = useState<ClaudeSkillInfo[]>([]);
-  const [useHappy, setUseHappy] = useState<boolean>(
-    HAPPY_SYNC_ENABLED ? (initialDraft?.useHappy ?? true) : false
-  );
-  const [happyAvailable, setHappyAvailable] = useState(false);
 
   const [allFiles, setAllFiles] = useState<FileEntry[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
@@ -155,10 +144,10 @@ export function NewTaskView({
   // Cache draft on unmount so reopening the new-task view restores work in progress.
   // Cleared after submit to avoid re-restoring the just-sent prompt.
   const submittedRef = useRef(false);
-  const draftDataRef = useRef({ agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch, useHappy });
+  const draftDataRef = useRef({ agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch });
   useEffect(() => {
-    draftDataRef.current = { agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch, useHappy };
-  }, [agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch, useHappy]);
+    draftDataRef.current = { agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch };
+  }, [agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch]);
   useEffect(() => {
     return () => {
       if (!onCacheDraft) return;
@@ -181,7 +170,6 @@ export function NewTaskView({
         pastedTexts: data.pastedTexts,
         launchMode: data.launchMode,
         baseBranch: data.baseBranch,
-        useHappy: data.useHappy,
       });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -197,13 +185,6 @@ export function NewTaskView({
     loadSendShortcut();
     window.addEventListener("lingmiao:app-settings-changed", loadSendShortcut);
     return () => window.removeEventListener("lingmiao:app-settings-changed", loadSendShortcut);
-  }, []);
-
-  useEffect(() => {
-    if (!HAPPY_SYNC_ENABLED) return;
-    invoke<boolean>("check_happy_available")
-      .then(setHappyAvailable)
-      .catch(() => setHappyAvailable(false));
   }, []);
 
   useEffect(() => {
@@ -437,7 +418,6 @@ export function NewTaskView({
       immediate: true,
       launchMode: "local",
       baseBranch: "",
-      useHappy,
     });
   }
 
@@ -460,7 +440,6 @@ export function NewTaskView({
       immediate,
       launchMode,
       baseBranch,
-      useHappy,
     });
     editorHandle.clear();
     setIsEmpty(true);
@@ -696,26 +675,6 @@ export function NewTaskView({
             skills={skills}
             onPick={(slashName) => editorHandle.insertSkill(slashName)}
           />
-        )}
-        {HAPPY_SYNC_ENABLED && happyAvailable && (
-          <label
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-              fontSize: 12,
-              color: "var(--text-primary)",
-              cursor: "pointer",
-            }}
-            title="经 happy CLI 同步任务到移动端"
-          >
-            <input
-              type="checkbox"
-              checked={useHappy}
-              onChange={(e) => setUseHappy(e.target.checked)}
-            />
-            同步到移动端
-          </label>
         )}
       </div>
     </div>

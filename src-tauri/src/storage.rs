@@ -63,8 +63,6 @@ pub struct Task {
     pub additions: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletions: Option<i32>,
-    #[serde(rename = "useHappy", default, skip_serializing_if = "Option::is_none")]
-    pub use_happy: Option<bool>,
 }
 
 // ── Path helpers ─────────────────────────────────────────────────────────────

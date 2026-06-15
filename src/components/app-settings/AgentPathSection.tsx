@@ -74,6 +74,8 @@ export function AgentPathSection({ agentKey }: { agentKey: AgentKey }) {
     send_shortcut: DEFAULT_SEND_SHORTCUT,
     terminal_shift_enter_newline: DEFAULT_SHIFT_ENTER_NEWLINE,
     claude_long_context_1m: false,
+    claude_fable5_enabled: false,
+    claude_fable5_mode: "append",
   };
   const [settings, setSettings] = useState<AppSettings>(emptySettings);
   const [originalSettings, setOriginalSettings] = useState<AppSettings>(emptySettings);
