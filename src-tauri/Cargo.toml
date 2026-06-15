@@ -1,6 +1,7 @@
 [package]
 name = "lingmiao"
 version = "0.4.2"
+default-run = "lingmiao"
 description = "An agent-first vibe coding application"
 authors = ["hanshuaikang"]
 edition = "2021"
