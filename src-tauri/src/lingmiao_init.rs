@@ -1022,7 +1022,159 @@ pub async fn lingmiao_init_rtk() -> Result<CmdResult, String> {
     .map_err(|e| e.to_string())
 }
 
-/// 步骤：Claude Code 原生安装（非 npm）。Windows 走 PowerShell `irm | iex`，其余走 curl | bash。
+/// 探测 mac CPU 架构（uname -m）。返回 "arm64" / "x86_64"，失败默认 x86_64。
+fn rg_detect_arch() -> String {
+    let out = run_shell("uname -m");
+    let s = out.stdout.trim();
+    if s.contains("arm64") || s.contains("aarch64") {
+        "arm64".to_string()
+    } else {
+        "x86_64".to_string()
+    }
+}
+
+/// mac：curl 下 tar.gz 到临时目录，tar 解出 rg 二进制到 bin_dir。
+fn rg_download_extract_unix(url: &str, bin_dir: &str) -> CmdResult {
+    let cmd = format!(
+        "set -e; tmp=$(mktemp -d); curl -fsSL '{url}' -o \"$tmp/rg.tar.gz\"; \
+         tar -xzf \"$tmp/rg.tar.gz\" -C \"$tmp\"; \
+         f=$(find \"$tmp\" -type f -name rg | head -n1); \
+         cp \"$f\" '{bin_dir}/rg'; chmod +x '{bin_dir}/rg'; rm -rf \"$tmp\""
+    );
+    run_shell(&cmd)
+}
+
+/// win：PowerShell 下 zip 解压取 rg.exe 到 bin_dir。
+fn rg_download_extract_win(url: &str, bin_dir: &str) -> CmdResult {
+    let cmd = format!(
+        "$ErrorActionPreference='Stop'; $tmp=Join-Path $env:TEMP ([guid]::NewGuid()); \
+         New-Item -ItemType Directory -Path $tmp | Out-Null; \
+         Invoke-WebRequest -Uri '{url}' -OutFile \"$tmp\\rg.zip\"; \
+         Expand-Archive -Path \"$tmp\\rg.zip\" -DestinationPath $tmp -Force; \
+         $f=Get-ChildItem -Path $tmp -Recurse -Filter rg.exe | Select-Object -First 1; \
+         Copy-Item $f.FullName -Destination '{bin_dir}\\rg.exe' -Force; \
+         Remove-Item -Recurse -Force $tmp"
+    );
+    run_shell_with(&cmd, ShellKind::PowerShell)
+}
+
+/// 写 PATH（失败不致命，返回提示文案）。mac 幂等追加 rc；win 改用户级 PATH。
+fn rg_write_path(home: &std::path::Path, bin_dir: &str, is_win: bool) -> String {
+    if is_win {
+        // 读改写用户级 PATH（不用 setx，规避截断）；已含则跳过
+        let cmd = format!(
+            "$p=[Environment]::GetEnvironmentVariable('PATH','User'); \
+             if ($p -notlike '*{bin_dir}*') {{ \
+               [Environment]::SetEnvironmentVariable('PATH', $p + ';{bin_dir}', 'User') }}"
+        );
+        let r = run_shell_with(&cmd, ShellKind::PowerShell);
+        if r.ok {
+            "已写入用户 PATH，需重开终端生效".into()
+        } else {
+            format!("PATH 未写入，请手动把 {bin_dir} 加入用户 PATH")
+        }
+    } else {
+        let shell = std::env::var("SHELL").unwrap_or_default();
+        let rc = rg_shell_rc(&shell, home);
+        let line = rg_path_export_line(bin_dir);
+        let existing = std::fs::read_to_string(&rc).unwrap_or_default();
+        if !rg_rc_needs_line(&existing, &line) {
+            return "PATH 已在 shell 配置中".into();
+        }
+        let new = format!("{existing}\n{line}\n");
+        if std::fs::write(&rc, new).is_ok() {
+            format!("已写入 {}，需重开终端生效", rc.to_string_lossy())
+        } else {
+            format!("PATH 未写入，请手动把 {bin_dir} 加入 PATH")
+        }
+    }
+}
+
+/// 二进制兜底：下载 release 解压到 bin 目录并尝试写 PATH。
+/// 返回 (二进制是否就位, detail 文案)。PATH 写入失败不影响第一项。
+fn rg_fallback_binary() -> (bool, String) {
+    let is_win = cfg!(windows);
+    let Some(home) = crate::platform::home_dir() else {
+        return (false, "找不到用户目录，无法兜底安装".into());
+    };
+    let arch = if is_win {
+        "x86_64".to_string()
+    } else {
+        rg_detect_arch()
+    };
+    let Some((url, _kind)) = rg_release_asset(is_win, &arch) else {
+        return (
+            false,
+            format!("当前平台/架构（{arch}）无官方 rg 二进制，请手动安装：https://github.com/BurntSushi/ripgrep/releases"),
+        );
+    };
+    let bin_dir = rg_bin_dir(&home, is_win);
+    let bin_dir_str = bin_dir.to_string_lossy().to_string();
+    if std::fs::create_dir_all(&bin_dir).is_err() {
+        return (false, format!("无法创建目录 {bin_dir_str}"));
+    }
+
+    let dl = if is_win {
+        rg_download_extract_win(&url, &bin_dir_str)
+    } else {
+        rg_download_extract_unix(&url, &bin_dir_str)
+    };
+    if !dl.ok {
+        return (
+            false,
+            format!("下载/解压失败：{}。可手动安装：{url}", dl.stderr.trim()),
+        );
+    }
+
+    // PATH 写入失败不致命
+    let path_note = rg_write_path(&home, &bin_dir_str, is_win);
+    (true, format!("已安装到 {bin_dir_str}。{path_note}"))
+}
+
+/// 步骤：预装 ripgrep（rg）。已装跳过；否则包管理器优先，无包管理器则二进制兜底（写用户 PATH）。
+#[tauri::command]
+pub async fn lingmiao_init_rg() -> Result<CmdResult, String> {
+    tokio::task::spawn_blocking(|| {
+        // 1. 已装跳过
+        if !crate::platform::detect_path("rg").is_empty() {
+            return CmdResult {
+                ok: true,
+                stdout: "rg 已安装，跳过".into(),
+                stderr: String::new(),
+            };
+        }
+        // 2. 包管理器优先
+        let (kind, cmds) = rg_pkg_install_command(cfg!(windows));
+        for c in &cmds {
+            let _ = run_shell_with(c, kind);
+            if !crate::platform::detect_path("rg").is_empty() {
+                return CmdResult {
+                    ok: true,
+                    stdout: format!("已通过包管理器安装：{c}"),
+                    stderr: String::new(),
+                };
+            }
+        }
+        // 3. 二进制兜底
+        let (ok, detail) = rg_fallback_binary();
+        if ok {
+            CmdResult {
+                ok: true,
+                stdout: detail,
+                stderr: String::new(),
+            }
+        } else {
+            CmdResult {
+                ok: false,
+                stdout: String::new(),
+                stderr: detail,
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn lingmiao_init_claude() -> Result<CmdResult, String> {
     tokio::task::spawn_blocking(|| {
