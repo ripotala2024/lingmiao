@@ -858,6 +858,24 @@ pub(crate) fn build_step_detail(key: &str) -> Option<StepDetail> {
                 ),
             ],
         }),
+        "rg" => {
+            let is_win = cfg!(windows);
+            let (_, pkg_cmds) = rg_pkg_install_command(is_win);
+            let mut items: Vec<StepItem> = pkg_cmds
+                .iter()
+                .map(|c| item("包管理器".into(), c.clone()))
+                .collect();
+            items.push(item(
+                "兜底".into(),
+                format!("无包管理器时从官方 release 下载 ripgrep {RG_VERSION} 静态二进制并写入 PATH"),
+            ));
+            Some(StepDetail {
+                key: "rg".into(),
+                label: "ripgrep (rg)".into(),
+                description: "检测 rg；缺失则包管理器优先安装，无包管理器时下载官方二进制兜底（写入用户 PATH）".into(),
+                items,
+            })
+        }
         _ => None,
     }
 }
@@ -1379,5 +1397,15 @@ mod tests {
         assert!(!super::rg_rc_needs_line(&existing, &line));
         // 不含 → 需要写
         assert!(super::rg_rc_needs_line("export A=1\n", &line));
+    }
+
+    #[test]
+    fn test_step_detail_rg() {
+        let d = super::build_step_detail("rg").unwrap();
+        assert_eq!(d.key, "rg");
+        // 预览须含包管理器命令与兜底说明
+        let all: String = d.items.iter().map(|i| i.command.clone()).collect();
+        assert!(all.contains("ripgrep") || all.contains("rg"));
+        assert!(!d.items.is_empty());
     }
 }
