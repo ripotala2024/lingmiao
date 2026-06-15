@@ -133,6 +133,33 @@ fn spawn_background(cmd_line: &str) -> Result<(), String> {
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// 构造按端口杀监听进程的 shell 命令（跨平台，便于单测）。
+fn kill_port_cmd(port: u16) -> String {
+    #[cfg(not(windows))]
+    {
+        format!("lsof -ti tcp:{port} -sTCP:LISTEN | xargs -r kill")
+    }
+    #[cfg(windows)]
+    {
+        format!("for /f \"tokens=5\" %a in ('netstat -ano ^| findstr :{port} ^| findstr LISTENING') do taskkill /F /PID %a")
+    }
+}
+
+/// 杀掉监听指定端口的进程。失败返回 Err，调用方自行决定是否容错。
+fn kill_port(port: u16) -> Result<(), String> {
+    let shell = if cfg!(windows) { "cmd" } else { "sh" };
+    let flag = if cfg!(windows) { "/C" } else { "-c" };
+    let mut cmd = Command::new(shell);
+    crate::subprocess::configure_background_command(&mut cmd);
+    cmd.arg(flag)
+        .arg(kill_port_cmd(port))
+        .env("PATH", crate::app_settings::get_login_shell_path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd.status().map(|_| ()).map_err(|e| e.to_string())
+}
+
 fn wait_port(port: u16, attempts: u32) -> bool {
     for _ in 0..attempts {
         if port_in_use(port) {
@@ -303,6 +330,15 @@ mod tests {
         assert!(!acemcp_creds_changed(&a, &c)); // 完全相同
         let d = ("https://x".to_string(), "tok1".to_string());
         assert!(acemcp_creds_changed(&a, &d)); // baseUrl 变
+    }
+
+    #[test]
+    fn test_kill_port_cmd() {
+        let cmd = kill_port_cmd(34988);
+        #[cfg(not(windows))]
+        assert_eq!(cmd, "lsof -ti tcp:34988 -sTCP:LISTEN | xargs -r kill");
+        #[cfg(windows)]
+        assert!(cmd.contains("34988") && cmd.contains("taskkill"));
     }
 
     #[test]
