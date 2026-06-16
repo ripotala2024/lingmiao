@@ -36,6 +36,7 @@ import { APP_PLATFORM } from "./platform";
 import { useTerminalManager } from "./hooks/useTerminalManager";
 import { useWorktreeDiffStats } from "./hooks/useWorktreeDiffStats";
 import { useI18n } from "./i18n";
+import { resolveResumeTarget } from "./utils";
 import s from "./styles";
 import "./App.css";
 
@@ -687,11 +688,11 @@ function App() {
     });
   }
 
-  function invokeResumeTask(task: Task, project: Project, sessionId: string) {
+  function invokeResumeTask(task: Task, project: Project, agent: AgentType, sessionId: string) {
     invoke("resume_task", {
       taskId: task.id,
       projectPath: task.worktreePath ?? project.path,
-      agent: task.agent,
+      agent,
       sessionId,
       prompt: task.prompt,
       permissionMode: task.permissionMode,
@@ -707,14 +708,9 @@ function App() {
 
   function handleResumeTask(taskId: string) {
     const task = tasks.find((t) => t.id === taskId);
-    // happy resume 用 happy 自己的 cuid（happySessionId），claude/codex 用各自的 session id。
-    const sessionId =
-      task?.agent === "codex"
-        ? task.codexSessionId
-        : task?.agent === "happy"
-          ? task.happySessionId
-          : task?.claudeSessionId;
     if (!task) return;
+    // happy 完成后以 claude 身份 resume；agent 与 sessionId 由 resolveResumeTarget 统一决定。
+    const { agent, sessionId } = resolveResumeTarget(task);
     if (!sessionId) {
       showToast(t("running.resumeUnavailable"), "warning");
       return;
@@ -736,19 +732,14 @@ function App() {
     setTaskRunCounts((prev) => ({ ...prev, [taskId]: (prev[taskId] ?? 0) + 1 }));
 
     pendingResumeStartsRef.current[taskId] = () => {
-      invokeResumeTask(task, project, sessionId);
+      invokeResumeTask(task, project, agent, sessionId);
     };
   }
 
   async function handleReconnectTask(taskId: string) {
     const task = tasks.find((t) => t.id === taskId);
     if (!task) return;
-    const sessionId =
-      task.agent === "codex"
-        ? task.codexSessionId
-        : task.agent === "happy"
-          ? task.happySessionId
-          : task.claudeSessionId;
+    const { sessionId } = resolveResumeTarget(task);
     if (!sessionId) {
       showToast(t("running.resumeUnavailable"), "warning");
       return;

@@ -7,7 +7,7 @@ import { StatusIcon } from "./StatusIcon";
 import { TerminalView } from "./TerminalView";
 import { SessionView } from "./SessionView";
 import { useToast } from "./Toast";
-import { shortenPath, getUsageColor } from "../utils";
+import { shortenPath, getUsageColor, resolveResumeTarget } from "../utils";
 import { useUsageSnapshot } from "../hooks/useUsageSnapshot";
 import { ENABLE_AGENT_USAGE_INSIGHTS } from "../platform";
 import { useI18n } from "../i18n";
@@ -110,12 +110,7 @@ export function RunningView({
   const isDetached = task.status === "detached";
   const isInterrupted = task.status === "interrupted";
   const sessionPath = task.claudeSessionPath ?? task.codexSessionPath;
-  const resumeSessionId =
-    task.agent === "codex"
-      ? task.codexSessionId
-      : task.agent === "happy"
-        ? task.happySessionId
-        : task.claudeSessionId;
+  const resumeSessionId = resolveResumeTarget(task).sessionId;
   const restoreState = getRestoreState?.() ?? {};
 
   const { snapshot: usageSnapshot } = useUsageSnapshot(visible && ENABLE_AGENT_USAGE_INSIGHTS);
