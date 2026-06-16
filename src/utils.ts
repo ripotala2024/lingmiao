@@ -1,3 +1,5 @@
+import type { AgentType, Task } from "./types";
+
 export const AVATAR_COLORS: [string, string][] = [
   ["#2563D6", "#1E4FA8"],
   ["#4F63D7", "#3F46A6"],
@@ -171,3 +173,21 @@ export const CODE_EXTS = new Set([
   "swift",
   "kt",
 ]);
+
+/**
+ * 决定任务 resume 时使用的 agent 与 sessionId（二者必须一起决定：
+ * 后端 resume_task 按 agent 选择启动命令）。
+ *
+ * happy 跑的就是 claude，claude transcript 在任务运行时已存入 claudeSessionId
+ * （App.tsx updateTaskSession）。故 happy 任务完成后一律以 claude 身份 resume：
+ * `claude --resume <claudeSessionId>`，不再走不可控的 `happy resume <cuid>`。
+ * 未发现 claude transcript 时 sessionId 为 undefined → UI 置灰、不可 resume。
+ */
+export function resolveResumeTarget(task: Task): {
+  agent: AgentType;
+  sessionId: string | undefined;
+} {
+  if (task.agent === "codex") return { agent: "codex", sessionId: task.codexSessionId };
+  if (task.agent === "happy") return { agent: "claude", sessionId: task.claudeSessionId };
+  return { agent: "claude", sessionId: task.claudeSessionId };
+}
