@@ -784,7 +784,7 @@ APICONF_EOF
     "MCP_TIMEOUT": "30000",
     "MCP_TOOL_TIMEOUT": "600000",
     "CLAUDE_API_TIMEOUT": "600000",
-    "ANTHROPIC_API_KEY": "\${AIB_LINGMIAO_KEY}",
+    "ANTHROPIC_API_KEY": "${api_key}",
     "ANTHROPIC_BASE_URL": "https://api.nexus.lingmiaoai.com",
     "ENABLE_LSP_TOOL": "true",
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
@@ -897,9 +897,9 @@ wire_api = "responses"
 CODEX_TOML_EOF
 
   # auth.json
-  cat > "${codex_dir}/auth.json" << 'CODEX_AUTH_EOF'
+  cat > "${codex_dir}/auth.json" << CODEX_AUTH_EOF
 {
-  "OPENAI_API_KEY": "${AIB_LINGMIAO_KEY}"
+  "OPENAI_API_KEY": "${api_key}"
 }
 CODEX_AUTH_EOF
 
@@ -916,9 +916,9 @@ configure_gemini_config() {
   mkdir -p "$gemini_dir"
 
   # .env
-  cat > "${gemini_dir}/.env" << 'GEMINI_ENV_EOF'
+  cat > "${gemini_dir}/.env" << GEMINI_ENV_EOF
 GOOGLE_GEMINI_BASE_URL=https://api.nexus.lingmiaoai.com
-GEMINI_API_KEY=${AIB_LINGMIAO_KEY}
+GEMINI_API_KEY=${api_key}
 GEMINI_MODEL=gemini-3-pro-preview
 GEMINI_ENV_EOF
 
