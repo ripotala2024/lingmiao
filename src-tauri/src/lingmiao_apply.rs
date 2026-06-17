@@ -60,6 +60,9 @@ pub fn merge_claude_settings(
     // model 覆盖
     obj.insert("model".to_string(), Value::String(model.to_string()));
 
+    // 跳过 WebFetch 预检（灵妙渠道无需预检握手，避免每次请求额外延迟）
+    obj.insert("skipWebFetchPreflight".to_string(), Value::Bool(true));
+
     // 清除历史遗留的顶层 effortLevel（已改为 env 环境变量）及拼写错误的 effectLevel 字段
     obj.remove("effortLevel");
     obj.remove("effectLevel");
@@ -210,6 +213,8 @@ mod tests {
         assert!(out.get("effortLevel").is_none());
         // 历史拼写错误字段 effectLevel 不应再写入
         assert!(out.get("effectLevel").is_none());
+        // 默认写入 skipWebFetchPreflight，跳过 WebFetch 预检
+        assert_eq!(out["skipWebFetchPreflight"], true);
     }
 
     #[test]
