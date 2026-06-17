@@ -4,10 +4,10 @@
 #
 # 用法:
 #   方式 1 - 远程执行（推荐）:
-#     curl -fsSL https://lingmiao-download.oss-cn-beijing.aliyuncs.com/scripts/setup-worker.sh -o /tmp/setup-worker.sh && bash /tmp/setup-worker.sh
+#     curl -fsSL https://lingmiao-download.oss-cn-beijing.aliyuncs.com/scripts/install-worker.sh -o /tmp/install-worker.sh && bash /tmp/install-worker.sh
 #
 #   方式 2 - 本地执行:
-#     bash scripts/setup-worker.sh
+#     bash scripts/install_worker.sh
 #
 #   方式 3 - 已安装后:
 #     aib                # 主菜单
@@ -1494,7 +1494,7 @@ AI_PROC_PATTERN="claude|happy|codex|gemini"
 
 # 列出 AI CLI 进程（输出: PID USER %CPU %MEM COMMAND）
 list_ai_processes() {
-  ps aux | grep -E "$AI_PROC_PATTERN" | grep -v -E "grep|setup-worker|/usr/local/bin/aib" | awk '{
+  ps aux | grep -E "$AI_PROC_PATTERN" | grep -v -E "grep|setup-worker|install-worker|/usr/local/bin/aib" | awk '{
     cmd = ""
     for (i=11; i<=NF; i++) cmd = cmd (i>11?" ":"") $i
     if (length(cmd) > 60) cmd = substr(cmd, 1, 57) "..."
@@ -1633,8 +1633,8 @@ register_as_system_command() {
   local source_file=""
   if [ -f "$0" ]; then
     source_file="$0"
-  elif [ -f "/tmp/setup-worker.sh" ]; then
-    source_file="/tmp/setup-worker.sh"
+  elif [ -f "/tmp/install-worker.sh" ]; then
+    source_file="/tmp/install-worker.sh"
   fi
 
   if [ -n "$source_file" ]; then
@@ -1705,9 +1705,9 @@ show_main_menu() {
 
 # 自更新：从 OSS 拉取最新脚本覆盖自身
 run_self_update() {
-  local script_url="https://lingmiao-download.oss-cn-beijing.aliyuncs.com/scripts/setup-worker.sh"
+  local script_url="https://lingmiao-download.oss-cn-beijing.aliyuncs.com/scripts/install-worker.sh"
   local target="/usr/local/bin/aib"
-  local tmp_file="/tmp/setup-worker-update.sh"
+  local tmp_file="/tmp/install-worker-update.sh"
 
   log INFO "当前版本: ${VERSION}"
   log INFO "正在从 OSS 拉取最新脚本..."

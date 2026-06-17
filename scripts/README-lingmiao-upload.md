@@ -9,6 +9,6 @@
 
 用法：
 - `SERIAL_NUMBER=xxx ./scripts/upload.sh` — 加密上传三件套到 oss://lingmiao-download/ccs/$SERIAL_NUMBER/
-- `./scripts/upload.sh worker` — 仅同步 setup-worker.sh
+- `./scripts/upload.sh worker` — 仅同步 install_worker.sh（OSS 对象名 install-worker.sh）
 
 加密算法须与后端 common_config.rs 解密一致：AES-256-GCM, IV16, PBKDF2-SHA256(salt=lingmiao-rainbow-bridge-2024, 100000, 32), 先 gzip。

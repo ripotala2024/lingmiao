@@ -2,7 +2,7 @@
 # API配置加密上传脚本
 # 用法:
 #   ./upload.sh           # 全量：加密上传 apiConfigs / commonConfigs / search-ak（需 SERIAL_NUMBER）
-#   ./upload.sh worker    # 仅同步 scripts/setup-worker.sh 到 OSS（无需 SERIAL_NUMBER）
+#   ./upload.sh worker    # 仅同步 scripts/install_worker.sh 到 OSS 对象 install-worker.sh（无需 SERIAL_NUMBER）
 
 set -e
 
@@ -10,11 +10,11 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 CONFIGS_DIR="$PROJECT_DIR/configs"
 
-# 子命令: 仅同步 setup-worker.sh 到 OSS
+# 子命令: 仅同步 install_worker.sh 到 OSS（对象名 install-worker.sh）
 if [ "${1:-}" = "worker" ]; then
-    LOCAL_SCRIPT="$PROJECT_DIR/scripts/setup-worker.sh"
-    OSS_TARGET="oss://lingmiao-download/scripts/setup-worker.sh"
-    PUBLIC_URL="https://lingmiao-download.oss-cn-beijing.aliyuncs.com/scripts/setup-worker.sh"
+    LOCAL_SCRIPT="$PROJECT_DIR/scripts/install_worker.sh"
+    OSS_TARGET="oss://lingmiao-download/scripts/install-worker.sh"
+    PUBLIC_URL="https://lingmiao-download.oss-cn-beijing.aliyuncs.com/scripts/install-worker.sh"
 
     if [ ! -f "$LOCAL_SCRIPT" ]; then
         echo "❌ 文件不存在: $LOCAL_SCRIPT"
@@ -25,7 +25,7 @@ if [ "${1:-}" = "worker" ]; then
         exit 1
     fi
 
-    echo "========== 同步 [setup-worker.sh] =========="
+    echo "========== 同步 [install-worker.sh] =========="
     ossutil cp -f "$LOCAL_SCRIPT" "$OSS_TARGET"
     echo "✅ 完成: $LOCAL_SCRIPT"
     echo "   下载地址: $PUBLIC_URL"
