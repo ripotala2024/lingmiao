@@ -21,13 +21,13 @@
 #     aib kill-all       # 终止所有 AI CLI 进程
 #
 # 安装模块:
-#   0. 创建工作用户 (用户名+密码+sudo权限)
-#   1. 系统基础包 (git/gcc/make/openssl-devel...)
-#   2. 系统代理配置 (Clash 7890)
-#   3. nvm + Node.js LTS (系统级 /opt/nvm)
-#   4. pyenv + Python 3.12 (系统级 /opt/pyenv)
-#   5. Docker + 代理配置
-#   6. code-server (VS Code Web, 以工作用户运行)
+#   0. Swap 交换空间 (低内存机自动创建 4G，防编译/装包 OOM)
+#   1. 创建工作用户 (用户名+密码+sudo权限)
+#   2. 系统基础包 (git/gcc/make/编译依赖...)
+#   3. 国内加速源配置 (npm/pip/dnf 镜像)
+#   4. nvm + Node.js LTS (系统级 /opt/nvm)
+#   5. Python 3.12 (Debian: apt 预编译; RHEL: pyenv 源码编译)
+#   6. Docker / Podman
 #   7. CLI 开发工具 (Claude Code/Codex/Gemini CLI...)
 #   8. 灵妙插件生态 (扩展/插件市场/apiConfigs, 配置到工作用户)
 #
@@ -37,11 +37,11 @@
 #   - AI CLI 配置: 一键写入 CC/Codex/Gemini 配置文件
 #   - 模块重装: 选择性重装某个模块
 #
-# 要求: CentOS/RHEL 兼容系统 (含 TencentOS/OpenCloudOS/Alinux/Anolis), root 权限
+# 要求: Ubuntu/Debian 或 CentOS/RHEL 兼容系统 (含 TencentOS/OpenCloudOS/Alinux/Anolis), root 权限
 # ============================================================
 set -uo pipefail
 
-VERSION="2.3.0"
+VERSION="2.4.0"
 ORIGINAL_ARGS=("$@")  # 保存原始参数，供 self-update exec 重启使用
 LOG_FILE="/tmp/setup-worker-$(date +%Y%m%d-%H%M%S).log"
 
@@ -54,7 +54,6 @@ declare -A MODULE_STATUS  # pass / fail / skip
 
 # 用户输入
 LINGMIAO_KEY=""
-CODESERVER_PASSWORD=""
 WORKER_USER=""
 WORKER_PASSWORD=""
 CNB_TOKEN=""
@@ -87,10 +86,9 @@ if [ -n "${AIB_WORKER_USER:-}" ] && [ -n "${AIB_LINGMIAO_KEY:-}" ]; then
   WORKER_PASSWORD="${AIB_WORKER_PASSWORD:-}"
   LINGMIAO_KEY="${AIB_LINGMIAO_KEY}"
   CNB_TOKEN="${AIB_CNB_TOKEN:-}"
-  CODESERVER_PASSWORD="${AIB_CODESERVER_PASSWORD:-changeme}"
   # AUTO_MODULES: 空格分隔的模块列表，默认全装
   # AUTO_ON_FAIL: continue(默认) | abort
-  : "${AUTO_MODULES:=worker_user base_packages proxy_config nvm_node pyenv_python docker cli_tools lingmiao_eco}"
+  : "${AUTO_MODULES:=swap worker_user base_packages proxy_config nvm_node pyenv_python docker cli_tools lingmiao_eco}"
   : "${AUTO_ON_FAIL:=continue}"
 fi
 
@@ -164,12 +162,12 @@ detect_installed() {
   HAS_NODE=$(command -v node &>/dev/null && echo "yes" || echo "no")
   HAS_PYTHON=$(command -v python3 &>/dev/null && echo "yes" || echo "no")
   HAS_DOCKER=$( (command -v docker &>/dev/null || command -v podman &>/dev/null) && echo "yes" || echo "no")
-  HAS_CODESERVER=$(command -v code-server &>/dev/null && echo "yes" || echo "no")
   HAS_CLAUDE=$(command -v claude &>/dev/null && echo "yes" || echo "no")
   HAS_NVM=$([ -d "/opt/nvm" ] && echo "yes" || echo "no")
   HAS_PYENV=$( ([ -d "/opt/pyenv" ] || command -v pyenv &>/dev/null) && echo "yes" || echo "no")
   HAS_CLI_TOOLS=$(command -v ace-cli &>/dev/null && echo "yes" || echo "no")
   HAS_AGENT_BROWSER=$(command -v agent-browser &>/dev/null && echo "yes" || echo "no")
+  HAS_SWAP=$(swapon --show 2>/dev/null | grep -q . && echo "yes" || echo "no")
 
   # 检测加速源配置
   HAS_PROXY="no"
@@ -186,7 +184,7 @@ show_env_summary() {
   echo ""
   echo -e "${BOLD}已安装组件:${NC}"
   local items=("git:$HAS_GIT" "node:$HAS_NODE" "python3:$HAS_PYTHON"
-               "docker:$HAS_DOCKER" "code-server:$HAS_CODESERVER"
+               "docker:$HAS_DOCKER" "swap:$HAS_SWAP"
                "claude:$HAS_CLAUDE" "nvm:$HAS_NVM" "pyenv:$HAS_PYENV"
                "cli-tools:$HAS_CLI_TOOLS" "agent-browser:$HAS_AGENT_BROWSER"
                "proxy:$HAS_PROXY")
@@ -222,7 +220,7 @@ collect_worker_user() {
   existing_user=$(awk -F: '$3 >= 1000 && $1 != "nobody" {print $1; exit}' /etc/passwd 2>/dev/null)
 
   WORKER_USER=$(whiptail --inputbox \
-    "请输入工作用户名（如: chb）：\n\n软件将以 root 安装，但所有用户均可使用。\ncode-server 和灵妙生态将配置到此用户下。" 14 60 "$existing_user" \
+    "请输入工作用户名（如: chb）：\n\n软件将以 root 安装，但所有用户均可使用。\n灵妙生态将配置到此用户下。" 14 60 "$existing_user" \
     --title "用户配置" 3>&1 1>&2 2>&3) || { log WARN "用户取消"; exit 0; }
 
   if [ -z "$WORKER_USER" ]; then
@@ -270,17 +268,6 @@ collect_credentials_for_modules() {
       "请输入 CNB (cnb.cool) 个人访问令牌：\n\n用于拉取灵妙插件市场私有仓库。\n获取地址: https://cnb.cool/-/profile/tokens\n\n留空则跳过灵妙市场配置。" 16 60 "" \
       --title "凭证配置" 3>&1 1>&2 2>&3) || CNB_TOKEN=""
   fi
-
-  # code-server 需要访问密码
-  if is_module_selected "code_server"; then
-    CODESERVER_PASSWORD=$(whiptail --passwordbox \
-      "请设置 code-server 访问密码：" 10 60 "" \
-      --title "凭证配置" 3>&1 1>&2 2>&3) || { log WARN "用户取消"; exit 0; }
-    if [ -z "$CODESERVER_PASSWORD" ]; then
-      log WARN "未设置 code-server 密码，将使用默认密码 'changeme'"
-      CODESERVER_PASSWORD="changeme"
-    fi
-  fi
 }
 
 # ===== 模块勾选 =====
@@ -300,9 +287,9 @@ show_module_checklist() {
   local m1_tag="base_packages"    m1_label="系统基础包 (git/gcc/make...)"
   local m2_tag="proxy_config"     m2_label="国内加速源配置 (npm/pip/dnf)"
   local m3_tag="nvm_node"         m3_label="nvm + Node.js LTS (系统级)"
-  local m4_tag="pyenv_python"     m4_label="pyenv + Python 3.12 (系统级)"
-  local m5_tag="docker"           m5_label="Docker + 代理配置"
-  local m6_tag="code_server"      m6_label="code-server (VS Code Web)"
+  local m4_tag="pyenv_python"     m4_label="Python 3.12 (apt/pyenv)"
+  local m5_tag="docker"           m5_label="Docker / Podman"
+  local m6_tag="swap"             m6_label="Swap 交换空间 (低内存机防 OOM)"
   local m7_tag="cli_tools"        m7_label="CLI 开发工具 (Claude/Codex/Gemini...)"
   local m8_tag="lingmiao_eco"     m8_label="灵妙插件生态"
 
@@ -315,7 +302,7 @@ show_module_checklist() {
   [ "$HAS_NVM" = "yes" ]        && m3_on="OFF" && m3_label="$m3_label [已安装]"
   [ "$HAS_PYENV" = "yes" ]      && m4_on="OFF" && m4_label="$m4_label [已安装]"
   [ "$HAS_DOCKER" = "yes" ]     && m5_on="OFF" && m5_label="$m5_label [已安装]"
-  [ "$HAS_CODESERVER" = "yes" ] && m6_on="OFF" && m6_label="$m6_label [已安装]"
+  [ "$HAS_SWAP" = "yes" ]       && m6_on="OFF" && m6_label="$m6_label [已存在]"
   [ "$HAS_CLAUDE" = "yes" ]     && m7_on="OFF" && m7_label="$m7_label [已安装]"
 
   local result
@@ -607,65 +594,51 @@ install_docker() {
   log OK "Podman 安装完成（兼容 docker / docker-compose 命令）"
 }
 
-install_code_server() {
-  log INFO "安装 code-server..."
+install_swap() {
+  # 低内存机创建 swap，避免源码编译 / npm 装包时 OOM 拖垮 sshd
+  local SWAP_FILE="/swapfile"
+  local SWAP_SIZE_GB="${AIB_SWAP_SIZE_GB:-4}"
 
-  local CODE_SERVER_VERSION="4.122.1"
-  local DEB_FILE="code-server_${CODE_SERVER_VERSION}_amd64.deb"
-  local DOWNLOAD_URL=""
-
-  # Ubuntu/Debian: 使用 deb 包安装
-  if [ "$OS_FAMILY" = "debian" ]; then
-    cd /tmp || return 1
-
-    # 优先使用国内镜像下载
-    log INFO "下载 code-server deb 包 (v${CODE_SERVER_VERSION})..."
-    if curl -fsSL -o "$DEB_FILE" "https://ghproxy.com/https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/${DEB_FILE}"; then
-      log INFO "国内镜像下载成功"
-    elif curl -fsSL -o "$DEB_FILE" "https://mirror.ghproxy.com/https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/${DEB_FILE}"; then
-      log INFO "备用镜像下载成功"
-    elif curl -fsSL -o "$DEB_FILE" "https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/${DEB_FILE}"; then
-      log INFO "GitHub 直连下载成功"
-    else
-      log ERROR "所有下载源均失败，跳过 code-server 安装"
-      return 1
-    fi
-
-    dpkg -i "$DEB_FILE" || apt install -f -y
-    rm -f "$DEB_FILE"
-  else
-    # RHEL: 使用 npm 安装（保持原逻辑）
-    export NVM_DIR="/opt/nvm"
-    [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
-    npm install -g code-server --registry https://registry.npmmirror.com/
+  # 已有任意 swap 则跳过
+  if swapon --show 2>/dev/null | grep -q .; then
+    log OK "已存在 swap，跳过创建"
+    swapon --show
+    return 0
   fi
 
-  # 以工作用户身份运行 code-server
-  systemctl enable "code-server@${WORKER_USER}"
-  systemctl start "code-server@${WORKER_USER}"
-  sleep 2
-  systemctl stop "code-server@${WORKER_USER}"
-
-  # 修改配置（工作用户的 home 目录下）
-  local worker_home
-  worker_home=$(eval echo "~${WORKER_USER}")
-  local config_file="${worker_home}/.config/code-server/config.yaml"
-  if [ -f "$config_file" ]; then
-    cat > "$config_file" << CODESERVER_EOF
-bind-addr: 0.0.0.0:8080
-auth: password
-password: ${CODESERVER_PASSWORD}
-cert: false
-CODESERVER_EOF
-    chown "${WORKER_USER}:${WORKER_USER}" "$config_file"
+  # 内存足够大（>= 4G）时无需 swap
+  local mem_mb
+  mem_mb=$(free -m | awk '/^Mem:/{print $2}')
+  if [ "${mem_mb:-0}" -ge 3500 ]; then
+    log OK "内存充足 (${mem_mb}MB)，跳过 swap 创建"
+    return 0
   fi
 
-  # 重新启动
-  systemctl start "code-server@${WORKER_USER}"
+  log INFO "内存偏小 (${mem_mb}MB)，创建 ${SWAP_SIZE_GB}G swap..."
 
-  # 验证
-  code-server --version
-  log OK "code-server 已启动 (用户: ${WORKER_USER})，访问 http://<IP>:8080"
+  # 优先 fallocate，失败回退 dd
+  if ! fallocate -l "${SWAP_SIZE_GB}G" "$SWAP_FILE" 2>/dev/null; then
+    log INFO "fallocate 不可用，使用 dd 创建（较慢）..."
+    dd if=/dev/zero of="$SWAP_FILE" bs=1M count=$((SWAP_SIZE_GB * 1024)) status=none
+  fi
+
+  chmod 600 "$SWAP_FILE"
+  mkswap "$SWAP_FILE" >/dev/null
+  swapon "$SWAP_FILE"
+
+  # 持久化到 fstab
+  if ! grep -q "^${SWAP_FILE} " /etc/fstab 2>/dev/null; then
+    echo "${SWAP_FILE} none swap sw 0 0" >> /etc/fstab
+  fi
+
+  # 降低 swappiness，优先用物理内存
+  sysctl -w vm.swappiness=10 >/dev/null 2>&1 || true
+  if ! grep -q "^vm.swappiness" /etc/sysctl.conf 2>/dev/null; then
+    echo "vm.swappiness=10" >> /etc/sysctl.conf
+  fi
+
+  swapon --show
+  log OK "Swap 创建完成 (${SWAP_SIZE_GB}G, swappiness=10)"
 }
 
 install_cli_tools() {
@@ -1070,10 +1043,10 @@ print_summary() {
   echo -e "${BOLD}║              安装结果汇总                    ║${NC}"
   echo -e "${BOLD}╠══════════════════════════════════════════════╣${NC}"
 
-  local names=("创建工作用户" "系统基础包" "系统代理配置" "nvm + Node.js" "pyenv + Python"
-               "Docker" "code-server" "CLI 开发工具" "灵妙插件生态")
-  local tags=("worker_user" "base_packages" "proxy_config" "nvm_node" "pyenv_python"
-              "docker" "code_server" "cli_tools" "lingmiao_eco")
+  local names=("Swap 交换空间" "创建工作用户" "系统基础包" "国内加速源" "nvm + Node.js" "Python 3.12"
+               "Docker" "CLI 开发工具" "灵妙插件生态")
+  local tags=("swap" "worker_user" "base_packages" "proxy_config" "nvm_node" "pyenv_python"
+              "docker" "cli_tools" "lingmiao_eco")
 
   for i in "${!tags[@]}"; do
     local tag="${tags[$i]}" name="${names[$i]}"
@@ -1277,7 +1250,7 @@ run_status_quick() {
 
   # 组件版本
   echo -e "${BOLD}组件版本:${NC}"
-  local cmds=("node:-v" "python3:--version" "claude:--version" "code-server:--version" "ace-cli:--version")
+  local cmds=("node:-v" "python3:--version" "claude:--version" "ace-cli:--version")
   for entry in "${cmds[@]}"; do
     local cmd="${entry%%:*}" flag="${entry##*:}"
     if command -v "$cmd" &>/dev/null; then
@@ -1300,12 +1273,9 @@ run_status_quick() {
 
   # 服务状态
   echo -e "${BOLD}服务状态:${NC}"
-  local services=("clash" "docker")
+  local services=("podman.socket" "docker")
   local worker_user
   worker_user=$(awk -F: '$3 >= 1000 && $1 != "nobody" {print $1; exit}' /etc/passwd 2>/dev/null)
-  if [ -n "$worker_user" ]; then
-    services+=("code-server@${worker_user}")
-  fi
   for svc in "${services[@]}"; do
     if systemctl is-active --quiet "$svc" 2>/dev/null; then
       echo -e "  ${GREEN}●${NC} $svc: 运行中"
@@ -1341,7 +1311,6 @@ manage_credentials() {
   local choice
   choice=$(whiptail --menu "选择要修改的凭证：" 16 55 4 \
     "apikey"     "灵妙动态路由 Key" \
-    "codeserver" "code-server 访问密码" \
     "cnb"        "CNB (cnb.cool) Token" \
     "back"       "返回" \
     --title "凭证管理" 3>&1 1>&2 2>&3) || return
@@ -1364,21 +1333,6 @@ manage_credentials() {
         local gemini_env="${worker_home}/.gemini/.env"
         [ -f "$gemini_env" ] && sed -i "s/^GEMINI_API_KEY=.*/GEMINI_API_KEY=${new_key}/" "$gemini_env"
         log OK "API Key 已更新 (CC + Codex + Gemini)"
-      fi
-      ;;
-    codeserver)
-      local new_pass
-      new_pass=$(whiptail --passwordbox "请输入新的 code-server 密码：" 10 60 "" \
-        --title "修改密码" 3>&1 1>&2 2>&3) || return
-      if [ -n "$new_pass" ]; then
-        local config_file="${worker_home}/.config/code-server/config.yaml"
-        if [ -f "$config_file" ]; then
-          sed -i "s/^password: .*/password: ${new_pass}/" "$config_file"
-          systemctl restart "code-server@${worker_user}" || true
-          log OK "code-server 密码已更新并重启服务"
-        else
-          log ERROR "配置文件不存在: $config_file"
-        fi
       fi
       ;;
     cnb)
@@ -1449,13 +1403,13 @@ manage_reinstall() {
 
   local result
   result=$(whiptail --checklist "选择要重装的模块：" 22 70 9 \
+    "swap"          "Swap 交换空间" OFF \
     "worker_user"   "创建工作用户" OFF \
     "base_packages" "系统基础包" OFF \
-    "proxy_config"  "系统代理配置 (Clash)" OFF \
+    "proxy_config"  "国内加速源 (npm/pip/dnf)" OFF \
     "nvm_node"      "nvm + Node.js" OFF \
-    "pyenv_python"  "pyenv + Python" OFF \
+    "pyenv_python"  "Python 3.12" OFF \
     "docker"        "Docker/Podman" OFF \
-    "code_server"   "code-server" OFF \
     "cli_tools"     "CLI 开发工具" OFF \
     "lingmiao_eco"  "灵妙插件生态" OFF \
     --title "模块重装" 3>&1 1>&2 2>&3) || return
@@ -1475,11 +1429,12 @@ manage_reinstall() {
   TOTAL_STEPS=${#MODULES[@]}
   CURRENT_STEP=0
 
+  run_module "swap"         "Swap 交换空间"   install_swap
   run_module "worker_user"  "创建工作用户"    create_worker_user
   run_module "base_packages" "系统基础包"     install_base_packages
-  run_module "proxy_config"  "系统代理配置"   install_proxy_config
+  run_module "proxy_config"  "国内加速源"     install_proxy_config
   run_module "nvm_node"      "nvm + Node.js"  install_nvm_node
-  run_module "pyenv_python"  "pyenv + Python"  install_pyenv_python
+  run_module "pyenv_python"  "Python 3.12"     install_pyenv_python
   run_module "docker"        "Docker"          install_docker
   run_module "cli_tools"     "CLI 开发工具"    install_cli_tools
   run_module "lingmiao_eco"  "灵妙插件生态"    install_lingmiao_ecosystem
@@ -1656,11 +1611,12 @@ run_install_mode() {
   TOTAL_STEPS=${#MODULES[@]}
   CURRENT_STEP=0
 
+  run_module "swap"         "Swap 交换空间"   install_swap
   run_module "worker_user"  "创建工作用户"    create_worker_user
   run_module "base_packages" "系统基础包"     install_base_packages
-  run_module "proxy_config"  "系统代理配置"   install_proxy_config
+  run_module "proxy_config"  "国内加速源"     install_proxy_config
   run_module "nvm_node"      "nvm + Node.js"  install_nvm_node
-  run_module "pyenv_python"  "pyenv + Python"  install_pyenv_python
+  run_module "pyenv_python"  "Python 3.12"     install_pyenv_python
   run_module "docker"        "Docker"          install_docker
   run_module "cli_tools"     "CLI 开发工具"    install_cli_tools
   run_module "lingmiao_eco"  "灵妙插件生态"    install_lingmiao_ecosystem
