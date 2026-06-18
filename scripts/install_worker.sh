@@ -45,6 +45,10 @@ VERSION="2.4.0"
 ORIGINAL_ARGS=("$@")  # 保存原始参数，供 self-update exec 重启使用
 LOG_FILE="/tmp/setup-worker-$(date +%Y%m%d-%H%M%S).log"
 
+# GitHub clone 加速镜像前缀（末尾带斜杠）。可用 AIB_GH_MIRROR 覆盖或置空禁用。
+# 用于 git insteadOf 重写，让 claude plugin marketplace add 内部 clone 也走镜像。
+GH_MIRROR="${AIB_GH_MIRROR-https://ghfast.top/}"
+
 # ANSI 颜色
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; BOLD='\033[1m'; NC='\033[0m'
@@ -492,7 +496,28 @@ PIP_EOF
     sed -i 's|http://mirror.centos.org|https://mirrors.aliyun.com|g' /etc/yum.repos.d/*.repo 2>/dev/null || true
   fi
 
-  log OK "国内加速源配置完成 (npm/pip/dnf)"
+  # git GitHub 加速：用 insteadOf 把 github.com clone 重写到国内镜像。
+  # 关键作用：claude plugin marketplace add 内部 clone github 仓库时也会走镜像，
+  # 否则国内裸连 github 会无限挂起（无超时），导致插件市场一个都装不上。
+  if [ -n "$GH_MIRROR" ]; then
+    configure_git_github_mirror() {
+      local as_user="$1"
+      local run="bash -c"
+      [ -n "$as_user" ] && run="su - $as_user -c"
+      # 先清旧的 github insteadOf，避免重复/冲突
+      $run "git config --global --remove-section 'url.${GH_MIRROR}https://github.com/' 2>/dev/null; true" || true
+      $run "git config --global url.'${GH_MIRROR}https://github.com/'.insteadOf 'https://github.com/'" || true
+    }
+    configure_git_github_mirror ""               # root
+    if id "$WORKER_USER" &>/dev/null; then
+      configure_git_github_mirror "$WORKER_USER"  # 工作用户（claude 实际以此身份跑）
+    fi
+    log INFO "GitHub clone 已重写到镜像: ${GH_MIRROR}"
+  else
+    log INFO "未设置 GH_MIRROR，跳过 GitHub 镜像重写"
+  fi
+
+  log OK "国内加速源配置完成 (npm/pip/dnf/github)"
 }
 
 install_nvm_node() {
@@ -984,9 +1009,17 @@ install_lingmiao_ecosystem() {
       "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill.git"
       "https://github.com/thedotmack/claude-mem.git"
     )
+    local mkt_ok=0 mkt_fail=0
     for url in "${marketplaces[@]}"; do
-      su - "$WORKER_USER" -c "claude plugin marketplace add '$url'" || true
+      # timeout 防止某个源 clone 挂死阻塞整个安装；失败明确记日志而非静默吞掉
+      if su - "$WORKER_USER" -c "timeout 120 claude plugin marketplace add '$url' < /dev/null" >/dev/null 2>&1; then
+        mkt_ok=$((mkt_ok+1))
+      else
+        mkt_fail=$((mkt_fail+1))
+        log WARN "插件市场添加失败（已跳过）: $url"
+      fi
     done
+    log INFO "插件市场: 成功 ${mkt_ok} / 失败 ${mkt_fail}"
 
     # 安装插件
     local plugins=(
@@ -1001,9 +1034,16 @@ install_lingmiao_ecosystem() {
       "ui-ux-pro-max@ui-ux-pro-max-skill"
       "claude-mem@thedotmack"
     )
+    local plg_ok=0 plg_fail=0
     for plugin in "${plugins[@]}"; do
-      su - "$WORKER_USER" -c "claude plugin install '$plugin'" || true
+      if su - "$WORKER_USER" -c "timeout 120 claude plugin install '$plugin' < /dev/null" >/dev/null 2>&1; then
+        plg_ok=$((plg_ok+1))
+      else
+        plg_fail=$((plg_fail+1))
+        log WARN "插件安装失败（已跳过）: $plugin"
+      fi
     done
+    log INFO "插件: 成功 ${plg_ok} / 失败 ${plg_fail}"
 
     # 禁用不需要的插件
     su - "$WORKER_USER" -c "claude plugin disable 'example-skills@anthropic-agent-skills'" || true
@@ -1126,13 +1166,13 @@ update_marketplace_single() {
   local name
   name=$(basename "$url" .git)
   log INFO "  刷新市场: $name"
-  su - "$worker_user" -c "claude plugin marketplace add '$url'" || true
+  su - "$worker_user" -c "timeout 120 claude plugin marketplace add '$url' < /dev/null" || log WARN "  市场刷新失败: $name"
 }
 
 update_plugin_single() {
   local worker_user="$1" plugin="$2"
   log INFO "  更新插件: $plugin"
-  su - "$worker_user" -c "claude plugin install '$plugin'" || true
+  su - "$worker_user" -c "timeout 120 claude plugin install '$plugin' < /dev/null" || log WARN "  插件更新失败: $plugin"
 }
 
 update_marketplaces_and_plugins() {
