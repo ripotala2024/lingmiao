@@ -90,7 +90,7 @@ if [ -n "${AIB_WORKER_USER:-}" ] && [ -n "${AIB_LINGMIAO_KEY:-}" ]; then
   CODESERVER_PASSWORD="${AIB_CODESERVER_PASSWORD:-changeme}"
   # AUTO_MODULES: 空格分隔的模块列表，默认全装
   # AUTO_ON_FAIL: continue(默认) | abort
-  : "${AUTO_MODULES:=worker_user base_packages proxy_config nvm_node pyenv_python docker code_server cli_tools lingmiao_eco}"
+  : "${AUTO_MODULES:=worker_user base_packages proxy_config nvm_node pyenv_python docker cli_tools lingmiao_eco}"
   : "${AUTO_ON_FAIL:=continue}"
 fi
 
@@ -530,6 +530,20 @@ install_nvm_node() {
 }
 
 install_pyenv_python() {
+  if [ "$OS_FAMILY" = "debian" ]; then
+    # Ubuntu/Debian: 直接装系统预编译 Python（24.04 自带 3.12），避免源码编译压垮低配机
+    log INFO "安装 Python (apt 预编译包)..."
+    apt install -y python3 python3-venv python3-pip python3-dev
+
+    # 提供 python / pip 通用命令（指向 python3）
+    command -v python  &>/dev/null || ln -sf "$(command -v python3)" /usr/local/bin/python
+    command -v pip     &>/dev/null || ln -sf "$(command -v pip3)"     /usr/local/bin/pip 2>/dev/null || true
+
+    python3 --version
+    log OK "Python 安装完成 (apt 预编译)"
+    return 0
+  fi
+
   log INFO "安装 pyenv + Python (系统级共享)..."
 
   export PYENV_ROOT="/opt/pyenv"
@@ -680,8 +694,8 @@ install_cli_tools() {
   worker_home=$(eval echo "~${WORKER_USER}")
   rm -rf "${worker_home}/.happy" /root/.happy 2>/dev/null || true
 
-  # 安装新版 Happy (指定版本)
-  npm install -g happy@1.1.10-beta.7 || true
+  # 安装新版 Happy (稳定版；beta 版缺 bin 目录会导致 happy 命令不可用)
+  npm install -g happy@latest || true
 
   # 逐个安装 npm 全局包，显示进度
   local cli_packages=(
@@ -689,7 +703,6 @@ install_cli_tools() {
     "@openai/codex@latest"
     "@google/gemini-cli@latest"
     "claude-config-switch@latest"
-    "task-master-ai@latest"
     "claude-code-statusline@latest"
     "claude-code-templates@latest"
     "@fission-ai/openspec@latest"
@@ -950,8 +963,8 @@ configure_all_ai_cli() {
 }
 
 install_lingmiao_ecosystem() {
-  # 依赖检查: code-server
-  if ! check_dependency "code_server" "code-server"; then
+  # 依赖检查: cli_tools（claude CLI 必须先就绪）
+  if ! check_dependency "cli_tools" "CLI 开发工具"; then
     MODULE_STATUS["lingmiao_eco"]="skip"
     return 0
   fi
@@ -960,19 +973,6 @@ install_lingmiao_ecosystem() {
 
   local worker_home
   worker_home=$(eval echo "~${WORKER_USER}")
-
-  # 1. 安装灵妙插件到 code-server（以工作用户身份）
-  local vsix_url="https://lingmiao-download.oss-cn-beijing.aliyuncs.com:443/install/lingmiao-ai-dev-helper-latest.vsix"
-  local vsix_tmp="/tmp/lingmiao-ai-dev-helper-latest.vsix"
-  curl -fsSL "$vsix_url" -o "$vsix_tmp"
-  su - "$WORKER_USER" -c "code-server --install-extension '$vsix_tmp'"
-  rm -f "$vsix_tmp"
-
-  # 2. 安装其他扩展（以工作用户身份）
-  su - "$WORKER_USER" -c "code-server --install-extension specstory.specstory-vscode" || true
-  su - "$WORKER_USER" -c "code-server --install-extension ritwickdey.liveserver" || true
-  su - "$WORKER_USER" -c "code-server --install-extension anthropic.claude-code" || true
-  su - "$WORKER_USER" -c "code-server --install-extension openai.chatgpt" || true
 
   # 3. 写入 AI CLI 配置（CC + Codex + Gemini）— 工作用户 + root
   configure_all_ai_cli "$worker_home" "$LINGMIAO_KEY"
@@ -1111,7 +1111,6 @@ update_cli_packages() {
     "@openai/codex@latest"
     "@google/gemini-cli@latest"
     "claude-config-switch@latest"
-    "task-master-ai@latest"
     "claude-code-statusline@latest"
     "claude-code-templates@latest"
     "@fission-ai/openspec@latest"
@@ -1482,7 +1481,6 @@ manage_reinstall() {
   run_module "nvm_node"      "nvm + Node.js"  install_nvm_node
   run_module "pyenv_python"  "pyenv + Python"  install_pyenv_python
   run_module "docker"        "Docker"          install_docker
-  run_module "code_server"   "code-server"     install_code_server
   run_module "cli_tools"     "CLI 开发工具"    install_cli_tools
   run_module "lingmiao_eco"  "灵妙插件生态"    install_lingmiao_ecosystem
 
@@ -1664,7 +1662,6 @@ run_install_mode() {
   run_module "nvm_node"      "nvm + Node.js"  install_nvm_node
   run_module "pyenv_python"  "pyenv + Python"  install_pyenv_python
   run_module "docker"        "Docker"          install_docker
-  run_module "code_server"   "code-server"     install_code_server
   run_module "cli_tools"     "CLI 开发工具"    install_cli_tools
   run_module "lingmiao_eco"  "灵妙插件生态"    install_lingmiao_ecosystem
 
