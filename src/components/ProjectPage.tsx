@@ -24,7 +24,7 @@ import { GitDiffViewer } from "./GitDiffViewer";
 import { ProjectRail } from "./ProjectRail";
 import { SettingsDialog } from "./SettingsDialog";
 import { RightToolbar } from "./RightToolbar";
-import { HappyRemotePanel } from "./HappyRemotePanel";import { TodoTaskView } from "./TodoTaskView";
+import { HappySessionsPanel } from "./HappySessionsPanel";import { TodoTaskView } from "./TodoTaskView";
 import { ShellTerminalPanel, type ShellTerminalPanelHandle } from "./ShellTerminalPanel";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useProjectPanels } from "../hooks/useProjectPanels";
@@ -591,10 +591,10 @@ export function ProjectPage({
               />
             </ErrorBoundary>
           )}
-          {rightPanel === "happy-remote" && (
+          {rightPanel === "happy-sessions" && (
             <ErrorBoundary label="Happy 远程会话">
               <div style={{ width: rightPanelWidth, borderLeft: "1px solid var(--border-dim)" }}>
-                <HappyRemotePanel />
+                <HappySessionsPanel projectPath={project.path} />
               </div>
             </ErrorBoundary>
           )}

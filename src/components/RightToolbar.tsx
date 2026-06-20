@@ -32,7 +32,7 @@ export function RightToolbar({
     { key: "files", icon: <Folder size={17} />, title: t("toolbar.fileExplorer") },
     { key: "git-changes", icon: <GitBranch size={17} />, title: t("toolbar.gitChanges") },
     { key: "git-history", icon: <History size={17} />, title: t("toolbar.gitHistory") },
-    { key: "happy-remote", icon: <Smartphone size={17} />, title: t("toolbar.happyRemote") },
+    { key: "happy-sessions", icon: <Smartphone size={17} />, title: t("toolbar.happySessions") },
   ];
 
   // 整页 Web UI 工具：在主编辑区全宽打开（右栏窄栏装不下）
