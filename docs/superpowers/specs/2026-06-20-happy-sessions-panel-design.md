@@ -1,8 +1,11 @@
 # Happy 会话面板重构设计
 
-> 状态：已批准（待用户复核）
+> 状态：GATE 实测后重定方案（见 §10/§11，单一本机会话面板）
 > 日期：2026-06-20
 > 关联记忆：happy 同级 agent 类型设计、happy resume 降级、本地 backend 取数链路
+
+> **⚠️ 重要：§2–§8 为初版「双 TAB + 远程」设计，已被 Task 1 GATE 实测否决。
+> 最终生效方案见 §11。阅读顺序：§1 背景 → §10 GATE 结论 → §11 最终方案。**
 
 ## 1. 背景与问题
 
@@ -251,3 +254,98 @@ per-session key，再用该 key 做 aes-256-gcm 解 metadata。`recipientSecretK
 §2 目标「远程机器 TAB + 远程真标题 + 远程 resume」**在 dataKey 凭据下不可实现**
 （远程会话信息无法解密）。需用户决策方案走向（见交接）。本机会话侧的真标题/项目过滤
 /stop 仍完全可行。
+
+### 10.4 为何 web 能显示标题，本机不能（根因，已查实）
+
+服务器只存**密文** metadata（实测 backend 返回的 metadata 是 13KB 密文 base64），
+服务端不知标题。端到端加密：标题在客户端解密后才可见。
+- **Web** 登录时浏览器持有账户主密钥 `secret`，派生 `contentKeyPair` 解每条会话的
+  `dataEncryptionKey` box → 拿 per-session key → 解 metadata → 显示 `summary.text`。
+- **本机** 走 **dataKey 配对**（CLI 配对代码：收到授权方响应后若 `decrypted[0]==0`
+  则只取 `publicKey=decrypted.slice(1,33)`，`machineKey` 本机随机生成，**secret 不下发**）。
+  解 box 必需的 `secret` 被刻意排除在本机之外——这是安全设计，非缺陷。
+- 解历史/远程会话需本机存在 `~/.happy/agent.key`（含 `secret`，由 `happy-agent auth
+  login` 生成）。本机全盘无此文件，CLI 自身也因此拒绝 resume 历史会话。
+
+## 11. 最终方案（用户决策：只做本机 TAB + 联网取真标题）
+
+### 11.1 范围
+
+- **单一会话面板**，无远程 TAB（删除「本机/远程」TAB 概念）。
+- 只展示**本机会话**（`metadata.machineId == 本机 machineId`）。
+- 标题取真值 `summary.text`，**需联网**：本机 `sessions.json` 缓存的 metadata 的
+  `summary` 为 None（实测 0/34），真标题只在 backend 的加密 metadata 里。
+- 项目过滤 + 全部/仅本项目开关；活进程绿点 + stop。
+- **无远程 resume**（§6 作废）。
+
+### 11.2 数据链路（已全部实测验证）
+
+1. **serverUrl**：经 `crate::platform::login_shell_env()` 读 `HAPPY_SERVER_URL`，
+   缺省回退 `https://api.cluster-fluster.com`（与 happy CLI `process.env.HAPPY_SERVER_URL
+   || 默认` 一致）。**不写死、不读进程 env（桌面应用进程无此 env）**。
+2. **token**：读 `~/.happy/access.key` 的 `token`。缺失 → `Err("HAPPY_NOT_LOGGED_IN")`。
+3. **本机 machineId**：读 `~/.happy/settings.json` 的 `machineId`。
+4. **本机解密 key 表**：读 `~/.happy/sessions.json`，建 `{ sessionId -> encryptionKey(明文b64) }`。
+5. **拉取**：`GET {serverUrl}/v1/sessions`，头 `Authorization: Bearer <token>` +
+   `X-Happy-Client: cli-coding-session/<ver>`，超时 10s。HTTP 401 → `Err("HAPPY_AUTH_EXPIRED")`。
+6. **筛选 + 解密**：仅处理 `id ∈ 本机 sessions.json` 的会话（有明文 key 才解得了）：
+   - aes-256-gcm 解 `metadata`：`bundle[0]==0`，`nonce=bundle[1..13]`，
+     `ct||tag=bundle[13..]`，key=该会话明文 `encryptionKey`（32B）。
+   - 取 `summary.text` 为标题，`path`/`machineId`/`host`/`flavor`/`lifecycleState` 为其余字段。
+   - 再用 `machineId == 本机 machineId` 二次确认本机（防御）。
+   - 单条解密失败 → 跳过 + debug 日志。
+7. **活进程**：daemon `/list` 拿活进程 id 集合 → 标 `active`；daemon 不可用则全 false。
+
+### 11.3 后端命令（`src-tauri/src/happy.rs`）
+
+```rust
+#[derive(Debug, Serialize, PartialEq)]
+pub struct HappySession {
+    pub id: String,
+    pub title: Option<String>,     // summary.text；拿不到为 None
+    pub project_path: String,      // metadata.path
+    pub machine_id: String,
+    pub host: String,
+    pub active: bool,              // 在 daemon /list 活进程集合内
+    pub flavor: Option<String>,
+    pub lifecycle_state: String,
+}
+
+#[tauri::command]
+pub async fn happy_list_local_sessions() -> Result<Vec<HappySession>, String>
+```
+
+- 阻塞操作（读文件、HTTP、解密）全包 `spawn_blocking`。
+- 命令增删：**新增** `happy_list_local_sessions`；**删除** `happy_list_remote_sessions`
+  （daemon `/list` 逻辑抽内部函数 `fetch_daemon_children` 复用）；**保留**
+  `happy_stop_remote_session` / `happy_daemon_*`。
+- `is_local_machine` 字段移除（面板只剩本机，无需该位）。
+
+### 11.4 前端（`src/components/HappyRemotePanel.tsx`）
+
+- **无 TAB**。顶部：标题 + [仅本项目 ⇄ 全部] 开关 + 🔄 刷新。
+- 列表：memo 化 `HappySessionRow`。每行：
+  - 主标题 = `title ?? "项目名 · 短id"`。
+  - 副标题 = `项目名（全部模式）· flavor · 状态`。
+  - `active` → 绿点 + stop 按钮。
+- 错误态：`HAPPY_NOT_LOGGED_IN` / `HAPPY_AUTH_EXPIRED` → 对应提示；网络错误 → 文案+重试；
+  空态友好提示。
+- 行内 style 迁入 `src/styles/panels.ts`；i18n 中英新增 key（开关、刷新、登录/过期提示）。
+- **不再有** resume/远程相关 UI 与回调（原 Task 4 作废）。
+
+### 11.5 测试
+
+- Rust 单测（`+stable`）：aes-256-gcm dataKey round-trip；access.key token 解析
+  （正常/缺失/无 token）；machineId 判定；单条解密失败跳过。
+- 前端测（重写 `happy-remote-panel.test.tsx`）：列表渲染真标题；标题回退；项目过滤
+  + 全部开关；stop 调用 `happy_stop_remote_session`；401 → 登录提示。
+- 自测：`pnpm build` + `pnpm test` + `cargo +stable test`。
+
+### 11.6 计划 Task 调整
+
+- Task 1：✅ 完成（本节即结论）。
+- Task 2：实现 `happy_list_local_sessions`（标题 `summary.text`、serverUrl 经
+  `login_shell_env`、仅本机会话），非原「全量+远程」。
+- Task 3：单面板（无 TAB），其余（过滤/开关/memo 行/i18n/样式）保留。
+- **Task 4 作废**（无远程 resume）。
+- Task 5：测试相应调整。
