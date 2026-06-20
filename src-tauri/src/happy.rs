@@ -239,6 +239,28 @@ pub async fn happy_auth_status() -> Result<HappyAuthStatus, String> {
     .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub async fn happy_auth_logout() -> Result<(), String> {
+    tokio::task::spawn_blocking(|| {
+        let happy = crate::platform::detect_path("happy");
+        if happy.is_empty() {
+            return Err("happy 未安装".to_string());
+        }
+        let status = std::process::Command::new(&happy)
+            .args(["auth", "logout"])
+            .env("PATH", crate::platform::login_shell_path())
+            .status()
+            .map_err(|e| e.to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("happy auth logout 失败".to_string())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// aes-256-gcm 解密 happy 的 metadata bundle。
 /// 约定：`bundle[0]==0` 前缀，`nonce=bundle[1..13]`（12B），`bundle[13..]` 为 `ciphertext||authTag`。
 /// 任一校验失败（长度/前缀/key 非 32B/解密失败）返回 None。
