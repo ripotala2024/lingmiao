@@ -36,7 +36,7 @@ import { APP_PLATFORM } from "./platform";
 import { useTerminalManager } from "./hooks/useTerminalManager";
 import { useWorktreeDiffStats } from "./hooks/useWorktreeDiffStats";
 import { useI18n } from "./i18n";
-import { resolveResumeTarget } from "./utils";
+import { resolveResumeTarget, shouldApplyGeneratedName } from "./utils";
 import s from "./styles";
 import "./App.css";
 
@@ -906,7 +906,6 @@ function App() {
     // 点击瞬间的快照，用于 await 完成后的并发校验（防止用户期间 rerun/resume/手改名）
     const expectedPriorName = task.name ?? "";
     const expectedPrompt = task.prompt;
-    const expectedStatus = task.status;
     const expectedSessionPath = sessionPath;
     try {
       const name = await invoke<string>("generate_task_name", {
@@ -923,14 +922,14 @@ function App() {
       setTasks((prev) => {
         const current = prev.find((x) => x.id === taskId);
         if (!current) return prev;
-        if ((current.name ?? "") !== expectedPriorName) return prev;
-        if (current.prompt !== expectedPrompt) return prev;
-        if (current.status !== expectedStatus) return prev;
-        const currentSessionPath =
-          current.agent === "codex"
-            ? (current.codexSessionPath ?? null)
-            : (current.claudeSessionPath ?? null);
-        if (currentSessionPath !== expectedSessionPath) return prev;
+        if (
+          !shouldApplyGeneratedName(current, {
+            priorName: expectedPriorName,
+            prompt: expectedPrompt,
+            sessionPath: expectedSessionPath,
+          })
+        )
+          return prev;
 
         const next = prev.map((x) => (x.id === taskId ? { ...x, name: trimmed || undefined } : x));
         persistProjectTasks(current.projectId, next, showToast, formatSaveTasksError);

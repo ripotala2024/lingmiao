@@ -133,7 +133,7 @@ export function RunningView({
       : t("task.generateNameNoSession");
 
   const handleGenerateClick = async () => {
-    if (generatingName || isActive) return;
+    if (generatingName) return;
     setGeneratingName(true);
     try {
       await onGenerateName();
@@ -336,18 +336,17 @@ export function RunningView({
           {!editingTitle && (
             <button
               type="button"
+              data-testid="generate-name"
               title={generateTooltip}
-              disabled={generatingName || isActive}
+              disabled={generatingName}
               style={{
                 ...s.taskRenameBtn,
                 flexShrink: 0,
-                color: isActive ? "var(--text-hint)" : "var(--text-secondary)",
-                opacity: generatingName ? 1 : isActive ? 0.4 : hoverHeader ? 1 : 0.65,
+                color: "var(--text-secondary)",
+                opacity: generatingName ? 1 : hoverHeader ? 1 : 0.65,
                 background:
-                  hoverHeader && !isActive && !generatingName
-                    ? "var(--bg-input)"
-                    : "transparent",
-                cursor: generatingName || isActive ? "not-allowed" : "pointer",
+                  hoverHeader && !generatingName ? "var(--bg-input)" : "transparent",
+                cursor: generatingName ? "not-allowed" : "pointer",
                 transition: "opacity 0.15s ease, background 0.15s ease, color 0.15s ease",
               }}
               onClick={handleGenerateClick}

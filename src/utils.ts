@@ -191,3 +191,33 @@ export function resolveResumeTarget(task: Task): {
   if (task.agent === "happy") return { agent: "claude", sessionId: task.claudeSessionId };
   return { agent: "claude", sessionId: task.claudeSessionId };
 }
+
+/** handleGenerateTaskName await 完成后的并发校验快照。 */
+export interface GeneratedNameGuard {
+  priorName: string;
+  prompt: string;
+  sessionPath: string | null;
+}
+
+/**
+ * 生成标题异步返回后，判断是否仍应将结果写入任务。
+ * 护栏：name / prompt / sessionPath（按 agent 选 codex 或 claude）任一变化即丢弃；
+ * 仅 status 变化（如 running→done）不影响写入。
+ * 这是 App.tsx handleGenerateTaskName 写入前并发校验的权威实现。
+ */
+export function shouldApplyGeneratedName(
+  current: Pick<
+    Task,
+    "name" | "prompt" | "agent" | "codexSessionPath" | "claudeSessionPath"
+  >,
+  expected: GeneratedNameGuard,
+): boolean {
+  if ((current.name ?? "") !== expected.priorName) return false;
+  if (current.prompt !== expected.prompt) return false;
+  const currentSessionPath =
+    current.agent === "codex"
+      ? (current.codexSessionPath ?? null)
+      : (current.claudeSessionPath ?? null);
+  if (currentSessionPath !== expected.sessionPath) return false;
+  return true;
+}
