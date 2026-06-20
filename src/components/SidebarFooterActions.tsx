@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Settings, Moon, Sun } from "lucide-react";
 import type { ThemeMode, ThemeVariant, TerminalFontSize, TaskDisplayWindow, FontFamily } from "../types";
 import { AppSettingsDialog } from "./AppSettingsDialog";
-import { OPEN_APP_SETTINGS_EVENT } from "./app-settings/types";
+import { OPEN_APP_SETTINGS_EVENT, OPEN_HAPPY_LOGIN_EVENT } from "./app-settings/types";
 import { ENABLE_LINGMIAO_USAGE } from "../platform";
 import { UsagePopover } from "./UsagePopover";
 import { useI18n } from "../i18n";
@@ -49,6 +49,13 @@ export function SidebarFooterActions({
     const open = () => setShowAppSettings(true);
     window.addEventListener(OPEN_APP_SETTINGS_EVENT, open);
     return () => window.removeEventListener(OPEN_APP_SETTINGS_EVENT, open);
+  }, []);
+
+  // 触发 Happy 登录时关闭设置弹窗，让出底部内嵌 shell。
+  useEffect(() => {
+    const close = () => setShowAppSettings(false);
+    window.addEventListener(OPEN_HAPPY_LOGIN_EVENT, close);
+    return () => window.removeEventListener(OPEN_HAPPY_LOGIN_EVENT, close);
   }, []);
 
   return (

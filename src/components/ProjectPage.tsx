@@ -29,6 +29,7 @@ import { ShellTerminalPanel, type ShellTerminalPanelHandle } from "./ShellTermin
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useProjectPanels } from "../hooks/useProjectPanels";
 import { useI18n } from "../i18n";
+import { OPEN_HAPPY_LOGIN_EVENT } from "./app-settings/types";
 import s from "../styles";
 
 export function ProjectPage({
@@ -267,6 +268,22 @@ export function ProjectPage({
       pendingCmdRef.current = null;
     }
   }, []);
+
+  // 收到 Happy 登录事件：把登录命令送进内嵌 shell（复用 pending 机制）。
+  useEffect(() => {
+    const onLogin = (e: Event) => {
+      const force = (e as CustomEvent<{ force?: boolean }>).detail?.force;
+      const cmd = force ? "happy auth login --force\n" : "happy auth login\n";
+      if (showShellTerminal && shellRef.current) {
+        shellRef.current.sendCommand(cmd);
+      } else {
+        pendingCmdRef.current = cmd;
+        setShowShellTerminal(true);
+      }
+    };
+    window.addEventListener(OPEN_HAPPY_LOGIN_EVENT, onLogin);
+    return () => window.removeEventListener(OPEN_HAPPY_LOGIN_EVENT, onLogin);
+  }, [showShellTerminal]);
 
   const handleNewTask = useCallback(() => {
     clearFileAndDiff();
