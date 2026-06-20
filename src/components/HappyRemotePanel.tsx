@@ -1,26 +1,34 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { RefreshCw, Square, Smartphone } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useI18n } from "../i18n";
+import { panels } from "../styles/panels";
+import { HappySessionRow, type HappySession } from "./HappySessionRow";
 
-interface RemoteSession {
-  startedBy: string;
-  happySessionId: string;
-  pid: number;
+interface HappyRemotePanelProps {
+  // 当前项目绝对路径，用于「仅本项目」过滤
+  projectPath: string;
 }
 
-export function HappyRemotePanel() {
+export function HappyRemotePanel({ projectPath }: HappyRemotePanelProps) {
   const { t } = useI18n();
-  const [sessions, setSessions] = useState<RemoteSession[] | null>(null);
+  const [sessions, setSessions] = useState<HappySession[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // 默认仅显示当前项目会话
+  const [projectOnly, setProjectOnly] = useState(true);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      await invoke("happy_daemon_ensure");
-      const list = await invoke<RemoteSession[]>("happy_list_remote_sessions");
+      // 先尝试拉活进程；失败可忽略，不阻断列表
+      try {
+        await invoke("happy_daemon_ensure");
+      } catch {
+        // ignore
+      }
+      const list = await invoke<HappySession[]>("happy_list_local_sessions");
       setSessions(list);
     } catch (e) {
       setError(String(e));
@@ -46,77 +54,51 @@ export function HappyRemotePanel() {
     [refresh],
   );
 
+  const visible = useMemo(() => {
+    if (!sessions) return [];
+    if (projectOnly) return sessions.filter((s) => s.project_path === projectPath);
+    return sessions;
+  }, [sessions, projectOnly, projectPath]);
+
+  // 已知错误码 → 对应提示；其它错误 → 原文（刷新按钮即重试入口）
+  const errorMessage = useMemo(() => {
+    if (!error) return null;
+    if (error.includes("HAPPY_NOT_LOGGED_IN")) return t("happyRemote.notLoggedIn");
+    if (error.includes("HAPPY_AUTH_EXPIRED")) return t("happyRemote.authExpired");
+    return error;
+  }, [error, t]);
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          padding: "8px 12px",
-          borderBottom: "1px solid var(--border-dim)",
-        }}
-      >
-        <Smartphone size={15} />
-        <span style={{ flex: 1, fontWeight: 600 }}>{t("toolbar.happyRemote")}</span>
+    <div style={panels.happyPanel}>
+      <div style={panels.happyHeader}>
+        <span style={panels.happyHeaderTitle}>{t("toolbar.happyRemote")}</span>
         <button
-          onClick={refresh}
-          disabled={loading}
-          title={t("common.refresh")}
-          style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-dim)" }}
+          onClick={() => setProjectOnly((v) => !v)}
+          style={panels.happyScopeToggle}
+          title={t(projectOnly ? "happyRemote.scopeProject" : "happyRemote.scopeAll")}
         >
+          {t(projectOnly ? "happyRemote.scopeProject" : "happyRemote.scopeAll")}
+        </button>
+        <button onClick={refresh} disabled={loading} title={t("common.refresh")} style={panels.happyIconButton}>
           <RefreshCw size={14} />
         </button>
       </div>
-      <div style={{ flex: 1, overflowY: "auto", padding: 8 }}>
-        {loading && <div style={{ color: "var(--text-dim)", padding: 12 }}>{t("common.loading")}</div>}
-        {!loading && error && <div style={{ color: "var(--danger)", padding: 12 }}>{error}</div>}
-        {!loading && !error && sessions?.length === 0 && (
-          <div style={{ color: "var(--text-dim)", padding: 12 }}>{t("happyRemote.empty")}</div>
+      <div style={panels.happyBody}>
+        {loading && <div style={panels.happyHint}>{t("common.loading")}</div>}
+        {!loading && errorMessage && <div style={panels.happyError}>{errorMessage}</div>}
+        {!loading && !error && visible.length === 0 && (
+          <div style={panels.happyHint}>{t(projectOnly ? "happyRemote.empty" : "happyRemote.emptyAll")}</div>
         )}
         {!loading &&
-          sessions?.map((s) => (
-            <div
-              key={s.happySessionId}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                padding: "8px 10px",
-                borderBottom: "1px solid var(--border-dim)",
-              }}
-            >
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div
-                  style={{
-                    fontFamily: "monospace",
-                    fontSize: 12,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {s.happySessionId}
-                </div>
-                <div style={{ color: "var(--text-dim)", fontSize: 11 }}>
-                  {s.startedBy} · pid {s.pid}
-                </div>
-              </div>
-              <button
-                onClick={() => stop(s.happySessionId)}
-                title={t("happyRemote.stop")}
-                style={{
-                  background: "none",
-                  border: "1px solid var(--border-dim)",
-                  borderRadius: 4,
-                  cursor: "pointer",
-                  color: "var(--text-dim)",
-                  padding: 4,
-                }}
-              >
-                <Square size={12} />
-              </button>
-            </div>
+          !error &&
+          visible.map((s) => (
+            <HappySessionRow
+              key={s.id}
+              session={s}
+              showProject={!projectOnly}
+              stopLabel={t("happyRemote.stop")}
+              onStop={stop}
+            />
           ))}
       </div>
     </div>

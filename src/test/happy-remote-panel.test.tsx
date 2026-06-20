@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { HappyRemotePanel } from "../components/HappyRemotePanel";
+import type { HappySession } from "../components/HappySessionRow";
 
 const invokeMock = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invokeMock(...a) }));
@@ -8,39 +9,86 @@ vi.mock("../i18n", () => ({ useI18n: () => ({ t: (k: string) => k }) }));
 
 beforeEach(() => invokeMock.mockReset());
 
+const PROJECT = "/Users/dev/nezha";
+
+function makeSession(over: Partial<HappySession> = {}): HappySession {
+  return {
+    id: "cmq6abc123def",
+    title: null,
+    project_path: PROJECT,
+    machine_id: "m1",
+    host: "mac",
+    active: false,
+    flavor: "claude",
+    lifecycle_state: "running",
+    ...over,
+  };
+}
+
+// 默认让 happy_list_local_sessions 返回给定列表，其余命令解析为空
+function mockList(list: HappySession[]) {
+  invokeMock.mockImplementation((cmd: string) => {
+    if (cmd === "happy_list_local_sessions") return Promise.resolve(list);
+    return Promise.resolve(null);
+  });
+}
+
 describe("HappyRemotePanel", () => {
-  it("有数据时渲染会话项", async () => {
-    invokeMock.mockImplementation((cmd: string) => {
-      if (cmd === "happy_daemon_ensure") return Promise.resolve(52167);
-      if (cmd === "happy_list_remote_sessions")
-        return Promise.resolve([{ startedBy: "daemon", happySessionId: "cmq6", pid: 99 }]);
-      return Promise.resolve(null);
-    });
-    render(<HappyRemotePanel />);
-    await waitFor(() => expect(screen.getByText("cmq6")).toBeTruthy());
-    expect(screen.getByText(/daemon · pid 99/)).toBeTruthy();
+  it("渲染会话真标题", async () => {
+    mockList([makeSession({ title: "修复登录 bug", active: true })]);
+    render(<HappyRemotePanel projectPath={PROJECT} />);
+    await waitFor(() => expect(screen.getByText("修复登录 bug")).toBeTruthy());
   });
 
-  it("空列表显示空态", async () => {
-    invokeMock.mockImplementation((cmd: string) => {
-      if (cmd === "happy_list_remote_sessions") return Promise.resolve([]);
-      return Promise.resolve(52167);
-    });
-    render(<HappyRemotePanel />);
-    await waitFor(() => expect(screen.getByText("happyRemote.empty")).toBeTruthy());
+  it("title 为 null 时回退「项目名 · 短id」", async () => {
+    mockList([makeSession({ id: "cmq6abcdef", title: null })]);
+    render(<HappyRemotePanel projectPath={PROJECT} />);
+    await waitFor(() => expect(screen.getByText("nezha · cmq6ab")).toBeTruthy());
   });
 
-  it("stop 按钮调用 happy_stop_remote_session", async () => {
-    invokeMock.mockImplementation((cmd: string) => {
-      if (cmd === "happy_list_remote_sessions")
-        return Promise.resolve([{ startedBy: "daemon", happySessionId: "cmq6", pid: 99 }]);
-      return Promise.resolve(true);
-    });
-    render(<HappyRemotePanel />);
-    await waitFor(() => expect(screen.getByText("cmq6")).toBeTruthy());
+  it("仅本项目过滤：隐藏其它项目会话，全部模式显示", async () => {
+    mockList([
+      makeSession({ id: "aaa111", title: "本项目", project_path: PROJECT }),
+      makeSession({ id: "bbb222", title: "别的项目", project_path: "/Users/dev/other" }),
+    ]);
+    render(<HappyRemotePanel projectPath={PROJECT} />);
+    await waitFor(() => expect(screen.getByText("本项目")).toBeTruthy());
+    expect(screen.queryByText("别的项目")).toBeNull();
+
+    fireEvent.click(screen.getByText("happyRemote.scopeProject"));
+    await waitFor(() => expect(screen.getByText("别的项目")).toBeTruthy());
+    expect(screen.getByText("本项目")).toBeTruthy();
+  });
+
+  it("active 行有 stop，点击调用 happy_stop_remote_session", async () => {
+    mockList([makeSession({ id: "cmq6active", title: "活动会话", active: true })]);
+    render(<HappyRemotePanel projectPath={PROJECT} />);
+    await waitFor(() => expect(screen.getByText("活动会话")).toBeTruthy());
     fireEvent.click(screen.getByTitle("happyRemote.stop"));
     await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith("happy_stop_remote_session", { sessionId: "cmq6" }),
+      expect(invokeMock).toHaveBeenCalledWith("happy_stop_remote_session", { sessionId: "cmq6active" }),
     );
+  });
+
+  it("非 active 行无 stop 按钮", async () => {
+    mockList([makeSession({ id: "idle1", title: "空闲会话", active: false })]);
+    render(<HappyRemotePanel projectPath={PROJECT} />);
+    await waitFor(() => expect(screen.getByText("空闲会话")).toBeTruthy());
+    expect(screen.queryByTitle("happyRemote.stop")).toBeNull();
+  });
+
+  it("HAPPY_NOT_LOGGED_IN → 登录提示", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "happy_list_local_sessions") return Promise.reject("HAPPY_NOT_LOGGED_IN");
+      return Promise.resolve(null);
+    });
+    render(<HappyRemotePanel projectPath={PROJECT} />);
+    await waitFor(() => expect(screen.getByText("happyRemote.notLoggedIn")).toBeTruthy());
+  });
+
+  it("空态显示当前项目空提示", async () => {
+    mockList([]);
+    render(<HappyRemotePanel projectPath={PROJECT} />);
+    await waitFor(() => expect(screen.getByText("happyRemote.empty")).toBeTruthy());
   });
 });

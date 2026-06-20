@@ -594,7 +594,7 @@ export function ProjectPage({
           {rightPanel === "happy-remote" && (
             <ErrorBoundary label="Happy 远程会话">
               <div style={{ width: rightPanelWidth, borderLeft: "1px solid var(--border-dim)" }}>
-                <HappyRemotePanel />
+                <HappyRemotePanel projectPath={project.path} />
               </div>
             </ErrorBoundary>
           )}
