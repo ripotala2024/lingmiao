@@ -242,14 +242,26 @@ fn read_local_session_keys() -> HashMap<String, String> {
     map
 }
 
-/// serverUrl：从登录 shell 环境查 `HAPPY_SERVER_URL`，缺省回退官方地址。
+/// 取值优先级：settings 非空 → shell env 非空 → 默认。纯函数便于单测。
+fn pick_server_url(settings_url: &str, env_url: &str) -> String {
+    if !settings_url.trim().is_empty() {
+        return settings_url.trim().to_string();
+    }
+    if !env_url.trim().is_empty() {
+        return env_url.trim().to_string();
+    }
+    HAPPY_DEFAULT_SERVER_URL.to_string()
+}
+
+/// serverUrl：settings 优先于 shell 环境，最后回退官方地址。
 fn resolve_server_url() -> String {
-    crate::platform::login_shell_env()
+    let settings_url = crate::app_settings::load_settings_internal().happy_server_url;
+    let env_url = crate::platform::login_shell_env()
         .iter()
         .find(|(k, _)| k == "HAPPY_SERVER_URL")
         .map(|(_, v)| v.clone())
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| HAPPY_DEFAULT_SERVER_URL.to_string())
+        .unwrap_or_default();
+    pick_server_url(&settings_url, &env_url)
 }
 
 /// backend `GET /v1/sessions` 返回的单条原始会话（metadata 为加密 b64）。
@@ -507,5 +519,12 @@ mod tests {
         let meta = br#"{"path":"/p","machineId":"m1"}"#;
         let s = build_session("sid", meta, "m1").expect("应组装");
         assert!(s.title.is_none());
+    }
+
+    #[test]
+    fn server_url_prefers_settings_then_env_then_default() {
+        assert_eq!(pick_server_url("https://s", "https://e"), "https://s");
+        assert_eq!(pick_server_url("", "https://e"), "https://e");
+        assert_eq!(pick_server_url("", ""), HAPPY_DEFAULT_SERVER_URL);
     }
 }
