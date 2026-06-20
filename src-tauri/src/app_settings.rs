@@ -319,7 +319,20 @@ fn resolve_agent_launch_spec_from_path(agent: &str, path: &str) -> AgentLaunchSp
 }
 
 fn get_agent_launch_spec_from_settings(settings: &AppSettings, agent: &str) -> AgentLaunchSpec {
-    resolve_agent_launch_spec_from_path(agent, &get_agent_configured_path(settings, agent))
+    let mut spec =
+        resolve_agent_launch_spec_from_path(agent, &get_agent_configured_path(settings, agent));
+    if agent == "happy" {
+        // 非空 URL 才注入，避免覆盖进程已有的环境变量默认值
+        if !settings.happy_server_url.is_empty() {
+            spec.extra_env
+                .push(("HAPPY_SERVER_URL".to_string(), settings.happy_server_url.clone()));
+        }
+        if !settings.happy_webapp_url.is_empty() {
+            spec.extra_env
+                .push(("HAPPY_WEBAPP_URL".to_string(), settings.happy_webapp_url.clone()));
+        }
+    }
+    spec
 }
 
 fn normalize_settings(settings: AppSettings) -> AppSettings {
@@ -621,5 +634,21 @@ mod tests {
         let n = normalize_settings(s);
         assert_eq!(n.happy_server_url, "https://my.server");
         assert_eq!(n.happy_webapp_url, ""); // 纯空白 → 空串
+    }
+
+    #[test]
+    fn happy_launch_spec_injects_nonempty_urls() {
+        let s = AppSettings {
+            happy_server_url: "https://srv".to_string(),
+            happy_webapp_url: "".to_string(),
+            ..AppSettings::default()
+        };
+        let spec = get_agent_launch_spec_from_settings(&s, "happy");
+        assert!(spec
+            .extra_env
+            .iter()
+            .any(|(k, v)| k == "HAPPY_SERVER_URL" && v == "https://srv"));
+        // 空串不注入
+        assert!(!spec.extra_env.iter().any(|(k, _)| k == "HAPPY_WEBAPP_URL"));
     }
 }
