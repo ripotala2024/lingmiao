@@ -212,3 +212,42 @@ pub async fn happy_list_all_sessions() -> Result<Vec<HappySession>, String>
   不阻断其余功能。
 - **token 过期**：明确提示重登，不静默失败。
 - **legacy 变体**：实测全 dataKey，本期不实现；命中则跳过并日志。
+
+## 10. Task 1 GATE 实测结论（2026-06-20）
+
+环境：自建服务器 `HAPPY_SERVER_URL=https://happy-api.nexus.lingmiaoai.com`
+（来自用户 `.zshrc`，nezha 经 `platform::login_shell_env()` 可取；happy CLI 逻辑为
+`process.env.HAPPY_SERVER_URL || "https://api.cluster-fluster.com"`，无配置文件回退）。
+`GET /v1/sessions` 带 `Bearer <access.key.token>` → HTTP 200，返回 `{sessions:[…]}`，
+每条含 `id/seq/createdAt/updatedAt/active/activeAt/metadata(密文)/metadataVersion/`
+`agentState(密文)/dataEncryptionKey/lastMessage`。
+
+### 10.1 真标题字段名（修正 §4.2）
+
+标题在解密后 metadata 的 **`summary.text`**（对象，非字符串）：
+`summary: { text: "…", updatedAt: <ms> }`。其余字段确认：`path`/`machineId`/`host`/
+`flavor`/`lifecycleState` 均与 §4.1 一致。
+
+### 10.2 解密可行性（GATE 关键，否决 §2 远程目标）
+
+CLI 解密链：每条 session 的 `dataEncryptionKey = [variant] + box(ephPub32+nonce24+ct)`，
+`decryptBoxBundle` 用 `tweetnacl.box.open(ct, nonce, ephPub, recipientSecretKey)` 解出
+per-session key，再用该 key 做 aes-256-gcm 解 metadata。`recipientSecretKey` 来自
+`deriveContentKeyPair(credentials.secret)`，**仅 legacy 凭据有 `secret`**。
+
+本机 access.key 是 **dataKey 型**：`{encryption:{publicKey, machineKey}, token}`，
+**无 `secret` → 无 contentKeyPair → 无法解任何会话的 box**。实测确认：
+- 用 `machineKey` 解 box → `CryptoError`（连本机会话的 box 也解不开）。
+- `scalarmult_base(machineKey) != publicKey`，machineKey 不是 box 私钥。
+
+**结论：**
+- **本机会话**（在 `~/.happy/sessions.json`，实测 21/100 条）：sessions.json 缓存
+  明文 `encryptionKey`（32B，每会话不同）→ aes-256-gcm 直接解 metadata，**可拿真标题** ✅。
+- **远程会话**（不在本机 sessions.json，实测 79/100 条）：metadata/agentState 全密文，
+  box 解不开 → **拿不到标题/项目路径/机器信息，对 nezha 是黑盒** ❌。
+
+### 10.3 对设计的影响
+
+§2 目标「远程机器 TAB + 远程真标题 + 远程 resume」**在 dataKey 凭据下不可实现**
+（远程会话信息无法解密）。需用户决策方案走向（见交接）。本机会话侧的真标题/项目过滤
+/stop 仍完全可行。
