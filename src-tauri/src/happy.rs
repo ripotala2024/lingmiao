@@ -355,34 +355,29 @@ pub async fn happy_list_local_sessions() -> Result<Vec<HappySession>, String> {
         .collect();
 
     let mut out = Vec::new();
-    for raw in body.sessions {
-        // 仅处理本机有明文 key 的会话（远程会话无 key，跳过）。
-        let key_b64 = match keys.get(&raw.id) {
-            Some(k) => k,
-            None => continue,
-        };
-        let metadata = match &raw.metadata {
-            Some(m) => m,
-            None => continue,
-        };
-        let bundle = match STANDARD.decode(metadata) {
-            Ok(b) => b,
-            Err(_) => continue,
-        };
-        let key = match STANDARD.decode(key_b64) {
-            Ok(k) => k,
-            Err(_) => continue,
-        };
-        let plaintext = match decrypt_aes_gcm(&bundle, &key) {
-            Some(p) => p,
-            None => continue, // 单条解密失败跳过，不整体失败。
-        };
-        if let Some(mut sess) = build_session(&raw.id, &plaintext, &machine_id) {
-            sess.active = active_ids.contains(&sess.id);
+    for raw in &body.sessions {
+        if let Some(sess) = decrypt_session(raw, &keys, &machine_id, &active_ids) {
             out.push(sess);
         }
     }
     Ok(out)
+}
+
+/// 解密单条会话：仅当本机有明文 key 时处理；任一步失败返回 None（跳过该条，不整体失败）。
+fn decrypt_session(
+    raw: &RawSession,
+    keys: &HashMap<String, String>,
+    machine_id: &str,
+    active_ids: &HashSet<String>,
+) -> Option<HappySession> {
+    let key_b64 = keys.get(&raw.id)?;
+    let metadata = raw.metadata.as_ref()?;
+    let bundle = STANDARD.decode(metadata).ok()?;
+    let key = STANDARD.decode(key_b64).ok()?;
+    let plaintext = decrypt_aes_gcm(&bundle, &key)?;
+    let mut sess = build_session(&raw.id, &plaintext, machine_id)?;
+    sess.active = active_ids.contains(&sess.id);
+    Some(sess)
 }
 
 #[cfg(test)]
