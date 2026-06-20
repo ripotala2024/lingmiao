@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CheckCircle2, XCircle, RefreshCw } from "lucide-react";
 import { useI18n } from "../../i18n";
@@ -24,6 +24,8 @@ export function HappyPanel() {
   const [webappUrl, setWebappUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const refresh = useCallback(async () => {
     const [avail, status, port, settings] = await Promise.allSettled([
@@ -48,34 +50,47 @@ export function HappyPanel() {
     refresh();
   }, [refresh]);
 
+  useEffect(
+    () => () => {
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+    },
+    [],
+  );
+
   const triggerLogin = (force: boolean) => {
     window.dispatchEvent(new CustomEvent(OPEN_HAPPY_LOGIN_EVENT, { detail: { force } }));
   };
 
   const logout = useCallback(async () => {
     if (!window.confirm(t("appSettings.happy.logoutConfirm"))) return;
+    setError("");
     setBusy(true);
     try {
       await invoke("happy_auth_logout");
       await refresh();
+    } catch (e) {
+      setError(String(e));
     } finally {
       setBusy(false);
     }
   }, [refresh, t]);
 
   const startDaemon = useCallback(async () => {
+    setError("");
     setBusy(true);
     try {
       const port = await invoke<number>("happy_daemon_ensure");
       setDaemonPort(port);
-    } catch {
+    } catch (e) {
       setDaemonPort(null);
+      setError(String(e));
     } finally {
       setBusy(false);
     }
   }, []);
 
   const save = useCallback(async () => {
+    setError("");
     setBusy(true);
     try {
       const current = await invoke<AppSettings>("load_app_settings");
@@ -83,7 +98,10 @@ export function HappyPanel() {
         settings: { ...current, happy_server_url: serverUrl.trim(), happy_webapp_url: webappUrl.trim() },
       });
       setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = setTimeout(() => setSaved(false), 2000);
+    } catch (e) {
+      setError(String(e));
     } finally {
       setBusy(false);
     }
@@ -179,8 +197,11 @@ export function HappyPanel() {
 
       <div style={s.hooksPanelCard}>
         <div style={s.happyEnvRow}>
-          <label style={s.happyEnvLabel}>{t("appSettings.happy.serverUrl")}</label>
+          <label style={s.happyEnvLabel} htmlFor="happy-server-url">
+            {t("appSettings.happy.serverUrl")}
+          </label>
           <input
+            id="happy-server-url"
             style={s.happyEnvInput}
             value={serverUrl}
             placeholder={t("appSettings.happy.urlPlaceholder")}
@@ -188,8 +209,11 @@ export function HappyPanel() {
           />
         </div>
         <div style={s.happyEnvRow}>
-          <label style={s.happyEnvLabel}>{t("appSettings.happy.webappUrl")}</label>
+          <label style={s.happyEnvLabel} htmlFor="happy-webapp-url">
+            {t("appSettings.happy.webappUrl")}
+          </label>
           <input
+            id="happy-webapp-url"
             style={s.happyEnvInput}
             value={webappUrl}
             placeholder={t("appSettings.happy.urlPlaceholder")}
@@ -207,6 +231,7 @@ export function HappyPanel() {
           {saved ? <span style={s.happySavedHint}>{t("appSettings.happy.saved")}</span> : null}
         </div>
       </div>
+      {error ? <div style={s.hooksPanelErrorRow}>{error}</div> : null}
     </div>
   );
 }

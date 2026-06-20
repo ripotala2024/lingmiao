@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { HappyPanel } from "../components/app-settings/HappyPanel";
+import { OPEN_HAPPY_LOGIN_EVENT } from "../components/app-settings/types";
 
 const invokeMock = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invokeMock(...a) }));
@@ -61,12 +62,12 @@ describe("HappyPanel", () => {
   it("登录按钮派发 OPEN_HAPPY_LOGIN_EVENT", async () => {
     wireInvoke({ available: true, loggedIn: false });
     const spy = vi.fn();
-    window.addEventListener("lingmiao:open-happy-login", spy);
+    window.addEventListener(OPEN_HAPPY_LOGIN_EVENT, spy);
     render(<HappyPanel />);
     await waitFor(() => expect(screen.getByText(/appSettings\.happy\.login/)).toBeTruthy());
     fireEvent.click(screen.getByText(/appSettings\.happy\.login/).closest("button")!);
     expect(spy).toHaveBeenCalledTimes(1);
-    window.removeEventListener("lingmiao:open-happy-login", spy);
+    window.removeEventListener(OPEN_HAPPY_LOGIN_EVENT, spy);
   });
 
   it("保存写入两个 URL", async () => {
@@ -82,5 +83,17 @@ describe("HappyPanel", () => {
         }),
       ),
     );
+  });
+
+  it("保存失败时展示错误信息", async () => {
+    wireInvoke({ available: true, loggedIn: true, serverUrl: "https://s" });
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation((cmd: string, ...rest: unknown[]) =>
+      cmd === "save_app_settings" ? Promise.reject("boom") : base(cmd, ...rest),
+    );
+    render(<HappyPanel />);
+    await waitFor(() => expect(screen.getByDisplayValue("https://s")).toBeTruthy());
+    fireEvent.click(screen.getByText(/appSettings\.happy\.save/).closest("button")!);
+    await waitFor(() => expect(screen.getByText(/boom/)).toBeTruthy());
   });
 });
