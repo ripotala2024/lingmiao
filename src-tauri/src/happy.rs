@@ -23,7 +23,7 @@ pub struct DaemonState {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct RemoteSession {
+pub struct DaemonChild {
     #[serde(rename = "startedBy")]
     pub started_by: String,
     #[serde(rename = "happySessionId")]
@@ -134,11 +134,11 @@ async fn daemon_port_or_err() -> Result<u16, String> {
 
 #[derive(Deserialize)]
 struct ListResp {
-    children: Vec<RemoteSession>,
+    children: Vec<DaemonChild>,
 }
 
 /// 取本机 daemon `/list` 的活进程子会话；daemon 不可用或出错时返回空 Vec（不报错）。
-async fn fetch_daemon_children() -> Vec<RemoteSession> {
+async fn fetch_daemon_children() -> Vec<DaemonChild> {
     let port = match daemon_port_or_err().await {
         Ok(p) => p,
         Err(_) => return Vec::new(),
@@ -161,7 +161,7 @@ async fn fetch_daemon_children() -> Vec<RemoteSession> {
 }
 
 #[tauri::command]
-pub async fn happy_stop_remote_session(session_id: String) -> Result<bool, String> {
+pub async fn happy_stop_session(session_id: String) -> Result<bool, String> {
     let port = daemon_port_or_err().await?;
     let url = format!("http://127.0.0.1:{}/stop-session", port);
     let resp = reqwest::Client::new()

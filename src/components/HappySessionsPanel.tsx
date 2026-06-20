@@ -5,12 +5,12 @@ import { useI18n } from "../i18n";
 import { panels } from "../styles/panels";
 import { HappySessionRow, type HappySession } from "./HappySessionRow";
 
-interface HappyRemotePanelProps {
+interface HappySessionsPanelProps {
   // 当前项目绝对路径，用于「仅本项目」过滤
   projectPath: string;
 }
 
-export function HappyRemotePanel({ projectPath }: HappyRemotePanelProps) {
+export function HappySessionsPanel({ projectPath }: HappySessionsPanelProps) {
   const { t } = useI18n();
   const [sessions, setSessions] = useState<HappySession[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +45,7 @@ export function HappyRemotePanel({ projectPath }: HappyRemotePanelProps) {
   const stop = useCallback(
     async (id: string) => {
       try {
-        await invoke("happy_stop_remote_session", { sessionId: id });
+        await invoke("happy_stop_session", { sessionId: id });
         await refresh();
       } catch (e) {
         setError(String(e));
@@ -63,21 +63,21 @@ export function HappyRemotePanel({ projectPath }: HappyRemotePanelProps) {
   // 已知错误码 → 对应提示；其它错误 → 原文（刷新按钮即重试入口）
   const errorMessage = useMemo(() => {
     if (!error) return null;
-    if (error.includes("HAPPY_NOT_LOGGED_IN")) return t("happyRemote.notLoggedIn");
-    if (error.includes("HAPPY_AUTH_EXPIRED")) return t("happyRemote.authExpired");
+    if (error.includes("HAPPY_NOT_LOGGED_IN")) return t("happySessions.notLoggedIn");
+    if (error.includes("HAPPY_AUTH_EXPIRED")) return t("happySessions.authExpired");
     return error;
   }, [error, t]);
 
   return (
     <div style={panels.happyPanel}>
       <div style={panels.happyHeader}>
-        <span style={panels.happyHeaderTitle}>{t("toolbar.happyRemote")}</span>
+        <span style={panels.happyHeaderTitle}>{t("toolbar.happySessions")}</span>
         <button
           onClick={() => setProjectOnly((v) => !v)}
           style={panels.happyScopeToggle}
-          title={t(projectOnly ? "happyRemote.scopeProject" : "happyRemote.scopeAll")}
+          title={t(projectOnly ? "happySessions.scopeProject" : "happySessions.scopeAll")}
         >
-          {t(projectOnly ? "happyRemote.scopeProject" : "happyRemote.scopeAll")}
+          {t(projectOnly ? "happySessions.scopeProject" : "happySessions.scopeAll")}
         </button>
         <button onClick={refresh} disabled={loading} title={t("common.refresh")} style={panels.happyIconButton}>
           <RefreshCw size={14} />
@@ -87,7 +87,7 @@ export function HappyRemotePanel({ projectPath }: HappyRemotePanelProps) {
         {loading && <div style={panels.happyHint}>{t("common.loading")}</div>}
         {!loading && errorMessage && <div style={panels.happyError}>{errorMessage}</div>}
         {!loading && !error && visible.length === 0 && (
-          <div style={panels.happyHint}>{t(projectOnly ? "happyRemote.empty" : "happyRemote.emptyAll")}</div>
+          <div style={panels.happyHint}>{t(projectOnly ? "happySessions.empty" : "happySessions.emptyAll")}</div>
         )}
         {!loading &&
           !error &&
@@ -96,7 +96,7 @@ export function HappyRemotePanel({ projectPath }: HappyRemotePanelProps) {
               key={s.id}
               session={s}
               showProject={!projectOnly}
-              stopLabel={t("happyRemote.stop")}
+              stopLabel={t("happySessions.stop")}
               onStop={stop}
             />
           ))}
