@@ -1076,6 +1076,34 @@ export const panels = {
   },
   hooksPanelBtnDisabled: { opacity: 0.5, cursor: "not-allowed" as const },
 
+  // Happy 面板 env 输入行
+  happyEnvRow: {
+    display: "flex",
+    flexDirection: "column" as const,
+    gap: 4,
+    marginTop: 8,
+  },
+  happyEnvLabel: {
+    fontSize: 11,
+    fontWeight: 600,
+    color: "var(--text-secondary)",
+    fontFamily: "var(--font-mono, monospace)",
+  },
+  happyEnvInput: {
+    padding: "6px 8px",
+    fontSize: 12,
+    border: "1px solid var(--border)",
+    borderRadius: 4,
+    background: "var(--bg-input, var(--bg-secondary))",
+    color: "var(--text-primary)",
+    outline: "none",
+  },
+  happySavedHint: {
+    fontSize: 11,
+    color: "var(--accent-success, #2ea043)",
+    marginLeft: 8,
+  },
+
   // 感谢页（ThanksPanel）
   thanksBody: {
     flex: 1,
