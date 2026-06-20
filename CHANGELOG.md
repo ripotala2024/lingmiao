@@ -1,5 +1,7 @@
 # Changelog
 
+- feat(global-rules): 启动时后台自动同步全局 AI 工具规则——从 aib 插件 `aib-base-rules/SKILL.md` 读正文（剥 frontmatter），全量覆盖写 `~/.claude/CLAUDE.md`、`~/.gemini/GEMINI.md`、`~/.codex/AGENTS.md`，并删废弃目录 `~/.claude/rules/`；同时维护 `~/.claude/.gitignore`（追加 `.git-credentials`）。
+- feat(gitignore): 打开/切换项目时自动维护项目根 `.gitignore`（增量追加 12 组规则 + `git rm --cached` 移出误追踪文件，幂等）；`.lingmiao/` 仅忽略 attachments 与日志，保留 config.toml 可提交。
 - fix(resume): happy 任务完成后的恢复（resume/reconnect）改为以 claude 身份续接（`claude --resume`），修复此前 `happy resume` 重开新会话、完成后回放显示不出内容的问题；happy 未发现 claude 会话时恢复按钮置灰。
 - feat(config-upload): 新增配置加密上传开发者工具（cargo bin config_upload + configs/upload.sh），复用 common_config 加密逻辑（随机 IV），替代 dev-helper TS 脚本。
 - feat(init): 新增 ripgrep (rg) 预装初始化步骤（包管理器优先 + 官方二进制兜底，写入用户 PATH）。

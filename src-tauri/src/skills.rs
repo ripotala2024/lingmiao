@@ -1143,50 +1143,55 @@ fn version_from_install_path(p: &str) -> String {
         .to_string()
 }
 
+/// 智能定位 aib 插件缓存下的 skills 目录（同步、阻塞）。
+/// 优先 installed_plugins.json 记录的 installPath，兜底扫 cache/lingmiaoai/aib/* 取最新版本。
+/// 供 `detect_aib_skills_path` 命令与 `global_rules` 模块复用。
+pub(crate) fn resolve_aib_skills_dir() -> Result<DetectedSkillsPath, String> {
+    let home = crate::platform::home_dir().ok_or("找不到用户目录")?;
+    let plugins_dir = home.join(".claude").join("plugins");
+
+    // 1. installed_plugins.json
+    let installed = plugins_dir.join("installed_plugins.json");
+    if let Ok(raw) = std::fs::read_to_string(&installed) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(ip) = parse_aib_install_path(&v) {
+                let skills = Path::new(&ip).join("skills");
+                return Ok(DetectedSkillsPath {
+                    plugin_version: version_from_install_path(&ip),
+                    exists: skills.is_dir(),
+                    path: skills.to_string_lossy().into_owned(),
+                    source: "installed_plugins.json".into(),
+                });
+            }
+        }
+    }
+
+    // 2. 兜底：cache/lingmiaoai/aib/<version>/skills，按目录名降序取最新存在者
+    let aib_cache = plugins_dir.join("cache").join("lingmiaoai").join("aib");
+    let mut versions: Vec<String> = std::fs::read_dir(&aib_cache)
+        .map_err(|_| "未找到 aib 插件缓存目录".to_string())?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().join("skills").is_dir())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    versions.sort();
+    let latest = versions.pop().ok_or("aib 缓存下无含 skills 的版本目录")?;
+    let skills = aib_cache.join(&latest).join("skills");
+    Ok(DetectedSkillsPath {
+        path: skills.to_string_lossy().into_owned(),
+        plugin_version: latest,
+        exists: true,
+        source: "fallback-latest".into(),
+    })
+}
+
 /// 智能定位 aib 插件缓存下的 skills 目录。
 /// 优先 installed_plugins.json 记录的 installPath，兜底扫 cache/lingmiaoai/aib/* 取最新版本。
 #[tauri::command]
 pub async fn detect_aib_skills_path() -> Result<DetectedSkillsPath, String> {
-    tokio::task::spawn_blocking(|| {
-        let home = crate::platform::home_dir().ok_or("找不到用户目录")?;
-        let plugins_dir = home.join(".claude").join("plugins");
-
-        // 1. installed_plugins.json
-        let installed = plugins_dir.join("installed_plugins.json");
-        if let Ok(raw) = std::fs::read_to_string(&installed) {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
-                if let Some(ip) = parse_aib_install_path(&v) {
-                    let skills = Path::new(&ip).join("skills");
-                    return Ok(DetectedSkillsPath {
-                        plugin_version: version_from_install_path(&ip),
-                        exists: skills.is_dir(),
-                        path: skills.to_string_lossy().into_owned(),
-                        source: "installed_plugins.json".into(),
-                    });
-                }
-            }
-        }
-
-        // 2. 兜底：cache/lingmiaoai/aib/<version>/skills，按目录名降序取最新存在者
-        let aib_cache = plugins_dir.join("cache").join("lingmiaoai").join("aib");
-        let mut versions: Vec<String> = std::fs::read_dir(&aib_cache)
-            .map_err(|_| "未找到 aib 插件缓存目录".to_string())?
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().join("skills").is_dir())
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect();
-        versions.sort();
-        let latest = versions.pop().ok_or("aib 缓存下无含 skills 的版本目录")?;
-        let skills = aib_cache.join(&latest).join("skills");
-        Ok(DetectedSkillsPath {
-            path: skills.to_string_lossy().into_owned(),
-            plugin_version: latest,
-            exists: true,
-            source: "fallback-latest".into(),
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(resolve_aib_skills_dir)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

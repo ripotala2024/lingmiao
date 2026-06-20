@@ -29,6 +29,7 @@ mod storage;
 mod subprocess;
 mod usage;
 mod lingmiao_init;
+mod global_rules;
 
 use session::{ClaudeSessionInfo, CodexSessionInfo};
 
@@ -122,6 +123,16 @@ pub fn run() {
             // 结果写入缓存,供 run_task/resume_task 的 hook 信任检查零阻塞读取。
             std::thread::spawn(|| {
                 crate::hooks::cache_status(crate::hooks::ensure_installed());
+            });
+            // 启动后台同步全局规则文件(CLAUDE.md/GEMINI.md/AGENTS.md)与 ~/.claude/.gitignore
+            // (失败不阻塞启动,仅记录)
+            std::thread::spawn(|| {
+                if let Err(e) = crate::global_rules::sync_global_rules() {
+                    eprintln!("[global_rules] 同步全局规则失败: {e}");
+                }
+                if let Err(e) = crate::global_rules::sync_claude_gitignore() {
+                    eprintln!("[global_rules] 同步 ~/.claude/.gitignore 失败: {e}");
+                }
             });
             // 启动 hook 事件文件 watcher
             crate::event_watcher::start(app.handle().clone());
@@ -274,6 +285,7 @@ pub fn run() {
             lingmiao_apply::apply_lingmiao_codex_config,
             dev_tools::ensure_acemcp_running,
             dev_tools::ensure_claude_mem_running,
+            global_rules::sync_project_gitignore,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
