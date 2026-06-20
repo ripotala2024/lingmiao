@@ -18,6 +18,8 @@ interface HappySessionRowProps {
   // 「全部」模式下副标题需前缀项目名
   showProject: boolean;
   stopLabel: string;
+  // 派生状态文案：运行中 / 已归档 / 已停止
+  statusText: string;
   onStop: (id: string) => void;
 }
 
@@ -28,14 +30,21 @@ function basename(p: string): string {
   return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
 }
 
-function HappySessionRowImpl({ session, showProject, stopLabel, onStop }: HappySessionRowProps) {
+function HappySessionRowImpl({
+  session,
+  showProject,
+  stopLabel,
+  statusText,
+  onStop,
+}: HappySessionRowProps) {
   const projectName = basename(session.project_path);
   // 主标题：真标题优先，缺失回退「项目名 · 短id」
   const title = session.title ?? `${projectName} · ${session.id.slice(0, 6)}`;
   const flavorPart = session.flavor ? `${session.flavor} · ` : "";
+  // 状态用派生文案（基于 active），不直接信 lifecycle_state——进程异常退出时它会卡在 running
   const sub = showProject
-    ? `${projectName} · ${flavorPart}${session.lifecycle_state}`
-    : `${flavorPart}${session.lifecycle_state}`;
+    ? `${projectName} · ${flavorPart}${statusText}`
+    : `${flavorPart}${statusText}`;
 
   return (
     <div style={panels.happyRow}>

@@ -10,6 +10,14 @@ interface HappySessionsPanelProps {
   projectPath: string;
 }
 
+// 派生运行状态：以 active（daemon 实时活进程）为准，不信 lifecycle_state——
+// 进程异常退出时 backend 的 lifecycleState 会卡在 running，造成僵尸会话显示运行中。
+function statusKey(session: HappySession): string {
+  if (session.active) return "happySessions.statusRunning";
+  if (session.lifecycle_state === "archived") return "happySessions.statusArchived";
+  return "happySessions.statusStopped";
+}
+
 export function HappySessionsPanel({ projectPath }: HappySessionsPanelProps) {
   const { t } = useI18n();
   const [sessions, setSessions] = useState<HappySession[] | null>(null);
@@ -97,6 +105,7 @@ export function HappySessionsPanel({ projectPath }: HappySessionsPanelProps) {
               session={s}
               showProject={!projectOnly}
               stopLabel={t("happySessions.stop")}
+              statusText={t(statusKey(s))}
               onStop={stop}
             />
           ))}

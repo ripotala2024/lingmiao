@@ -77,6 +77,25 @@ describe("HappySessionsPanel", () => {
     expect(screen.queryByTitle("happySessions.stop")).toBeNull();
   });
 
+  it("状态由 active 派生，而非信 lifecycle_state", async () => {
+    mockList([
+      // 真活：active=true → 运行中
+      makeSession({ id: "live1", title: "真活会话", active: true, lifecycle_state: "running" }),
+      // 僵尸：lifecycle 卡在 running 但进程已死 → 已停止，绝不显示 running
+      makeSession({ id: "zombie1", title: "僵尸会话", active: false, lifecycle_state: "running" }),
+      // 归档：active=false 且 archived → 已归档
+      makeSession({ id: "arch1", title: "归档会话", active: false, lifecycle_state: "archived" }),
+    ]);
+    render(<HappySessionsPanel projectPath={PROJECT} />);
+    await waitFor(() => expect(screen.getByText("真活会话")).toBeTruthy());
+    // 三种派生状态各出现一次
+    expect(screen.getByText(/happySessions\.statusRunning/)).toBeTruthy();
+    expect(screen.getByText(/happySessions\.statusStopped/)).toBeTruthy();
+    expect(screen.getByText(/happySessions\.statusArchived/)).toBeTruthy();
+    // 僵尸会话不得出现原始 "running" 文本
+    expect(screen.queryByText(/· running$/)).toBeNull();
+  });
+
   it("HAPPY_NOT_LOGGED_IN → 登录提示", async () => {
     invokeMock.mockImplementation((cmd: string) => {
       if (cmd === "happy_list_local_sessions") return Promise.reject("HAPPY_NOT_LOGGED_IN");
