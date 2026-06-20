@@ -187,6 +187,80 @@ pub struct HappySession {
     pub lifecycle_state: String,
 }
 
+#[derive(Debug, Serialize, PartialEq)]
+pub struct HappyAuthStatus {
+    pub logged_in: bool,
+    pub machine_id: Option<String>,
+    pub host: Option<String>,
+}
+
+/// 解析 `happy auth status` 输出：含 "Machine ID:" 即已登录，容错抽取字段。
+fn parse_auth_status(output: &str) -> HappyAuthStatus {
+    let field = |label: &str| -> Option<String> {
+        output.lines().find_map(|line| {
+            line.trim()
+                .strip_prefix(label)
+                .map(|rest| rest.trim().to_string())
+                .filter(|v| !v.is_empty())
+        })
+    };
+    let machine_id = field("Machine ID:");
+    HappyAuthStatus {
+        logged_in: machine_id.is_some(),
+        host: field("Host:"),
+        machine_id,
+    }
+}
+
+#[tauri::command]
+pub async fn happy_auth_status() -> Result<HappyAuthStatus, String> {
+    tokio::task::spawn_blocking(|| {
+        let happy = crate::platform::detect_path("happy");
+        if happy.is_empty() {
+            return HappyAuthStatus { logged_in: false, machine_id: None, host: None };
+        }
+        let out = std::process::Command::new(&happy)
+            .args(["auth", "status"])
+            .env("PATH", crate::platform::login_shell_path())
+            .output();
+        match out {
+            Ok(o) => {
+                let text = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&o.stdout),
+                    String::from_utf8_lossy(&o.stderr)
+                );
+                parse_auth_status(&text)
+            }
+            Err(_) => HappyAuthStatus { logged_in: false, machine_id: None, host: None },
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn happy_auth_logout() -> Result<(), String> {
+    tokio::task::spawn_blocking(|| {
+        let happy = crate::platform::detect_path("happy");
+        if happy.is_empty() {
+            return Err("happy 未安装".to_string());
+        }
+        let status = std::process::Command::new(&happy)
+            .args(["auth", "logout"])
+            .env("PATH", crate::platform::login_shell_path())
+            .status()
+            .map_err(|e| e.to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("happy auth logout 失败".to_string())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// aes-256-gcm 解密 happy 的 metadata bundle。
 /// 约定：`bundle[0]==0` 前缀，`nonce=bundle[1..13]`（12B），`bundle[13..]` 为 `ciphertext||authTag`。
 /// 任一校验失败（长度/前缀/key 非 32B/解密失败）返回 None。
@@ -242,14 +316,26 @@ fn read_local_session_keys() -> HashMap<String, String> {
     map
 }
 
-/// serverUrl：从登录 shell 环境查 `HAPPY_SERVER_URL`，缺省回退官方地址。
+/// 取值优先级：settings 非空 → shell env 非空 → 默认。纯函数便于单测。
+fn pick_server_url(settings_url: &str, env_url: &str) -> String {
+    if !settings_url.trim().is_empty() {
+        return settings_url.trim().to_string();
+    }
+    if !env_url.trim().is_empty() {
+        return env_url.trim().to_string();
+    }
+    HAPPY_DEFAULT_SERVER_URL.to_string()
+}
+
+/// serverUrl：settings 优先于 shell 环境，最后回退官方地址。
 fn resolve_server_url() -> String {
-    crate::platform::login_shell_env()
+    let settings_url = crate::app_settings::load_settings_internal().happy_server_url;
+    let env_url = crate::platform::login_shell_env()
         .iter()
         .find(|(k, _)| k == "HAPPY_SERVER_URL")
         .map(|(_, v)| v.clone())
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| HAPPY_DEFAULT_SERVER_URL.to_string())
+        .unwrap_or_default();
+    pick_server_url(&settings_url, &env_url)
 }
 
 /// backend `GET /v1/sessions` 返回的单条原始会话（metadata 为加密 b64）。
@@ -507,5 +593,28 @@ mod tests {
         let meta = br#"{"path":"/p","machineId":"m1"}"#;
         let s = build_session("sid", meta, "m1").expect("应组装");
         assert!(s.title.is_none());
+    }
+
+    #[test]
+    fn server_url_prefers_settings_then_env_then_default() {
+        assert_eq!(pick_server_url("https://s", "https://e"), "https://s");
+        assert_eq!(pick_server_url("", "https://e"), "https://e");
+        assert_eq!(pick_server_url("", ""), HAPPY_DEFAULT_SERVER_URL);
+    }
+
+    #[test]
+    fn parse_auth_status_logged_in() {
+        let out = "✓ Already authenticated\n  Machine ID: mid-123\n  Host: my-host.local\n";
+        let s = parse_auth_status(out);
+        assert!(s.logged_in);
+        assert_eq!(s.machine_id.as_deref(), Some("mid-123"));
+        assert_eq!(s.host.as_deref(), Some("my-host.local"));
+    }
+
+    #[test]
+    fn parse_auth_status_logged_out() {
+        let s = parse_auth_status("Not authenticated. Run 'happy auth login'.\n");
+        assert!(!s.logged_in);
+        assert!(s.machine_id.is_none());
     }
 }

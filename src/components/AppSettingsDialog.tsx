@@ -19,6 +19,7 @@ import { useI18n } from "../i18n";
 import s from "../styles";
 import claudeLogo from "../assets/claude.svg";
 import chatgptLogo from "../assets/chatgpt.svg";
+import happyLogo from "../assets/happy.svg";
 import { AboutPanel } from "./app-settings/AboutPanel";
 import { AgentConfigPanel } from "./app-settings/AgentConfigPanel";
 import { GeneralPanel } from "./app-settings/GeneralPanel";
@@ -26,6 +27,7 @@ import { ShortcutsPanel } from "./app-settings/ShortcutsPanel";
 import { ThemePanel } from "./app-settings/ThemePanel";
 import { FontPanel } from "./app-settings/FontPanel";
 import { HooksPanel } from "./app-settings/HooksPanel";
+import { HappyPanel } from "./app-settings/HappyPanel";
 import { SkillsPanel } from "./app-settings/SkillsPanel";
 import { LingmiaoInitPanel } from "./app-settings/LingmiaoInitPanel";
 import { LingmiaoMarketplacePanel } from "./app-settings/LingmiaoMarketplacePanel";
@@ -55,6 +57,7 @@ const NAV_ITEMS: AppSettingsNavItem[] = [
     filePath: getAgentSettingsFilePath("codex"),
     lang: "toml",
   },
+  { key: "happy", labelKey: "appSettings.happy", section: "agents", logo: happyLogo },
   { key: "lingmiao-settings", labelKey: "appSettings.lingmiao.settings", section: "lingmiao", icon: KeyRound },
   { key: "skills", labelKey: "appSettings.lingmiao.skills", section: "lingmiao", icon: Blocks },
   { key: "lingmiao-init", labelKey: "appSettings.lingmiao.init", section: "lingmiao", icon: Boxes },
@@ -224,6 +227,8 @@ export function AppSettingsDialog({
             <ShortcutsPanel key="shortcuts" />
           ) : activeNav === "hooks" ? (
             <HooksPanel key="hooks" />
+          ) : activeNav === "happy" ? (
+            <HappyPanel key="happy" />
           ) : activeNav === "skills" ? (
             <SkillsPanel key="skills" />
           ) : activeNav === "lingmiao-init" ? (

@@ -78,7 +78,7 @@ App
 |--------|---------------|
 | `pty.rs` | 任务和 Shell 的 PTY 创建/读写（`run_task`、`resume_task`、`cancel_task`、`send_input`、`resize_pty`、`open_shell`、`kill_shell`） |
 | `session.rs` | Claude & Codex & Happy 的会话文件监听；终端输出兜底提取；`read_session_messages` |
-| `happy.rs` | happy daemon 本地 HTTP 只读代理（`happy_available`、`happy_daemon_status`、`happy_daemon_ensure`、`happy_list_remote_sessions`、`happy_stop_remote_session`） |
+| `happy.rs` | happy daemon 本地 HTTP 只读代理（`happy_available`、`happy_daemon_status`、`happy_daemon_ensure`、`happy_list_remote_sessions`、`happy_stop_remote_session`）；登录态查询/登出（`happy_auth_status`、`happy_auth_logout`） |
 | `storage.rs` | 基于文件的持久化（`load_projects`、`save_projects`、`load_project_tasks`、`save_project_tasks`） |
 | `fs.rs` | 文件系统命令（`read_dir_entries`、`read_file_content`、`read_image_preview`、`write_file_content`、`list_project_files`） |
 | `git.rs` | 完整 Git 集成：状态、分支、日志、差异、暂存/取消暂存、提交、推送、拉取、`generate_commit_message` |
@@ -102,6 +102,7 @@ happy 包装 claude（透传所有 claude flag）。本地任务直 spawn `happy
 - 会话发现：解析 `~/.happy/logs/*.log` 的 SessionStart hook 行（不走 hook 注入/`/status`，happy 会拦截两者）。比较 cwd 时两边都做 `canonicalize` 归一化（macOS `/tmp`→`/private/tmp`）。
 - resume：`happy resume <happySessionId>`（happy 自己的 cuid，非 hook 行里的 claude session uuid）。会话回放仍用 hook 行的 `transcript_path`（claude 的 `.jsonl`）。
 - 远程会话：`happy.rs` 经本机 happy daemon HTTP（`~/.happy/daemon.state.json` 的 `httpPort`，端点全为 POST）提供只读列表 + stop（`HappyRemotePanel`）。
+- 设置面板：设置对话框 agents 分区新增 Happy 面板（`HappyPanel`），含四卡片——安装检测、登录态（`happy_auth_status`/登录复用内嵌 shell 跑 `happy auth login`/`happy_auth_logout`）、daemon 状态与启动、`HAPPY_SERVER_URL`/`HAPPY_WEBAPP_URL` 环境变量配置（存于 `AppSettings`，同时影响 happy 子进程与列会话 backend）。
 
 ---
 

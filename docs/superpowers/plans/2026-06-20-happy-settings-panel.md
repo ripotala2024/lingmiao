@@ -1062,26 +1062,29 @@ git commit -m "feat(happy): 登录复用内嵌 shell 并自动关设置弹窗"
 **Files:**
 - Modify: `AGENTS.md`（happy 模块说明补充设置面板，可选）
 
-- [ ] **Step 1: 后端全量测试**
+- [x] **Step 1: 后端全量测试**
 
 Run: `cd src-tauri && cargo +stable test`
 Expected: 全绿，含 Task 1-4 新增用例。
+结果：161 通过（157 lib + 4 config_upload），0 失败。clippy 无 happy 新代码告警。
 
-- [ ] **Step 2: 前端测试 + 构建**
+- [x] **Step 2: 前端测试 + 构建**
 
 Run: `pnpm test && pnpm build`
 Expected: 全绿（含 happy-panel 4 用例），构建成功。
+结果：79 通过（12 文件，含 happy-panel 5 用例），`pnpm build` 成功（仅既有 chunk 体积告警）。
 
-- [ ] **Step 3: lint**
+- [x] **Step 3: lint**
 
 Run: `pnpm lint`
 Expected: 无新增错误。
+结果：0 errors（16 个既有 warning 集中在 encrypt-config.ts，与 happy 无关）。tsc --noEmit 全程零错误。
 
-- [ ] **Step 4: 三端自测（GUI）**
+- [ ] **Step 4: 三端自测（GUI）** — 待人工
 
 `pnpm tauri dev` 验证：安装状态正确；登录态与 `happy auth status` 一致；daemon 启动按钮生效；两个 URL 保存后重开设置仍在；配置 SERVER_URL 后会话面板连对应 backend。
 
-- [ ] **Step 5: 更新 AGENTS.md（可选）**
+- [x] **Step 5: 更新 AGENTS.md**
 
 happy 模块描述补一句：设置面板 agents 分区新增 Happy 面板（安装/登录/daemon/env）。
 

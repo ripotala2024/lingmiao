@@ -106,6 +106,8 @@ export function ShortcutsPanel() {
     claude_long_context_1m: false,
     claude_fable5_enabled: false,
     claude_fable5_mode: "append",
+    happy_server_url: "",
+    happy_webapp_url: "",
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);

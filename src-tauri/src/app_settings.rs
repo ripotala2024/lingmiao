@@ -58,6 +58,10 @@ pub struct AppSettings {
     pub claude_fable5_enabled: bool,
     #[serde(default = "default_fable5_mode")]
     pub claude_fable5_mode: String,
+    #[serde(default)]
+    pub happy_server_url: String,
+    #[serde(default)]
+    pub happy_webapp_url: String,
 }
 
 impl Default for AppSettings {
@@ -70,6 +74,8 @@ impl Default for AppSettings {
             claude_long_context_1m: false,
             claude_fable5_enabled: false,
             claude_fable5_mode: default_fable5_mode(),
+            happy_server_url: String::new(),
+            happy_webapp_url: String::new(),
         }
     }
 }
@@ -313,7 +319,20 @@ fn resolve_agent_launch_spec_from_path(agent: &str, path: &str) -> AgentLaunchSp
 }
 
 fn get_agent_launch_spec_from_settings(settings: &AppSettings, agent: &str) -> AgentLaunchSpec {
-    resolve_agent_launch_spec_from_path(agent, &get_agent_configured_path(settings, agent))
+    let mut spec =
+        resolve_agent_launch_spec_from_path(agent, &get_agent_configured_path(settings, agent));
+    if agent == "happy" {
+        // 非空 URL 才注入，避免覆盖进程已有的环境变量默认值
+        if !settings.happy_server_url.is_empty() {
+            spec.extra_env
+                .push(("HAPPY_SERVER_URL".to_string(), settings.happy_server_url.clone()));
+        }
+        if !settings.happy_webapp_url.is_empty() {
+            spec.extra_env
+                .push(("HAPPY_WEBAPP_URL".to_string(), settings.happy_webapp_url.clone()));
+        }
+    }
+    spec
 }
 
 fn normalize_settings(settings: AppSettings) -> AppSettings {
@@ -329,6 +348,8 @@ fn normalize_settings(settings: AppSettings) -> AppSettings {
         } else {
             default_fable5_mode()
         },
+        happy_server_url: settings.happy_server_url.trim().to_string(),
+        happy_webapp_url: settings.happy_webapp_url.trim().to_string(),
     }
 }
 
@@ -347,6 +368,8 @@ fn load_settings_unlocked() -> AppSettings {
             claude_long_context_1m: false,
             claude_fable5_enabled: false,
             claude_fable5_mode: default_fable5_mode(),
+            happy_server_url: String::new(),
+            happy_webapp_url: String::new(),
         });
         if let Ok(dir) = crate::storage::lingmiao_dir() {
             let _ = fs::create_dir_all(&dir);
@@ -595,4 +618,37 @@ pub async fn get_system_fonts() -> Vec<String> {
     })
     .await
     .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_keeps_happy_urls_trimmed() {
+        let s = AppSettings {
+            happy_server_url: "  https://my.server  ".to_string(),
+            happy_webapp_url: "  ".to_string(),
+            ..AppSettings::default()
+        };
+        let n = normalize_settings(s);
+        assert_eq!(n.happy_server_url, "https://my.server");
+        assert_eq!(n.happy_webapp_url, ""); // 纯空白 → 空串
+    }
+
+    #[test]
+    fn happy_launch_spec_injects_nonempty_urls() {
+        let s = AppSettings {
+            happy_server_url: "https://srv".to_string(),
+            happy_webapp_url: "".to_string(),
+            ..AppSettings::default()
+        };
+        let spec = get_agent_launch_spec_from_settings(&s, "happy");
+        assert!(spec
+            .extra_env
+            .iter()
+            .any(|(k, v)| k == "HAPPY_SERVER_URL" && v == "https://srv"));
+        // 空串不注入
+        assert!(!spec.extra_env.iter().any(|(k, _)| k == "HAPPY_WEBAPP_URL"));
+    }
 }

@@ -13,6 +13,7 @@ export type NavKey =
   | "community"
   | "claude"
   | "codex"
+  | "happy"
   | "lingmiao-settings"
   | "lingmiao-init"
   | "lingmiao-market";
@@ -43,6 +44,8 @@ export interface AppSettings {
   claude_long_context_1m: boolean;
   claude_fable5_enabled: boolean;
   claude_fable5_mode: string;
+  happy_server_url: string;
+  happy_webapp_url: string;
 }
 
 export interface AgentVersions {
@@ -81,3 +84,13 @@ export const OPEN_APP_SETTINGS_EVENT = "lingmiao:open-app-settings";
 export interface SkillHubChangedDetail {
   projects?: unknown;
 }
+
+export interface HappyAuthStatus {
+  logged_in: boolean;
+  machine_id: string | null;
+  host: string | null;
+}
+
+/** HappyPanel 请求开 shell 跑 happy 登录；detail.force 决定是否带 --force。 */
+export const OPEN_HAPPY_LOGIN_EVENT = "lingmiao:open-happy-login";
+
