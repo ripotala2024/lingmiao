@@ -640,6 +640,18 @@ pub(crate) fn is_valid_plugin_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c))
 }
 
+/// 拆分插件 id "aib@lingmiaoai" -> Some(("aib","lingmiaoai"))。
+/// 恰好一个 `@` 且两段非空才合法；否则 None（驱动 cache/{market}/{plugin}/ 路径）。
+pub(crate) fn parse_plugin_id(id: &str) -> Option<(&str, &str)> {
+    let mut parts = id.split('@');
+    let plugin = parts.next()?;
+    let market = parts.next()?;
+    if plugin.is_empty() || market.is_empty() || parts.next().is_some() {
+        return None;
+    }
+    Some((plugin, market))
+}
+
 /// 对单个插件执行 install / uninstall / enable / disable 操作。
 /// plugin 名做字符白名单校验，action 做枚举白名单校验，防命令注入。
 #[tauri::command]
@@ -1224,6 +1236,17 @@ mod tests {
         assert!(!is_valid_plugin_name("a && b"));
         assert!(!is_valid_plugin_name("")); // 空串也非法
         assert!(!is_valid_plugin_name("--help")); // 前导 - 视为非法，防 flag 注入
+    }
+
+    #[test]
+    fn test_parse_plugin_id() {
+        use super::parse_plugin_id;
+        assert_eq!(parse_plugin_id("aib@lingmiaoai"), Some(("aib", "lingmiaoai")));
+        assert_eq!(parse_plugin_id("codex@openai-codex"), Some(("codex", "openai-codex")));
+        assert_eq!(parse_plugin_id("noatsign"), None);
+        assert_eq!(parse_plugin_id("@lingmiaoai"), None); // 插件段空
+        assert_eq!(parse_plugin_id("aib@"), None);        // 市场段空
+        assert_eq!(parse_plugin_id("a@b@c"), None);       // 多个 @ 视为非法
     }
 
     #[test]
