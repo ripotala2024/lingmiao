@@ -373,7 +373,7 @@ fn sync_marketplaces_inner(app: &tauri::AppHandle, token: &str, force: bool) -> 
     // 不计入 summary 的成败统计（属清理而非同步项），仅 emit 一条进度告知结果。
     if force {
         if let Some(cache_root) = plugin_cache_root() {
-            let (removed, failed) = sweep_orphan_versions(&cache_root);
+            let (removed, failed) = sweep_orphans_under(&cache_root);
             let ok = failed.is_empty();
             let detail = if ok {
                 format!("已清除 {removed} 个孤儿版本缓存")
@@ -552,51 +552,39 @@ fn plugin_cache_root() -> Option<std::path::PathBuf> {
     crate::platform::home_dir().map(|h| h.join(".claude").join("plugins").join("cache"))
 }
 
-/// 扫描缓存目录，返回所有「孤儿版本目录」——即结构为 cache/{市场}/{插件}/{版本}/ 且其中含 `.orphaned_at` 标记文件的目录。
-/// `.orphaned_at` 由 claude CLI 自己在版本被新版本取代后打上，删除这些目录安全（当前激活版本无此标记，不会被选中）。
+/// 从 root 递归收集所有含 `.orphaned_at` 标记文件的目录。
+/// `.orphaned_at` 由 claude CLI 在版本被取代时打上，删除安全（激活版本无此标记）。
 /// 返回路径已排序，保证确定性（便于测试与日志稳定）。
-fn find_orphan_version_dirs(cache_root: &std::path::Path) -> Vec<std::path::PathBuf> {
+fn find_orphan_dirs(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
-    // cache/{market}/{plugin}/{version}/.orphaned_at —— 固定三层目录，逐层 read_dir，避免引入 walkdir
-    let markets = match std::fs::read_dir(cache_root) {
-        Ok(rd) => rd,
-        Err(_) => return out,
-    };
-    for market in markets.flatten() {
-        if !market.path().is_dir() {
-            continue;
-        }
-        let Ok(plugins) = std::fs::read_dir(market.path()) else {
-            continue;
-        };
-        for plugin in plugins.flatten() {
-            if !plugin.path().is_dir() {
-                continue;
-            }
-            let Ok(versions) = std::fs::read_dir(plugin.path()) else {
-                continue;
-            };
-            for version in versions.flatten() {
-                let vpath = version.path();
-                if vpath.is_dir() && vpath.join(".orphaned_at").is_file() {
-                    out.push(vpath);
-                }
-            }
-        }
-    }
+    collect_orphan_dirs(root, &mut out);
     out.sort();
     out
 }
 
-/// 删除所有孤儿版本目录，返回 (删除成功数, 失败的目录名列表)。
-/// 仅删 claude 自己标记 .orphaned_at 的目录，不碰当前激活版本。
-fn sweep_orphan_versions(cache_root: &std::path::Path) -> (usize, Vec<String>) {
+/// 递归助手：当前目录含 `.orphaned_at` 则收录（不再深入），否则继续下钻子目录。
+fn collect_orphan_dirs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    if dir.join(".orphaned_at").is_file() {
+        out.push(dir.to_path_buf());
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_orphan_dirs(&p, out);
+        }
+    }
+}
+
+/// 删除 root 子树下所有孤儿目录，返回 (删除成功数, 失败标签列表)。
+/// 仅删 claude 标记 .orphaned_at 的目录，不碰激活版本。
+fn sweep_orphans_under(root: &std::path::Path) -> (usize, Vec<String>) {
     let mut removed = 0usize;
     let mut failed = Vec::new();
-    for dir in find_orphan_version_dirs(cache_root) {
-        // 显示为 市场/插件/版本，便于日志识别
+    for dir in find_orphan_dirs(root) {
         let label = dir
-            .strip_prefix(cache_root)
+            .strip_prefix(root)
             .unwrap_or(&dir)
             .to_string_lossy()
             .to_string();
@@ -1273,6 +1261,37 @@ mod tests {
     }
 
     #[test]
+    fn test_sweep_orphans_under_scoped() {
+        use std::fs;
+        let tmp = std::env::temp_dir().join(format!("nezha_sweep_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        // cache/m1/p1/v_old/.orphaned_at（孤儿）, cache/m1/p1/v_active（激活、无标记）
+        let old = tmp.join("m1").join("p1").join("v_old");
+        let active = tmp.join("m1").join("p1").join("v_active");
+        let other = tmp.join("m2").join("p2").join("v_old");
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(&active).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        fs::write(old.join(".orphaned_at"), b"1").unwrap();
+        fs::write(other.join(".orphaned_at"), b"1").unwrap();
+
+        // 作用域限定到 m1/p1：只删 v_old，不碰 v_active 与 m2
+        let (removed, failed) = super::sweep_orphans_under(&tmp.join("m1").join("p1"));
+        assert_eq!(removed, 1);
+        assert!(failed.is_empty());
+        assert!(!old.exists());
+        assert!(active.exists());
+        assert!(other.exists()); // 作用域外未受影响
+
+        // 全局根：清掉剩余 m2 的孤儿
+        let (removed2, _) = super::sweep_orphans_under(&tmp);
+        assert_eq!(removed2, 1);
+        assert!(!other.exists());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn test_market_name_validation_reuses_plugin_rule() {
         assert!(is_valid_plugin_name("lingmiaoai"));
         assert!(!is_valid_plugin_name("foo; rm -rf /"));
@@ -1435,7 +1454,7 @@ mod tests {
     }
 
     #[test]
-    fn test_find_orphan_version_dirs() {
+    fn test_find_orphan_dirs() {
         use std::fs;
         // 构造临时缓存树：cache/{market}/{plugin}/{version}/[.orphaned_at]
         let root = std::env::temp_dir().join(format!("lingmiao_orphan_test_{}", std::process::id()));
@@ -1455,7 +1474,7 @@ mod tests {
         let orphan_other = mk("thedotmack", "claude-mem", "13.3.0", true);
         mk("thedotmack", "claude-mem", "14.0.0", false);
 
-        let found = super::find_orphan_version_dirs(&root);
+        let found = super::find_orphan_dirs(&root);
         assert_eq!(found.len(), 2, "应只找到 2 个带 .orphaned_at 的目录");
         assert!(found.contains(&orphan_old));
         assert!(found.contains(&orphan_other));
@@ -1465,7 +1484,7 @@ mod tests {
         assert_eq!(found, sorted);
 
         // sweep 应删掉这 2 个、不碰当前版本
-        let (removed, failed) = super::sweep_orphan_versions(&root);
+        let (removed, failed) = super::sweep_orphans_under(&root);
         assert_eq!(removed, 2);
         assert!(failed.is_empty());
         assert!(!orphan_old.exists());
@@ -1479,11 +1498,11 @@ mod tests {
     }
 
     #[test]
-    fn test_find_orphan_version_dirs_missing_root() {
+    fn test_find_orphan_dirs_missing_root() {
         // 缓存根不存在时返回空，不 panic
         let nope = std::env::temp_dir().join("lingmiao_no_such_cache_xyz_123");
         let _ = std::fs::remove_dir_all(&nope);
-        assert!(super::find_orphan_version_dirs(&nope).is_empty());
+        assert!(super::find_orphan_dirs(&nope).is_empty());
     }
 
     #[test]
