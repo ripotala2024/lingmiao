@@ -640,6 +640,12 @@ pub(crate) fn parse_plugin_id(id: &str) -> Option<(&str, &str)> {
     Some((plugin, market))
 }
 
+/// 检测插件名段或市场名段是否含路径穿越段（`.` 或 `..`）。
+/// 返回 true 表示含非法段，调用方应拒绝该请求。
+pub(crate) fn reject_path_traversal(plugin: &str, market: &str) -> bool {
+    plugin == "." || plugin == ".." || market == "." || market == ".."
+}
+
 /// 对单个插件执行 install / uninstall / enable / disable 操作。
 /// plugin 名做字符白名单校验，action 做枚举白名单校验，防命令注入。
 #[tauri::command]
@@ -669,17 +675,28 @@ pub async fn lingmiao_plugin_refresh(plugin: String, hard: bool) -> Result<CmdRe
     let (p, market) = parse_plugin_id(&plugin)
         .map(|(p, m)| (p.to_string(), m.to_string()))
         .ok_or_else(|| format!("插件 id 缺少市场段: {plugin}"))?;
+    // 防路径穿越：拒绝 "." 或 ".." 段，否则 cache_dir 会逃出缓存根子树
+    if reject_path_traversal(&p, &market) {
+        return Err(format!("插件 id 含非法路径段: {plugin}"));
+    }
     tokio::task::spawn_blocking(move || {
         let token = crate::common_config::load_git_token_blocking();
         let cache_dir = plugin_cache_root().map(|r| r.join(&market).join(&p));
         let r = if hard {
             let _ = run_shell(&format!("claude plugin uninstall {plugin}"));
+            let mut cache_warn = String::new();
             if let Some(dir) = &cache_dir {
                 if dir.exists() {
-                    let _ = std::fs::remove_dir_all(dir);
+                    if let Err(e) = std::fs::remove_dir_all(dir) {
+                        cache_warn = format!("\n[warn] 清理缓存目录失败: {e}");
+                    }
                 }
             }
-            run_shell(&format!("claude plugin install {plugin}"))
+            let mut r = run_shell(&format!("claude plugin install {plugin}"));
+            if !cache_warn.is_empty() {
+                r.stderr.push_str(&cache_warn);
+            }
+            r
         } else {
             let upd = run_shell(&format!("claude plugin update {plugin}"));
             if let Some(dir) = &cache_dir {
@@ -939,16 +956,20 @@ pub async fn lingmiao_marketplace_refresh(name: String, hard: bool) -> Result<Cm
         let res = if hard {
             let _ = run_shell(&format!("claude plugin marketplace remove {name}"));
             let add = run_shell(&format!("claude plugin marketplace add {real_url}"));
+            let mut cache_warn = String::new();
             if let Some(root) = plugin_cache_root() {
                 let dir = root.join(&name);
                 if dir.exists() {
-                    let _ = std::fs::remove_dir_all(&dir);
+                    if let Err(e) = std::fs::remove_dir_all(&dir) {
+                        cache_warn = format!("\n[warn] 清理缓存目录失败: {e}");
+                    }
                 }
             }
+            let masked_stderr = mask_token(&add.stderr, &token) + &cache_warn;
             CmdResult {
                 ok: marketplace_add_ok(&add),
                 stdout: mask_token(&add.stdout, &token),
-                stderr: mask_token(&add.stderr, &token),
+                stderr: masked_stderr,
             }
         } else {
             let add = run_shell(&format!("claude plugin marketplace add {real_url}"));
@@ -1278,6 +1299,21 @@ pub async fn lingmiao_init_lsp(app: tauri::AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::is_valid_plugin_name;
+
+    #[test]
+    fn test_reject_path_traversal() {
+        use super::reject_path_traversal;
+        // 含 ".." 段必须被拒绝
+        assert!(reject_path_traversal("..", "lingmiaoai"));
+        assert!(reject_path_traversal("aib", ".."));
+        assert!(reject_path_traversal("..", ".."));
+        // 含 "." 段也必须被拒绝
+        assert!(reject_path_traversal(".", "lingmiaoai"));
+        assert!(reject_path_traversal("aib", "."));
+        // 合法段不应被拒绝
+        assert!(!reject_path_traversal("aib", "lingmiaoai"));
+        assert!(!reject_path_traversal("codex", "openai-codex"));
+    }
 
     #[test]
     fn test_plugin_name_validation() {
