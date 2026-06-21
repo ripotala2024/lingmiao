@@ -67,22 +67,40 @@ export function LingmiaoMarketplacePanel() {
     [refresh, showToast],
   );
 
-  const updateMarket = useCallback(
-    async (name: string) => {
-      // remove+add 会卸载该市场下已装插件，操作前确认
-      const ok = window.confirm(
-        `重新添加市场「${name}」会先移除再添加，期间该市场下已安装的插件会被卸载，需重新安装。确定继续？`,
-      );
-      if (!ok) return;
+  const marketRefresh = useCallback(
+    async (name: string, hard: boolean) => {
+      if (hard && !window.confirm(`硬重置市场「${name}」会先移除再添加并删除其缓存，期间该市场下已安装插件会被卸载。确定继续？`)) {
+        return;
+      }
       setBusy(true);
+      const verb = hard ? "硬重置市场" : "更新市场";
       try {
-        const r = await invoke<LingmiaoCmdResult>("lingmiao_marketplace_update", { name });
-        setLogs((l) => [...l, `${r.ok ? "✓" : "✗"} 重新添加市场 ${name}: ${r.ok ? "成功" : r.stderr.slice(0, 200)}`]);
-        showToast(r.ok ? `市场 ${name} 已重新添加` : `市场 ${name} 重新添加失败: ${r.stderr.slice(0, 120)}`, r.ok ? "success" : "error");
+        const r = await invoke<LingmiaoCmdResult>("lingmiao_marketplace_refresh", { name, hard });
+        setLogs((l) => [...l, `${r.ok ? "✓" : "✗"} ${verb} ${name}: ${r.ok ? "成功" : r.stderr.slice(0, 200)}`]);
+        showToast(r.ok ? `${verb} ${name} 成功` : `${verb} ${name} 失败: ${r.stderr.slice(0, 120)}`, r.ok ? "success" : "error");
         refresh();
       } catch (e) {
-        setLogs((l) => [...l, `✗ 重新添加市场 ${name}: ${String(e)}`]);
-        showToast(`市场 ${name} 重新添加失败: ${String(e)}`, "error");
+        setLogs((l) => [...l, `✗ ${verb} ${name}: ${String(e)}`]);
+        showToast(`${verb} ${name} 失败: ${String(e)}`, "error");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [refresh, showToast],
+  );
+
+  const pluginRefresh = useCallback(
+    async (name: string, hard: boolean) => {
+      setBusy(true);
+      const verb = hard ? "硬重置插件" : "更新插件";
+      try {
+        const r = await invoke<LingmiaoCmdResult>("lingmiao_plugin_refresh", { plugin: name, hard });
+        setLogs((l) => [...l, `${r.ok ? "✓" : "✗"} ${verb} ${name}: ${r.ok ? "成功" : r.stderr.slice(0, 200)}`]);
+        showToast(r.ok ? `${verb} ${name} 成功` : `${verb} ${name} 失败: ${r.stderr.slice(0, 120)}`, r.ok ? "success" : "error");
+        refresh();
+      } catch (e) {
+        setLogs((l) => [...l, `✗ ${verb} ${name}: ${String(e)}`]);
+        showToast(`${verb} ${name} 失败: ${String(e)}`, "error");
       } finally {
         setBusy(false);
       }
@@ -169,15 +187,18 @@ export function LingmiaoMarketplacePanel() {
       {data?.marketplaces.map((m) => (
         <div key={m.name} style={s.pluginRow}>
           <span style={{ flex: 1, fontSize: 13, color: "var(--text-primary)" }}>{m.name}</span>
-          <button style={s.lingmiaoBtn} disabled={busy} onClick={() => updateMarket(m.name)}>
-            重新添加
+          <button style={s.lingmiaoBtn} disabled={busy} onClick={() => marketRefresh(m.name, false)}>
+            更新
+          </button>
+          <button style={s.lingmiaoBtn} disabled={busy} onClick={() => marketRefresh(m.name, true)}>
+            硬重置
           </button>
         </div>
       ))}
 
       <div style={s.lingmiaoSectionTitle}>插件</div>
       {data?.plugins.map((p) => (
-        <PluginRow key={p.name} plugin={p} busy={busy} onAction={onAction} />
+        <PluginRow key={p.name} plugin={p} busy={busy} onAction={onAction} onRefresh={pluginRefresh} />
       ))}
 
       {logs.length > 0 ? (

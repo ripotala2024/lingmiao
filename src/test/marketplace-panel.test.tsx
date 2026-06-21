@@ -19,6 +19,9 @@ describe("LingmiaoMarketplacePanel 状态", () => {
             { name: "codex@openai-codex", installed: false, enabled: false, version: "", lastUpdated: "", isDefault: true },
           ],
         });
+      // refresh 命令返回成功结果
+      if (cmd === "lingmiao_marketplace_refresh" || cmd === "lingmiao_plugin_refresh")
+        return Promise.resolve({ ok: true, stderr: "" });
       return Promise.resolve(null);
     });
   });
@@ -29,5 +32,31 @@ describe("LingmiaoMarketplacePanel 状态", () => {
     expect(screen.getByText("已启用")).toBeTruthy();
     expect(screen.getByText("禁用")).toBeTruthy();
     expect(screen.getByText("安装")).toBeTruthy();
+  });
+
+  it("市场行更新调 lingmiao_marketplace_refresh hard=false", async () => {
+    const { default: userEvent } = await import("@testing-library/user-event");
+    render(<LingmiaoMarketplacePanel />);
+    await waitFor(() => expect(screen.getByText("lingmiaoai")).toBeTruthy());
+    const updateBtns = screen.getAllByText("更新");
+    await userEvent.click(updateBtns[0]);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("lingmiao_marketplace_refresh", { name: "lingmiaoai", hard: false }),
+    );
+  });
+
+  it("插件硬重置经 confirm 后调 lingmiao_plugin_refresh hard=true", async () => {
+    const { default: userEvent } = await import("@testing-library/user-event");
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<LingmiaoMarketplacePanel />);
+    await waitFor(() => expect(screen.getByText("aib@lingmiaoai")).toBeTruthy());
+    // 已安装插件 aib 行才有硬重置按钮
+    const resetBtns = screen.getAllByText("硬重置");
+    await userEvent.click(resetBtns[resetBtns.length - 1]); // 最后一个属插件行
+    expect(confirmSpy).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("lingmiao_plugin_refresh", { plugin: "aib@lingmiaoai", hard: true }),
+    );
+    confirmSpy.mockRestore();
   });
 });

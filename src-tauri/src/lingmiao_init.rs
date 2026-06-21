@@ -373,7 +373,7 @@ fn sync_marketplaces_inner(app: &tauri::AppHandle, token: &str, force: bool) -> 
     // 不计入 summary 的成败统计（属清理而非同步项），仅 emit 一条进度告知结果。
     if force {
         if let Some(cache_root) = plugin_cache_root() {
-            let (removed, failed) = sweep_orphan_versions(&cache_root);
+            let (removed, failed) = sweep_orphans_under(&cache_root);
             let ok = failed.is_empty();
             let detail = if ok {
                 format!("已清除 {removed} 个孤儿版本缓存")
@@ -552,51 +552,39 @@ fn plugin_cache_root() -> Option<std::path::PathBuf> {
     crate::platform::home_dir().map(|h| h.join(".claude").join("plugins").join("cache"))
 }
 
-/// 扫描缓存目录，返回所有「孤儿版本目录」——即结构为 cache/{市场}/{插件}/{版本}/ 且其中含 `.orphaned_at` 标记文件的目录。
-/// `.orphaned_at` 由 claude CLI 自己在版本被新版本取代后打上，删除这些目录安全（当前激活版本无此标记，不会被选中）。
+/// 从 root 递归收集所有含 `.orphaned_at` 标记文件的目录。
+/// `.orphaned_at` 由 claude CLI 在版本被取代时打上，删除安全（激活版本无此标记）。
 /// 返回路径已排序，保证确定性（便于测试与日志稳定）。
-fn find_orphan_version_dirs(cache_root: &std::path::Path) -> Vec<std::path::PathBuf> {
+fn find_orphan_dirs(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
-    // cache/{market}/{plugin}/{version}/.orphaned_at —— 固定三层目录，逐层 read_dir，避免引入 walkdir
-    let markets = match std::fs::read_dir(cache_root) {
-        Ok(rd) => rd,
-        Err(_) => return out,
-    };
-    for market in markets.flatten() {
-        if !market.path().is_dir() {
-            continue;
-        }
-        let Ok(plugins) = std::fs::read_dir(market.path()) else {
-            continue;
-        };
-        for plugin in plugins.flatten() {
-            if !plugin.path().is_dir() {
-                continue;
-            }
-            let Ok(versions) = std::fs::read_dir(plugin.path()) else {
-                continue;
-            };
-            for version in versions.flatten() {
-                let vpath = version.path();
-                if vpath.is_dir() && vpath.join(".orphaned_at").is_file() {
-                    out.push(vpath);
-                }
-            }
-        }
-    }
+    collect_orphan_dirs(root, &mut out);
     out.sort();
     out
 }
 
-/// 删除所有孤儿版本目录，返回 (删除成功数, 失败的目录名列表)。
-/// 仅删 claude 自己标记 .orphaned_at 的目录，不碰当前激活版本。
-fn sweep_orphan_versions(cache_root: &std::path::Path) -> (usize, Vec<String>) {
+/// 递归助手：当前目录含 `.orphaned_at` 则收录（不再深入），否则继续下钻子目录。
+fn collect_orphan_dirs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    if dir.join(".orphaned_at").is_file() {
+        out.push(dir.to_path_buf());
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_orphan_dirs(&p, out);
+        }
+    }
+}
+
+/// 删除 root 子树下所有孤儿目录，返回 (删除成功数, 失败标签列表)。
+/// 仅删 claude 标记 .orphaned_at 的目录，不碰激活版本。
+fn sweep_orphans_under(root: &std::path::Path) -> (usize, Vec<String>) {
     let mut removed = 0usize;
     let mut failed = Vec::new();
-    for dir in find_orphan_version_dirs(cache_root) {
-        // 显示为 市场/插件/版本，便于日志识别
+    for dir in find_orphan_dirs(root) {
         let label = dir
-            .strip_prefix(cache_root)
+            .strip_prefix(root)
             .unwrap_or(&dir)
             .to_string_lossy()
             .to_string();
@@ -640,6 +628,24 @@ pub(crate) fn is_valid_plugin_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c))
 }
 
+/// 拆分插件 id "aib@lingmiaoai" -> Some(("aib","lingmiaoai"))。
+/// 恰好一个 `@` 且两段非空才合法；否则 None（驱动 cache/{market}/{plugin}/ 路径）。
+pub(crate) fn parse_plugin_id(id: &str) -> Option<(&str, &str)> {
+    let mut parts = id.split('@');
+    let plugin = parts.next()?;
+    let market = parts.next()?;
+    if plugin.is_empty() || market.is_empty() || parts.next().is_some() {
+        return None;
+    }
+    Some((plugin, market))
+}
+
+/// 检测插件名段或市场名段是否含路径穿越段（`.` 或 `..`）。
+/// 返回 true 表示含非法段，调用方应拒绝该请求。
+pub(crate) fn reject_path_traversal(plugin: &str, market: &str) -> bool {
+    plugin == "." || plugin == ".." || market == "." || market == ".."
+}
+
 /// 对单个插件执行 install / uninstall / enable / disable 操作。
 /// plugin 名做字符白名单校验，action 做枚举白名单校验，防命令注入。
 #[tauri::command]
@@ -656,6 +662,56 @@ pub async fn lingmiao_plugin_action(req: PluginAction) -> Result<CmdResult, Stri
     tokio::task::spawn_blocking(move || run_shell(&line))
         .await
         .map_err(|e| e.to_string())
+}
+
+/// 单插件刷新。hard=false：claude plugin update {plugin}，再清该插件孤儿缓存。
+/// hard=true：uninstall + 整删 cache/{market}/{plugin}/ + install。
+/// 插件名走白名单 + parse_plugin_id 校验，输出 mask_token 脱敏。
+#[tauri::command]
+pub async fn lingmiao_plugin_refresh(plugin: String, hard: bool) -> Result<CmdResult, String> {
+    if !is_valid_plugin_name(&plugin) {
+        return Err("插件名非法".to_string());
+    }
+    let (p, market) = parse_plugin_id(&plugin)
+        .map(|(p, m)| (p.to_string(), m.to_string()))
+        .ok_or_else(|| format!("插件 id 缺少市场段: {plugin}"))?;
+    // 防路径穿越：拒绝 "." 或 ".." 段，否则 cache_dir 会逃出缓存根子树
+    if reject_path_traversal(&p, &market) {
+        return Err(format!("插件 id 含非法路径段: {plugin}"));
+    }
+    tokio::task::spawn_blocking(move || {
+        let token = crate::common_config::load_git_token_blocking();
+        let cache_dir = plugin_cache_root().map(|r| r.join(&market).join(&p));
+        let r = if hard {
+            let _ = run_shell(&format!("claude plugin uninstall {plugin}"));
+            let mut cache_warn = String::new();
+            if let Some(dir) = &cache_dir {
+                if dir.exists() {
+                    if let Err(e) = std::fs::remove_dir_all(dir) {
+                        cache_warn = format!("\n[warn] 清理缓存目录失败: {e}");
+                    }
+                }
+            }
+            let mut r = run_shell(&format!("claude plugin install {plugin}"));
+            if !cache_warn.is_empty() {
+                r.stderr.push_str(&cache_warn);
+            }
+            r
+        } else {
+            let upd = run_shell(&format!("claude plugin update {plugin}"));
+            if let Some(dir) = &cache_dir {
+                let _ = sweep_orphans_under(dir);
+            }
+            upd
+        };
+        CmdResult {
+            ok: r.ok,
+            stdout: mask_token(&r.stdout, &token),
+            stderr: mask_token(&r.stderr, &token),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 // ─── Tauri 命令：插件/市场状态（读文件合成） ──────────────────────────────────
@@ -885,10 +941,11 @@ pub async fn lingmiao_init_step_detail(step: String) -> Result<StepDetail, Strin
     build_step_detail(&step).ok_or_else(|| format!("未知步骤: {step}"))
 }
 
-/// 单市场刷新：claude CLI 无非交互 `marketplace update`，改为 remove + add 强制刷新。
-/// ⚠️ remove 会卸载该市场下已安装插件（随后 sync/手动重装）。市场名复用白名单校验。
+/// 单市场刷新。hard=false：marketplace add（幂等）+ update {name}，不卸插件，再清该市场孤儿缓存。
+/// hard=true：remove + add 重新 clone，并整删 cache/{name}/ 子树（会卸载该市场插件，随后由同步/使用重装）。
+/// 市场名走白名单 + marketplace_url_for 校验，输出 mask_token 脱敏。
 #[tauri::command]
-pub async fn lingmiao_marketplace_update(name: String) -> Result<CmdResult, String> {
+pub async fn lingmiao_marketplace_refresh(name: String, hard: bool) -> Result<CmdResult, String> {
     if !is_valid_plugin_name(&name) {
         return Err("市场名非法".to_string());
     }
@@ -896,14 +953,41 @@ pub async fn lingmiao_marketplace_update(name: String) -> Result<CmdResult, Stri
     tokio::task::spawn_blocking(move || {
         let token = crate::common_config::load_git_token_blocking();
         let real_url = inject_git_token(url, &token);
-        // 先 remove（不存在也无妨），再 add 拉取最新
-        let _ = run_shell(&format!("claude plugin marketplace remove {name}"));
-        let add = run_shell(&format!("claude plugin marketplace add {real_url}"));
-        CmdResult {
-            ok: marketplace_add_ok(&add),
-            stdout: mask_token(&add.stdout, &token),
-            stderr: mask_token(&add.stderr, &token),
-        }
+        let res = if hard {
+            let _ = run_shell(&format!("claude plugin marketplace remove {name}"));
+            let add = run_shell(&format!("claude plugin marketplace add {real_url}"));
+            let mut cache_warn = String::new();
+            if let Some(root) = plugin_cache_root() {
+                let dir = root.join(&name);
+                if dir.exists() {
+                    if let Err(e) = std::fs::remove_dir_all(&dir) {
+                        cache_warn = format!("\n[warn] 清理缓存目录失败: {e}");
+                    }
+                }
+            }
+            let masked_stderr = mask_token(&add.stderr, &token) + &cache_warn;
+            CmdResult {
+                ok: marketplace_add_ok(&add),
+                stdout: mask_token(&add.stdout, &token),
+                stderr: masked_stderr,
+            }
+        } else {
+            let add = run_shell(&format!("claude plugin marketplace add {real_url}"));
+            if !marketplace_add_ok(&add) {
+                CmdResult { ok: false, stdout: String::new(), stderr: mask_token(&add.stderr, &token) }
+            } else {
+                let upd = run_shell(&format!("claude plugin marketplace update {name}"));
+                if let Some(root) = plugin_cache_root() {
+                    let _ = sweep_orphans_under(&root.join(&name));
+                }
+                CmdResult {
+                    ok: upd.ok,
+                    stdout: mask_token(&upd.stdout, &token),
+                    stderr: mask_token(&upd.stderr, &token),
+                }
+            }
+        };
+        res
     })
     .await
     .map_err(|e| e.to_string())
@@ -1217,6 +1301,21 @@ mod tests {
     use super::is_valid_plugin_name;
 
     #[test]
+    fn test_reject_path_traversal() {
+        use super::reject_path_traversal;
+        // 含 ".." 段必须被拒绝
+        assert!(reject_path_traversal("..", "lingmiaoai"));
+        assert!(reject_path_traversal("aib", ".."));
+        assert!(reject_path_traversal("..", ".."));
+        // 含 "." 段也必须被拒绝
+        assert!(reject_path_traversal(".", "lingmiaoai"));
+        assert!(reject_path_traversal("aib", "."));
+        // 合法段不应被拒绝
+        assert!(!reject_path_traversal("aib", "lingmiaoai"));
+        assert!(!reject_path_traversal("codex", "openai-codex"));
+    }
+
+    #[test]
     fn test_plugin_name_validation() {
         assert!(is_valid_plugin_name("aib@lingmiaoai"));
         assert!(is_valid_plugin_name("claude-hud@claude-hud"));
@@ -1224,6 +1323,17 @@ mod tests {
         assert!(!is_valid_plugin_name("a && b"));
         assert!(!is_valid_plugin_name("")); // 空串也非法
         assert!(!is_valid_plugin_name("--help")); // 前导 - 视为非法，防 flag 注入
+    }
+
+    #[test]
+    fn test_parse_plugin_id() {
+        use super::parse_plugin_id;
+        assert_eq!(parse_plugin_id("aib@lingmiaoai"), Some(("aib", "lingmiaoai")));
+        assert_eq!(parse_plugin_id("codex@openai-codex"), Some(("codex", "openai-codex")));
+        assert_eq!(parse_plugin_id("noatsign"), None);
+        assert_eq!(parse_plugin_id("@lingmiaoai"), None); // 插件段空
+        assert_eq!(parse_plugin_id("aib@"), None);        // 市场段空
+        assert_eq!(parse_plugin_id("a@b@c"), None);       // 多个 @ 视为非法
     }
 
     #[test]
@@ -1247,6 +1357,37 @@ mod tests {
             .find(|p| p.name == "codex@openai-codex")
             .unwrap();
         assert!(!other.installed && !other.enabled);
+    }
+
+    #[test]
+    fn test_sweep_orphans_under_scoped() {
+        use std::fs;
+        let tmp = std::env::temp_dir().join(format!("nezha_sweep_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        // cache/m1/p1/v_old/.orphaned_at（孤儿）, cache/m1/p1/v_active（激活、无标记）
+        let old = tmp.join("m1").join("p1").join("v_old");
+        let active = tmp.join("m1").join("p1").join("v_active");
+        let other = tmp.join("m2").join("p2").join("v_old");
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(&active).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        fs::write(old.join(".orphaned_at"), b"1").unwrap();
+        fs::write(other.join(".orphaned_at"), b"1").unwrap();
+
+        // 作用域限定到 m1/p1：只删 v_old，不碰 v_active 与 m2
+        let (removed, failed) = super::sweep_orphans_under(&tmp.join("m1").join("p1"));
+        assert_eq!(removed, 1);
+        assert!(failed.is_empty());
+        assert!(!old.exists());
+        assert!(active.exists());
+        assert!(other.exists()); // 作用域外未受影响
+
+        // 全局根：清掉剩余 m2 的孤儿
+        let (removed2, _) = super::sweep_orphans_under(&tmp);
+        assert_eq!(removed2, 1);
+        assert!(!other.exists());
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
@@ -1412,7 +1553,7 @@ mod tests {
     }
 
     #[test]
-    fn test_find_orphan_version_dirs() {
+    fn test_find_orphan_dirs() {
         use std::fs;
         // 构造临时缓存树：cache/{market}/{plugin}/{version}/[.orphaned_at]
         let root = std::env::temp_dir().join(format!("lingmiao_orphan_test_{}", std::process::id()));
@@ -1432,7 +1573,7 @@ mod tests {
         let orphan_other = mk("thedotmack", "claude-mem", "13.3.0", true);
         mk("thedotmack", "claude-mem", "14.0.0", false);
 
-        let found = super::find_orphan_version_dirs(&root);
+        let found = super::find_orphan_dirs(&root);
         assert_eq!(found.len(), 2, "应只找到 2 个带 .orphaned_at 的目录");
         assert!(found.contains(&orphan_old));
         assert!(found.contains(&orphan_other));
@@ -1442,7 +1583,7 @@ mod tests {
         assert_eq!(found, sorted);
 
         // sweep 应删掉这 2 个、不碰当前版本
-        let (removed, failed) = super::sweep_orphan_versions(&root);
+        let (removed, failed) = super::sweep_orphans_under(&root);
         assert_eq!(removed, 2);
         assert!(failed.is_empty());
         assert!(!orphan_old.exists());
@@ -1456,11 +1597,11 @@ mod tests {
     }
 
     #[test]
-    fn test_find_orphan_version_dirs_missing_root() {
+    fn test_find_orphan_dirs_missing_root() {
         // 缓存根不存在时返回空，不 panic
         let nope = std::env::temp_dir().join("lingmiao_no_such_cache_xyz_123");
         let _ = std::fs::remove_dir_all(&nope);
-        assert!(super::find_orphan_version_dirs(&nope).is_empty());
+        assert!(super::find_orphan_dirs(&nope).is_empty());
     }
 
     #[test]
