@@ -658,6 +658,45 @@ pub async fn lingmiao_plugin_action(req: PluginAction) -> Result<CmdResult, Stri
         .map_err(|e| e.to_string())
 }
 
+/// 单插件刷新。hard=false：claude plugin update {plugin}，再清该插件孤儿缓存。
+/// hard=true：uninstall + 整删 cache/{market}/{plugin}/ + install。
+/// 插件名走白名单 + parse_plugin_id 校验，输出 mask_token 脱敏。
+#[tauri::command]
+pub async fn lingmiao_plugin_refresh(plugin: String, hard: bool) -> Result<CmdResult, String> {
+    if !is_valid_plugin_name(&plugin) {
+        return Err("插件名非法".to_string());
+    }
+    let (p, market) = parse_plugin_id(&plugin)
+        .map(|(p, m)| (p.to_string(), m.to_string()))
+        .ok_or_else(|| format!("插件 id 缺少市场段: {plugin}"))?;
+    tokio::task::spawn_blocking(move || {
+        let token = crate::common_config::load_git_token_blocking();
+        let cache_dir = plugin_cache_root().map(|r| r.join(&market).join(&p));
+        let r = if hard {
+            let _ = run_shell(&format!("claude plugin uninstall {plugin}"));
+            if let Some(dir) = &cache_dir {
+                if dir.exists() {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+            }
+            run_shell(&format!("claude plugin install {plugin}"))
+        } else {
+            let upd = run_shell(&format!("claude plugin update {plugin}"));
+            if let Some(dir) = &cache_dir {
+                let _ = sweep_orphans_under(dir);
+            }
+            upd
+        };
+        CmdResult {
+            ok: r.ok,
+            stdout: mask_token(&r.stdout, &token),
+            stderr: mask_token(&r.stderr, &token),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 // ─── Tauri 命令：插件/市场状态（读文件合成） ──────────────────────────────────
 
 #[derive(Serialize, Clone)]
