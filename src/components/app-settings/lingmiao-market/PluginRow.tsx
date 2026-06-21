@@ -6,10 +6,12 @@ function PluginRowInner({
   plugin,
   busy,
   onAction,
+  onRefresh,
 }: {
   plugin: PluginInfo;
   busy: boolean;
   onAction: (name: string, action: "install" | "enable" | "disable") => void;
+  onRefresh: (name: string, hard: boolean) => void;
 }) {
   const badge = !plugin.installed
     ? { text: "未安装", color: "var(--text-secondary)" }
@@ -26,6 +28,24 @@ function PluginRowInner({
         </span>
       </div>
       <span style={{ fontSize: 11, color: badge.color, minWidth: 48 }}>{badge.text}</span>
+      {plugin.installed ? (
+        <>
+          <button style={s.lingmiaoBtn} disabled={busy} onClick={() => onRefresh(plugin.name, false)}>
+            更新
+          </button>
+          <button
+            style={s.lingmiaoBtn}
+            disabled={busy}
+            onClick={() => {
+              if (window.confirm(`硬重置「${plugin.name}」会卸载该插件、删除其缓存目录再重装。确定继续？`)) {
+                onRefresh(plugin.name, true);
+              }
+            }}
+          >
+            硬重置
+          </button>
+        </>
+      ) : null}
       {!plugin.installed ? (
         <button style={s.lingmiaoBtn} disabled={busy} onClick={() => onAction(plugin.name, "install")}>
           安装
