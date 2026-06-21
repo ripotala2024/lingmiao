@@ -89,3 +89,8 @@ configs/commonConfigs.json
 configs/apiConfigs-cc.json
 configs/search-ak.yaml
 configs/*.enc
+
+# 灵妙项目级临时产物（灵妙 AI 桥自动添加）
+.lingmiao/attachments/
+.lingmiao/*.log
+/.worktrees/
