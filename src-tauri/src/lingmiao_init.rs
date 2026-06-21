@@ -885,10 +885,11 @@ pub async fn lingmiao_init_step_detail(step: String) -> Result<StepDetail, Strin
     build_step_detail(&step).ok_or_else(|| format!("未知步骤: {step}"))
 }
 
-/// 单市场刷新：claude CLI 无非交互 `marketplace update`，改为 remove + add 强制刷新。
-/// ⚠️ remove 会卸载该市场下已安装插件（随后 sync/手动重装）。市场名复用白名单校验。
+/// 单市场刷新。hard=false：marketplace add（幂等）+ update {name}，不卸插件，再清该市场孤儿缓存。
+/// hard=true：remove + add 重新 clone，并整删 cache/{name}/ 子树（会卸载该市场插件，随后由同步/使用重装）。
+/// 市场名走白名单 + marketplace_url_for 校验，输出 mask_token 脱敏。
 #[tauri::command]
-pub async fn lingmiao_marketplace_update(name: String) -> Result<CmdResult, String> {
+pub async fn lingmiao_marketplace_refresh(name: String, hard: bool) -> Result<CmdResult, String> {
     if !is_valid_plugin_name(&name) {
         return Err("市场名非法".to_string());
     }
@@ -896,14 +897,37 @@ pub async fn lingmiao_marketplace_update(name: String) -> Result<CmdResult, Stri
     tokio::task::spawn_blocking(move || {
         let token = crate::common_config::load_git_token_blocking();
         let real_url = inject_git_token(url, &token);
-        // 先 remove（不存在也无妨），再 add 拉取最新
-        let _ = run_shell(&format!("claude plugin marketplace remove {name}"));
-        let add = run_shell(&format!("claude plugin marketplace add {real_url}"));
-        CmdResult {
-            ok: marketplace_add_ok(&add),
-            stdout: mask_token(&add.stdout, &token),
-            stderr: mask_token(&add.stderr, &token),
-        }
+        let res = if hard {
+            let _ = run_shell(&format!("claude plugin marketplace remove {name}"));
+            let add = run_shell(&format!("claude plugin marketplace add {real_url}"));
+            if let Some(root) = plugin_cache_root() {
+                let dir = root.join(&name);
+                if dir.exists() {
+                    let _ = std::fs::remove_dir_all(&dir);
+                }
+            }
+            CmdResult {
+                ok: marketplace_add_ok(&add),
+                stdout: mask_token(&add.stdout, &token),
+                stderr: mask_token(&add.stderr, &token),
+            }
+        } else {
+            let add = run_shell(&format!("claude plugin marketplace add {real_url}"));
+            if !marketplace_add_ok(&add) {
+                CmdResult { ok: false, stdout: String::new(), stderr: mask_token(&add.stderr, &token) }
+            } else {
+                let upd = run_shell(&format!("claude plugin marketplace update {name}"));
+                if let Some(root) = plugin_cache_root() {
+                    let _ = sweep_orphans_under(&root.join(&name));
+                }
+                CmdResult {
+                    ok: upd.ok,
+                    stdout: mask_token(&upd.stdout, &token),
+                    stderr: mask_token(&upd.stderr, &token),
+                }
+            }
+        };
+        res
     })
     .await
     .map_err(|e| e.to_string())
