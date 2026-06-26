@@ -140,6 +140,38 @@ pub async fn happy_daemon_ensure() -> Result<u16, String> {
     }
 }
 
+/// 停止 daemon：`happy daemon stop`。
+/// daemon 未运行时视为成功（幂等）。
+#[tauri::command]
+pub async fn happy_daemon_stop() -> Result<(), String> {
+    tokio::task::spawn_blocking(|| {
+        let happy = crate::platform::detect_path("happy");
+        if happy.is_empty() {
+            return Err("happy 未安装".to_string());
+        }
+        let status = std::process::Command::new(&happy)
+            .args(["daemon", "stop"])
+            .envs(happy_spawn_env())
+            .status()
+            .map_err(|e| e.to_string())?;
+        // exit code 非 0 通常表示 daemon 已不在运行，视为成功
+        let _ = status;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 重启 daemon：先 stop 再 ensure（最多等 5s 就绪）。
+/// 返回新 daemon 的 httpPort。
+#[tauri::command]
+pub async fn happy_daemon_restart() -> Result<u16, String> {
+    happy_daemon_stop().await?;
+    // 等待旧进程退出后再 ensure，避免 state 文件竞争
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    happy_daemon_ensure().await
+}
+
 async fn daemon_port_or_err() -> Result<u16, String> {
     happy_daemon_status()
         .await?
