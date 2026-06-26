@@ -15,6 +15,7 @@ import {
   normalizeSendShortcut,
   normalizeShiftEnterNewline,
 } from "../../shortcuts";
+import { DEFAULT_TERMINAL_SCROLLBACK } from "../../types";
 import s from "../../styles";
 import { renderShortcutKeys } from "./shared";
 import { APP_SETTINGS_CHANGED_EVENT, type AppSettings } from "./types";
@@ -108,6 +109,8 @@ export function ShortcutsPanel() {
     claude_fable5_mode: "append",
     happy_server_url: "",
     happy_webapp_url: "",
+    claude_force_default_tui: true,
+    terminal_scrollback: DEFAULT_TERMINAL_SCROLLBACK,
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);

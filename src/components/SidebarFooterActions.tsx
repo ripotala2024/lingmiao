@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { Settings, Moon, Sun } from "lucide-react";
-import type { ThemeMode, ThemeVariant, TerminalFontSize, TaskDisplayWindow, FontFamily } from "../types";
+import type {
+  ThemeMode,
+  ThemeVariant,
+  TerminalFontSize,
+  TerminalScrollback,
+  TaskDisplayWindow,
+  FontFamily,
+} from "../types";
 import { AppSettingsDialog } from "./AppSettingsDialog";
 import { OPEN_APP_SETTINGS_EVENT, OPEN_HAPPY_LOGIN_EVENT } from "./app-settings/types";
 import { ENABLE_LINGMIAO_USAGE } from "../platform";
@@ -20,6 +27,8 @@ export function SidebarFooterActions({
   onTaskDisplayWindowChange,
   attentionBadge,
   onAttentionBadgeChange,
+  terminalScrollback,
+  onTerminalScrollbackChange,
   uiFontFamily,
   onUiFontFamilyChange,
   monoFontFamily,
@@ -36,6 +45,8 @@ export function SidebarFooterActions({
   onTaskDisplayWindowChange: (window: TaskDisplayWindow) => void;
   attentionBadge: boolean;
   onAttentionBadgeChange: (enabled: boolean) => void;
+  terminalScrollback: TerminalScrollback;
+  onTerminalScrollbackChange: (value: TerminalScrollback) => void;
   uiFontFamily: FontFamily;
   onUiFontFamilyChange: (family: FontFamily) => void;
   monoFontFamily: FontFamily;
@@ -43,7 +54,7 @@ export function SidebarFooterActions({
 }) {
   const { t } = useI18n();
   const [showAppSettings, setShowAppSettings] = useState(false);
-  const isDark = themeVariant === "dark";
+  const isDark = themeVariant === "dark" || themeVariant === "midnight";
 
   useEffect(() => {
     const open = () => setShowAppSettings(true);
@@ -94,6 +105,8 @@ export function SidebarFooterActions({
           onTaskDisplayWindowChange={onTaskDisplayWindowChange}
           attentionBadge={attentionBadge}
           onAttentionBadgeChange={onAttentionBadgeChange}
+          terminalScrollback={terminalScrollback}
+          onTerminalScrollbackChange={onTerminalScrollbackChange}
           uiFontFamily={uiFontFamily}
           onUiFontFamilyChange={onUiFontFamilyChange}
           monoFontFamily={monoFontFamily}

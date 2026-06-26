@@ -94,3 +94,7 @@ configs/*.enc
 .lingmiao/attachments/
 .lingmiao/*.log
 /.worktrees/
+
+.codegraph/
+.planning/
+pnpm-workspace.yaml

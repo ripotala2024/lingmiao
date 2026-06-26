@@ -45,6 +45,7 @@ function renderView(task: Task, onGenerateName = vi.fn()) {
           onGenerateName={onGenerateName}
           themeVariant="dark"
           terminalFontSize={13}
+          terminalScrollback={1000}
           monoFontFamily="mono"
         />
       </ToastProvider>

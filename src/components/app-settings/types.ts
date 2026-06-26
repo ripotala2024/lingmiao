@@ -46,6 +46,8 @@ export interface AppSettings {
   claude_fable5_mode: string;
   happy_server_url: string;
   happy_webapp_url: string;
+  claude_force_default_tui: boolean;
+  terminal_scrollback: number;
 }
 
 export interface AgentVersions {
