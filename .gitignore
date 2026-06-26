@@ -98,3 +98,4 @@ configs/*.enc
 .codegraph/
 .planning/
 pnpm-workspace.yaml
+.superpowers/
