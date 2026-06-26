@@ -564,4 +564,32 @@ export const task = {
     borderRadius: 7,
     cursor: "pointer",
   },
+  // ─── QuickSkillBar ────────────────────────────────────────────────────────
+  /** 横排 chip 容器：可横向滚动，不换行 */
+  quickSkillBar: {
+    display: "flex",
+    flexDirection: "row" as const,
+    flexWrap: "nowrap" as const,
+    gap: 6,
+    overflowX: "auto" as const,
+    padding: "0 20px 10px",
+    scrollbarWidth: "none" as const,
+  },
+  /** 单个快捷技能 chip 按钮 */
+  quickSkillChip: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 5,
+    flexShrink: 0,
+    padding: "4px 10px",
+    fontSize: 12.5,
+    fontWeight: 500,
+    color: "var(--text-secondary)",
+    background: "var(--bg-surface)",
+    border: "1px solid var(--border-medium)",
+    borderRadius: 14,
+    cursor: "pointer",
+    whiteSpace: "nowrap" as const,
+    transition: "background 0.12s ease, color 0.12s ease, border-color 0.12s ease",
+  },
 } satisfies Record<string, React.CSSProperties>;

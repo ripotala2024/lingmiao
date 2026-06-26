@@ -21,6 +21,7 @@ import { AgentPermSelector } from "./new-task/AgentPermSelector";
 import { LaunchModeSelector, type LaunchMode } from "./new-task/LaunchModeSelector";
 import { SkillSelector } from "./new-task/SkillSelector";
 import { SkillMentionPopover } from "./new-task/SkillMentionPopover";
+import { QuickSkillBar } from "./new-task/QuickSkillBar";
 import { useI18n } from "../i18n";
 import { APP_PLATFORM } from "../platform";
 import {
@@ -493,6 +494,16 @@ export function NewTaskView({
         />
         <span style={s.newTaskTitle}>{t("newTask.title")}</span>
       </div>
+
+      {/* Quick skill chips */}
+      <QuickSkillBar
+        agent={agent}
+        projectPath={project.path}
+        onPickPrompt={(prompt) => {
+          editorHandle.insertText(prompt);
+          setIsEmpty(false);
+        }}
+      />
 
       {/* Missing context file warning */}
       {hasMdFile === false && (
