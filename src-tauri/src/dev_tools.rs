@@ -1,8 +1,6 @@
 use std::net::TcpStream;
 use std::time::Duration;
 
-const ACEMCP_PORT: u16 = 34988;
-
 /// 从 settings.json 的 CLAUDE_MEM_WORKER_PORT 解析端口（支持字符串/数字两种 JSON 形态）。
 fn parse_port_from_settings(v: &serde_json::Value) -> Option<u16> {
     let p = v.get("CLAUDE_MEM_WORKER_PORT")?;
@@ -43,72 +41,6 @@ fn port_in_use(port: u16) -> bool {
     .is_ok()
 }
 
-/// 从缓存的 commonConfigs 读 acemcp.baseUrl / acemcp.token
-fn read_acemcp_credentials() -> Result<(String, String), String> {
-    let home = crate::platform::home_dir().ok_or("无 home")?;
-    let path = home.join(".lingmiao").join("common_configs.json");
-    if !path.exists() {
-        return Err("未找到 common_configs.json，请先在「灵妙账号」页验证并拉取".into());
-    }
-    let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-    let acemcp = v.get("acemcp").ok_or("commonConfigs 缺少 acemcp")?;
-    let base_url = acemcp
-        .get("baseUrl")
-        .and_then(|x| x.as_str())
-        .ok_or("缺少 acemcp.baseUrl")?;
-    let token = acemcp
-        .get("token")
-        .and_then(|x| x.as_str())
-        .ok_or("缺少 acemcp.token")?;
-    Ok((base_url.to_string(), token.to_string()))
-}
-
-fn write_acemcp_settings(base_url: &str, token: &str) -> Result<(), String> {
-    let home = crate::platform::home_dir().ok_or("无 home")?;
-    let dir = home.join(".acemcp");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let toml = acemcp_toml(base_url, token);
-    crate::storage::atomic_write(&dir.join("settings.toml"), &toml)
-}
-
-/// 读当前 acemcp 凭证，缺失时返回空串（用于刷新前后比对，不报错）。
-/// pub(crate)：供 common_config 编排取「刷新前/后」基线。
-pub(crate) fn current_acemcp_credentials() -> (String, String) {
-    read_acemcp_credentials().unwrap_or_default()
-}
-
-/// acemcp 凭证(baseUrl, token)是否变化。
-fn acemcp_creds_changed(old: &(String, String), new: &(String, String)) -> bool {
-    old != new
-}
-
-/// 与插件 acemcpSetup.ts 的 TOML_CONFIG 完全一致
-fn acemcp_toml(base_url: &str, token: &str) -> String {
-    const TEXT_EXTENSIONS: &[&str] = &[
-        ".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".go", ".rs", ".cpp", ".c", ".h",
-        ".hpp", ".cs", ".rb", ".php", ".md", ".txt", ".json", ".yaml", ".yml", ".toml",
-        ".xml", ".html", ".css", ".scss", ".sql", ".sh", ".bash",
-    ];
-    const EXCLUDE_PATTERNS: &[&str] = &[
-        ".venv", "venv", ".env", "env", "node_modules", ".git", ".svn", ".hg", "__pycache__",
-        ".pytest_cache", ".mypy_cache", ".tox", ".eggs", "*.egg-info", "dist", "build", ".idea",
-        ".vscode", ".DS_Store", "*.pyc", "*.pyo", "*.pyd", ".Python", "pip-log.txt",
-        "pip-delete-this-directory.txt", ".coverage", "htmlcov", ".gradle", "target", "bin", "obj",
-    ];
-    let join = |arr: &[&str]| {
-        arr.iter()
-            .map(|s| format!("\"{s}\""))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    format!(
-        "BATCH_SIZE = 10\nMAX_LINES_PER_BLOB = 800\nBASE_URL = \"{base_url}\"\nTOKEN = \"{token}\"\nTEXT_EXTENSIONS = [{}]\nEXCLUDE_PATTERNS = [{}]\n",
-        join(TEXT_EXTENSIONS),
-        join(EXCLUDE_PATTERNS),
-    )
-}
-
 use std::process::{Command, Stdio};
 
 #[derive(serde::Serialize)]
@@ -119,6 +51,7 @@ pub struct ServiceStatus {
     pub message: String,
 }
 
+#[allow(dead_code)]
 fn spawn_background(cmd_line: &str) -> Result<(), String> {
     let shell = if cfg!(windows) { "cmd" } else { "sh" };
     let flag = if cfg!(windows) { "/C" } else { "-c" };
@@ -134,6 +67,7 @@ fn spawn_background(cmd_line: &str) -> Result<(), String> {
 }
 
 /// 构造按端口杀监听进程的 shell 命令（跨平台，便于单测）。
+#[allow(dead_code)]
 fn kill_port_cmd(port: u16) -> String {
     #[cfg(not(windows))]
     {
@@ -146,6 +80,7 @@ fn kill_port_cmd(port: u16) -> String {
 }
 
 /// 杀掉监听指定端口的进程。失败返回 Err，调用方自行决定是否容错。
+#[allow(dead_code)]
 fn kill_port(port: u16) -> Result<(), String> {
     let shell = if cfg!(windows) { "cmd" } else { "sh" };
     let flag = if cfg!(windows) { "/C" } else { "-c" };
@@ -168,60 +103,6 @@ fn wait_port(port: u16, attempts: u32) -> bool {
         std::thread::sleep(Duration::from_millis(500));
     }
     false
-}
-
-#[tauri::command]
-pub async fn ensure_acemcp_running() -> Result<ServiceStatus, String> {
-    tokio::task::spawn_blocking(|| {
-        let url = format!("http://127.0.0.1:{ACEMCP_PORT}");
-        if port_in_use(ACEMCP_PORT) {
-            return Ok(ServiceStatus {
-                running: true,
-                port: ACEMCP_PORT,
-                url,
-                message: "已在运行".into(),
-            });
-        }
-        let (base_url, token) = read_acemcp_credentials()?;
-        write_acemcp_settings(&base_url, &token)?;
-        spawn_background(&format!("npx acemcp-node --web-port {ACEMCP_PORT}"))?;
-        let running = wait_port(ACEMCP_PORT, 20);
-        Ok(ServiceStatus {
-            running,
-            port: ACEMCP_PORT,
-            url,
-            message: if running {
-                "启动成功".into()
-            } else {
-                "启动超时，请检查".into()
-            },
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// 当 acemcp 正在运行且凭证已变化时，热重启使新凭证生效。
-/// - 端口未在运行：不主动启动（保持按需语义），仅在凭证有效时刷新 settings.toml。
-/// - 凭证无变化：不打断正在运行的进程。
-/// 返回 Ok(true) 表示执行了重启，Ok(false) 表示未重启。
-pub(crate) fn reload_acemcp_if_running(
-    old: &(String, String),
-    new_base_url: &str,
-    new_token: &str,
-) -> Result<bool, String> {
-    let new = (new_base_url.to_string(), new_token.to_string());
-    if !acemcp_creds_changed(old, &new) {
-        return Ok(false);
-    }
-    // 凭证已变：始终把新值写入 settings.toml（下次启动也能用上）
-    write_acemcp_settings(new_base_url, new_token)?;
-    if !port_in_use(ACEMCP_PORT) {
-        return Ok(false); // 本来没跑，不主动起
-    }
-    kill_port(ACEMCP_PORT)?;
-    spawn_background(&format!("npx acemcp-node --web-port {ACEMCP_PORT}"))?;
-    Ok(true)
 }
 
 #[tauri::command]
@@ -343,17 +224,6 @@ fn run_shell_wait(cmd_line: &str, _timeout_secs: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_acemcp_creds_changed() {
-        let a = ("https://a".to_string(), "tok1".to_string());
-        let b = ("https://a".to_string(), "tok2".to_string());
-        let c = ("https://a".to_string(), "tok1".to_string());
-        assert!(acemcp_creds_changed(&a, &b)); // token 变
-        assert!(!acemcp_creds_changed(&a, &c)); // 完全相同
-        let d = ("https://x".to_string(), "tok1".to_string());
-        assert!(acemcp_creds_changed(&a, &d)); // baseUrl 变
-    }
 
     #[test]
     fn test_kill_port_cmd() {

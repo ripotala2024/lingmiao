@@ -238,8 +238,7 @@ fn needs_daily_refresh(
     }
 }
 
-/// 每日首次启动时调用：当日未刷新则拉取 common_configs，
-/// 若 acemcp 凭证变化且进程在跑则热重启。全程失败仅记日志，不向上抛断启动。
+/// 每日首次启动时调用：当日未刷新则拉取 common_configs。全程失败仅记日志，不向上抛断启动。
 pub(crate) async fn run_daily_refresh() {
     let serial = match load_lingmiao_credentials().await {
         Ok(c) if !c.serial.is_empty() => c.serial,
@@ -259,20 +258,8 @@ pub(crate) async fn run_daily_refresh() {
         return;
     }
 
-    // 刷新前基线
-    let old = crate::dev_tools::current_acemcp_credentials();
-
     if let Err(e) = fetch_common_configs(serial).await {
         eprintln!("[daily-refresh] 拉取 common_configs 失败: {e}");
-        return; // 保留旧配置
-    }
-
-    // 刷新后新凭证
-    let new = crate::dev_tools::current_acemcp_credentials();
-    match crate::dev_tools::reload_acemcp_if_running(&old, &new.0, &new.1) {
-        Ok(true) => eprintln!("[daily-refresh] acemcp 凭证已更新并重启"),
-        Ok(false) => {}
-        Err(e) => eprintln!("[daily-refresh] acemcp 重启失败: {e}"),
     }
 }
 
