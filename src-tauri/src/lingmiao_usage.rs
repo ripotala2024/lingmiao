@@ -289,10 +289,14 @@ mod tests {
 
     #[test]
     fn parse_auth_cookie_basic() {
-        let h = header_with_set_cookie(&[
-            "auth-token=sid_abc123; Path=/; Expires=Sun, 21 Jun 2026 08:51:27 GMT; \
-             Max-Age=604800; Secure; HttpOnly; SameSite=lax",
-        ]);
+        // 动态生成未来 7 天的 Expires，避免硬编码日期随时间过期（曾因固定 2026-06-21 变成时间炸弹）
+        let future = Utc::now() + chrono::Duration::days(7);
+        let expires = future.format("%a, %d %b %Y %H:%M:%S GMT");
+        let cookie = format!(
+            "auth-token=sid_abc123; Path=/; Expires={expires}; \
+             Max-Age=604800; Secure; HttpOnly; SameSite=lax"
+        );
+        let h = header_with_set_cookie(&[&cookie]);
         let (raw, exp) = parse_auth_cookie(&h).expect("parse ok");
         assert_eq!(raw, "auth-token=sid_abc123");
         assert!(exp > Utc::now());
