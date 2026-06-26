@@ -449,4 +449,119 @@ export const task = {
     color: "var(--text-hint)",
     textAlign: "center",
   },
+
+  // ─── QuickSkillDialog ────────────────────────────────────────────────────────
+  /** 弹窗卡片容器，窄于 modalBox，适合参数表单 */
+  quickSkillDialogBox: {
+    width: "min(480px, calc(100vw - 48px))",
+    maxHeight: "calc(100vh - 80px)",
+    overflowY: "auto",
+    background: "var(--bg-card)",
+    border: "1px solid var(--border-medium)",
+    borderRadius: 14,
+    boxShadow: "var(--shadow-popover)",
+    padding: "20px 24px 20px",
+    display: "flex",
+    flexDirection: "column" as const,
+    gap: 12,
+  },
+  /** 弹窗标题行 */
+  quickSkillDialogTitle: {
+    fontSize: 15,
+    fontWeight: 600,
+    color: "var(--text-primary)",
+    marginBottom: 4,
+  },
+  /** 单字段包装行 */
+  quickSkillField: {
+    display: "flex",
+    flexDirection: "column" as const,
+    gap: 4,
+  },
+  /** 字段标签 */
+  quickSkillLabel: {
+    fontSize: 12.5,
+    fontWeight: 500,
+    color: "var(--text-secondary)",
+  },
+  /** text 类型单行输入框 */
+  quickSkillInput: {
+    padding: "6px 9px",
+    fontSize: 13,
+    color: "var(--text-primary)",
+    background: "var(--bg-input)",
+    border: "1px solid var(--border-medium)",
+    borderRadius: 7,
+    outline: "none",
+    width: "100%",
+    boxSizing: "border-box" as const,
+  },
+  /** textarea 类型多行输入框 */
+  quickSkillTextarea: {
+    padding: "6px 9px",
+    fontSize: 13,
+    color: "var(--text-primary)",
+    background: "var(--bg-input)",
+    border: "1px solid var(--border-medium)",
+    borderRadius: 7,
+    outline: "none",
+    width: "100%",
+    minHeight: 72,
+    resize: "vertical" as const,
+    boxSizing: "border-box" as const,
+    fontFamily: "inherit",
+  },
+  /** 预览区标题行（含「优化提示词」按钮） */
+  quickSkillPreviewHeader: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    fontSize: 12,
+    color: "var(--text-hint)",
+    marginTop: 4,
+  },
+  /** 最终提示词预览 pre 块 */
+  quickSkillPreview: {
+    fontSize: 12,
+    color: "var(--text-secondary)",
+    background: "var(--bg-input)",
+    border: "1px solid var(--border-dim)",
+    borderRadius: 7,
+    padding: "8px 10px",
+    whiteSpace: "pre-wrap" as const,
+    wordBreak: "break-word" as const,
+    maxHeight: 120,
+    overflowY: "auto",
+    margin: 0,
+  },
+  /** 「优化提示词」按钮 */
+  quickSkillOptimizeBtn: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 4,
+    padding: "3px 8px",
+    fontSize: 11.5,
+    color: "var(--text-hint)",
+    background: "transparent",
+    border: "1px solid var(--border-dim)",
+    borderRadius: 5,
+    cursor: "pointer",
+  },
+  /** 底部操作行 */
+  quickSkillActions: {
+    display: "flex",
+    justifyContent: "flex-end",
+    marginTop: 4,
+  },
+  /** 「填入任务」主按钮 */
+  quickSkillSubmitBtn: {
+    padding: "7px 18px",
+    fontSize: 13,
+    fontWeight: 600,
+    color: "var(--primary-action-fg)",
+    background: "var(--primary-action-bg)",
+    border: "none",
+    borderRadius: 7,
+    cursor: "pointer",
+  },
 } satisfies Record<string, React.CSSProperties>;
