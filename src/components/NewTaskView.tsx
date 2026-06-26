@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo } from "react";
+import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { TriangleAlert, Sparkles } from "lucide-react";
 import type { Project, AgentType, PermissionMode, ClaudeSkillInfo } from "../types";
@@ -92,6 +92,22 @@ export function NewTaskView({
 }) {
   const { t } = useI18n();
   const { showToast } = useToast();
+
+  const handleOptimize = useCallback(
+    async (raw: string): Promise<string> => {
+      try {
+        return await invoke<string>("optimize_prompt", {
+          projectPath: project.path,
+          rawPrompt: raw,
+        });
+      } catch (e) {
+        showToast(`优化失败：${String(e)}`, "error");
+        return raw;
+      }
+    },
+    [project.path, showToast],
+  );
+
   const [agent, setAgent] = useState<AgentType>(initialDraft?.agent ?? "claude");
   const [permMode, setPermMode] = useState<PermissionMode>(initialDraft?.permMode ?? "full_access");
   const [planMode, setPlanMode] = useState(initialDraft?.planMode ?? false);
@@ -503,6 +519,7 @@ export function NewTaskView({
           editorHandle.insertText(prompt);
           setIsEmpty(false);
         }}
+        optimize={handleOptimize}
       />
 
       {/* Missing context file warning */}
