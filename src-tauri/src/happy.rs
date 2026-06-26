@@ -414,13 +414,15 @@ pub struct HappyEffectiveUrls {
     pub webapp_url: String,
 }
 
-/// 返回当前生效的 server_url 与 webapp_url，供前端展示与请求使用。
+/// 返回 resolve 后实际生效的 server/webapp URL，供 UI 展示为 placeholder。
 #[tauri::command]
-pub async fn happy_effective_urls() -> HappyEffectiveUrls {
-    HappyEffectiveUrls {
+pub async fn happy_effective_urls() -> Result<HappyEffectiveUrls, String> {
+    tokio::task::spawn_blocking(|| HappyEffectiveUrls {
         server_url: resolve_server_url(),
         webapp_url: resolve_webapp_url(),
-    }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// backend `GET /v1/sessions` 返回的单条原始会话（metadata 为加密 b64）。
