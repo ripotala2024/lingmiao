@@ -109,14 +109,14 @@ export function HappyPanel() {
     setError("");
     setBusy(true);
     try {
-      const port = await invoke<number>("happy_daemon_restart");
-      setDaemonPort(port);
+      await invoke("happy_daemon_restart");
+      await refresh();
     } catch (e) {
       setError(String(e));
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [refresh]);
 
   const save = useCallback(async () => {
     setError("");
