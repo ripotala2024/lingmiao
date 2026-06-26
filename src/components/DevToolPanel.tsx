@@ -9,7 +9,7 @@ export function DevToolPanel({
   width,
   visible = true,
 }: {
-  command: "ensure_acemcp_running" | "ensure_claude_mem_running";
+  command: "ensure_claude_mem_running";
   title: string;
   /** 右侧窄面板模式给定固定宽度；主编辑区模式留空，自适应填满 */
   width?: number;

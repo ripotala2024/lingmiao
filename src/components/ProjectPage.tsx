@@ -542,15 +542,6 @@ export function ProjectPage({
                 display: mainTool ? "flex" : "none",
               }}
             >
-              {mountedTools.has("code-index") && (
-                <ErrorBoundary label="代码索引">
-                  <DevToolPanel
-                    command="ensure_acemcp_running"
-                    title={t("toolbar.codeIndex")}
-                    visible={mainTool === "code-index"}
-                  />
-                </ErrorBoundary>
-              )}
               {mountedTools.has("memory") && (
                 <ErrorBoundary label="记忆管理">
                   <DevToolPanel
