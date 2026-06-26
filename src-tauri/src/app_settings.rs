@@ -345,15 +345,12 @@ fn get_agent_launch_spec_from_settings(settings: &AppSettings, agent: &str) -> A
     let mut spec =
         resolve_agent_launch_spec_from_path(agent, &get_agent_configured_path(settings, agent));
     if agent == "happy" {
-        // 非空 URL 才注入，避免覆盖进程已有的环境变量默认值
-        if !settings.happy_server_url.is_empty() {
-            spec.extra_env
-                .push(("HAPPY_SERVER_URL".to_string(), settings.happy_server_url.clone()));
-        }
-        if !settings.happy_webapp_url.is_empty() {
-            spec.extra_env
-                .push(("HAPPY_WEBAPP_URL".to_string(), settings.happy_webapp_url.clone()));
-        }
+        // 始终注入 resolve 后的值（settings > env > nexus 默认），确保未配置的机器
+        // 也能自动补到 nexus 默认地址，而非依赖进程已有的环境变量。
+        spec.extra_env
+            .push(("HAPPY_SERVER_URL".to_string(), crate::happy::resolve_server_url()));
+        spec.extra_env
+            .push(("HAPPY_WEBAPP_URL".to_string(), crate::happy::resolve_webapp_url()));
     }
     spec
 }
@@ -708,18 +705,28 @@ mod tests {
     }
 
     #[test]
-    fn happy_launch_spec_injects_nonempty_urls() {
+    fn happy_launch_spec_always_injects_resolved_urls() {
+        // 即使 settings 里 webapp_url 为空，也应始终注入 resolve 后的值（nexus 默认）。
         let s = AppSettings {
-            happy_server_url: "https://srv".to_string(),
+            happy_server_url: "".to_string(),
             happy_webapp_url: "".to_string(),
             ..AppSettings::default()
         };
         let spec = get_agent_launch_spec_from_settings(&s, "happy");
-        assert!(spec
+        // 两个 key 都必须存在，且值非空（resolve 后至少返回 nexus 默认地址）
+        let server = spec
             .extra_env
             .iter()
-            .any(|(k, v)| k == "HAPPY_SERVER_URL" && v == "https://srv"));
-        // 空串不注入
-        assert!(!spec.extra_env.iter().any(|(k, _)| k == "HAPPY_WEBAPP_URL"));
+            .find(|(k, _)| k == "HAPPY_SERVER_URL")
+            .map(|(_, v)| v.as_str());
+        let webapp = spec
+            .extra_env
+            .iter()
+            .find(|(k, _)| k == "HAPPY_WEBAPP_URL")
+            .map(|(_, v)| v.as_str());
+        assert!(server.is_some(), "HAPPY_SERVER_URL must always be injected");
+        assert!(!server.unwrap().is_empty(), "HAPPY_SERVER_URL must not be empty");
+        assert!(webapp.is_some(), "HAPPY_WEBAPP_URL must always be injected");
+        assert!(!webapp.unwrap().is_empty(), "HAPPY_WEBAPP_URL must not be empty");
     }
 }
