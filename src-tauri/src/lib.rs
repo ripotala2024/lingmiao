@@ -195,6 +195,7 @@ pub fn run() {
             fs::search_project_files,
             git::generate_commit_message,
             agent_assist::generate_task_name,
+            agent_assist::optimize_prompt,
             git::git_status,
             git::git_list_branches,
             git::git_create_branch,

@@ -222,6 +222,7 @@ export interface PromptEditorHandle {
   clear: () => void;
   focus: () => void;
   insertSkill: (slashName: string) => void;
+  insertText: (text: string) => void;
 }
 
 export interface PromptEditorContent {
@@ -263,6 +264,38 @@ export function usePromptEditor() {
       sel?.removeAllRanges();
       sel?.addRange(after);
       // 程序化插入不触发 input 事件，手动派发以驱动 isEmpty/捕获/提及更新
+      editor.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    },
+    insertText: (text: string) => {
+      const editor = editorRef.current;
+      if (!editor || !text) return;
+      editor.focus();
+      const sel = window.getSelection();
+      let range: Range;
+      if (sel && sel.rangeCount > 0 && editor.contains(sel.getRangeAt(0).startContainer)) {
+        range = sel.getRangeAt(0);
+        range.deleteContents();
+      } else {
+        range = document.createRange();
+        range.selectNodeContents(editor);
+        range.collapse(false);
+      }
+      // 多行文本：用 <br> 分隔保留换行（contenteditable 中 \n 不换行）
+      const frag = document.createDocumentFragment();
+      const lines = text.split("\n");
+      lines.forEach((line, i) => {
+        if (i > 0) frag.appendChild(document.createElement("br"));
+        frag.appendChild(document.createTextNode(line));
+      });
+      const lastNode = frag.lastChild;
+      range.insertNode(frag);
+      if (lastNode) {
+        const after = document.createRange();
+        after.setStartAfter(lastNode);
+        after.collapse(true);
+        sel?.removeAllRanges();
+        sel?.addRange(after);
+      }
       editor.dispatchEvent(new InputEvent("input", { bubbles: true }));
     },
   };
