@@ -28,6 +28,9 @@ const NAMING_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_TITLE_CHARS: usize = 120;
 const MAX_PROMPT_CHARS: usize = 4000;
 
+const OPTIMIZE_INSTRUCTION: &str = "你是提示词优化助手。请把下面用户提供的任务草稿整理润色成一段清晰、结构化、可直接交给编码助手执行的中文任务提示词。要求：保留原意与全部关键信息，补全隐含上下文使其更明确，不要执行任务本身，不要添加解释或额外说明，只输出优化后的提示词正文。\n\n用户草稿：\n";
+const OPTIMIZE_MAX_TOKENS: u32 = 1024;
+
 fn build_naming_prompt(original_prompt: &str, summary: Option<&str>) -> String {
     let summary_text = summary.unwrap_or(NAMING_FALLBACK_SUMMARY);
     NAMING_PROMPT_TEMPLATE
@@ -275,6 +278,50 @@ fn truncate_prompt(prompt: String) -> String {
     }
 }
 
+/// 去除 LLM 输出中可能包裹的代码围栏（``` 或 ```text 等）及首尾空白。
+fn clean_optimized(raw: &str) -> String {
+    let t = raw.trim();
+    let lines: Vec<&str> = t.lines().collect();
+    if lines.len() >= 2
+        && lines[0].trim_start().starts_with("```")
+        && lines[lines.len() - 1].trim_end() == "```"
+    {
+        lines[1..lines.len() - 1].join("\n").trim().to_string()
+    } else {
+        t.to_string()
+    }
+}
+
+/// 调用 haiku 优化用户草稿提示词。
+/// 凭证缺失时直接返回 Err，不兜底 codex。
+#[tauri::command]
+pub async fn optimize_prompt(
+    project_path: String,
+    raw_prompt: String,
+) -> Result<String, String> {
+    // 校验项目路径
+    let p = project_path.clone();
+    tokio::task::spawn_blocking(move || validate_project_path_for_naming(&p))
+        .await
+        .map_err(|e| format!("project_path 校验线程错误: {}", e))??;
+
+    let truncated = truncate_prompt(raw_prompt);
+    if truncated.trim().is_empty() {
+        return Err("提示词为空，无需优化".into());
+    }
+
+    let creds = crate::agent_assist_http::read_claude_credentials()
+        .ok_or_else(|| "未找到 Claude API 凭证（ANTHROPIC_API_KEY 未设置）".to_string())?;
+
+    let full_prompt = format!("{}{}", OPTIMIZE_INSTRUCTION, truncated);
+    let raw = crate::agent_assist_http::call_haiku_messages(&creds, &full_prompt, OPTIMIZE_MAX_TOKENS, NAMING_TIMEOUT).await?;
+    let result = clean_optimized(&raw);
+    if result.is_empty() {
+        return Err("haiku 返回空结果".into());
+    }
+    Ok(result)
+}
+
 #[tauri::command]
 pub async fn generate_task_name(
     project_path: String,
@@ -485,5 +532,12 @@ mod tests {
     fn build_naming_prompt_without_summary_uses_fallback() {
         let p = build_naming_prompt("写个 hello world", None);
         assert!(p.contains(NAMING_FALLBACK_SUMMARY));
+    }
+
+    #[test]
+    fn clean_optimized_strips_code_fence() {
+        assert_eq!(clean_optimized("```\n你好\n```"), "你好");
+        assert_eq!(clean_optimized("  正文  "), "正文");
+        assert_eq!(clean_optimized("```text\nA\nB\n```"), "A\nB");
     }
 }
