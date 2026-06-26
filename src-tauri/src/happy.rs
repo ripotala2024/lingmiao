@@ -79,6 +79,16 @@ pub async fn happy_daemon_status() -> Result<Option<u16>, String> {
     .map_err(|e| e.to_string())
 }
 
+/// happy 子进程统一环境：登录 shell 的 PATH + resolve 后的 server/webapp URL。
+/// 保证 GUI 启动（PATH 不含 nvm）也能找到 node，且未配机器也连到 nexus。
+fn happy_spawn_env() -> Vec<(String, String)> {
+    vec![
+        ("PATH".to_string(), crate::platform::login_shell_path().to_string()),
+        ("HAPPY_SERVER_URL".to_string(), resolve_server_url()),
+        ("HAPPY_WEBAPP_URL".to_string(), resolve_webapp_url()),
+    ]
+}
+
 /// daemon 已运行直接返回端口，否则 `happy daemon start` 拉起并轮询至就绪（最多 5s）。
 #[tauri::command]
 pub async fn happy_daemon_ensure() -> Result<u16, String> {
@@ -100,10 +110,12 @@ pub async fn happy_daemon_ensure() -> Result<u16, String> {
         return Err("happy 未安装".into());
     }
     tokio::task::spawn_blocking(move || {
-        std::process::Command::new(&happy)
-            .arg("daemon")
-            .arg("start")
-            .spawn()
+        let mut cmd = std::process::Command::new(&happy);
+        cmd.arg("daemon").arg("start");
+        for (k, v) in happy_spawn_env() {
+            cmd.env(k, v);
+        }
+        cmd.spawn()
     })
     .await
     .map_err(|e| e.to_string())?
