@@ -162,13 +162,27 @@ pub async fn happy_daemon_stop() -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
-/// 重启 daemon：先 stop 再 ensure（最多等 5s 就绪）。
+/// 重启 daemon：先 stop，轮询确认旧进程真正退出（最多 3s），再 ensure。
 /// 返回新 daemon 的 httpPort。
 #[tauri::command]
 pub async fn happy_daemon_restart() -> Result<u16, String> {
+    use std::time::{Duration, Instant};
     happy_daemon_stop().await?;
-    // 等待旧进程退出后再 ensure，避免 state 文件竞争
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let still_alive = tokio::task::spawn_blocking(|| {
+            read_daemon_state().map(|s| pid_alive(s.pid)).unwrap_or(false)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if !still_alive {
+            break;
+        }
+        if Instant::now() > deadline {
+            return Err("daemon 停止超时".into());
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
     happy_daemon_ensure().await
 }
 
