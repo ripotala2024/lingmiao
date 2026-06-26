@@ -227,6 +227,7 @@ pub fn run() {
             happy::happy_daemon_ensure,
             happy::happy_daemon_stop,
             happy::happy_daemon_restart,
+            happy::happy_effective_urls,
             happy::happy_list_local_sessions,
             happy::happy_stop_session,
             happy::happy_auth_status,

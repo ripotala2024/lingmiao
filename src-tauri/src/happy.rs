@@ -407,6 +407,22 @@ pub fn resolve_webapp_url() -> String {
     pick_url(&settings_url, &shell_env_value("HAPPY_WEBAPP_URL"), HAPPY_DEFAULT_WEBAPP_URL)
 }
 
+/// 当前生效的 happy server / webapp URL（优先级：settings > env > 默认值）。
+#[derive(Debug, Serialize, PartialEq)]
+pub struct HappyEffectiveUrls {
+    pub server_url: String,
+    pub webapp_url: String,
+}
+
+/// 返回当前生效的 server_url 与 webapp_url，供前端展示与请求使用。
+#[tauri::command]
+pub async fn happy_effective_urls() -> HappyEffectiveUrls {
+    HappyEffectiveUrls {
+        server_url: resolve_server_url(),
+        webapp_url: resolve_webapp_url(),
+    }
+}
+
 /// backend `GET /v1/sessions` 返回的单条原始会话（metadata 为加密 b64）。
 #[derive(Deserialize)]
 struct RawSession {
@@ -691,5 +707,18 @@ mod tests {
         let s = parse_auth_status("Not authenticated. Run 'happy auth login'.\n");
         assert!(!s.logged_in);
         assert!(s.machine_id.is_none());
+    }
+
+    #[test]
+    fn effective_urls_serializes_fields() {
+        let urls = HappyEffectiveUrls {
+            server_url: "https://server.example.com".to_string(),
+            webapp_url: "https://app.example.com".to_string(),
+        };
+        let json = serde_json::to_string(&urls).expect("应序列化");
+        assert!(json.contains("\"server_url\""));
+        assert!(json.contains("\"webapp_url\""));
+        assert!(json.contains("https://server.example.com"));
+        assert!(json.contains("https://app.example.com"));
     }
 }
