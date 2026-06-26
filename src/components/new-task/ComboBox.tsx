@@ -22,32 +22,31 @@ export function ComboBox({ value, options, placeholder, onChange }: ComboBoxProp
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <div style={s.comboBoxWrap}>
-        {/* Anchor 与 wrap 等宽，使下拉列表对齐输入框 */}
-        <Popover.Anchor asChild>
-          <div style={{ width: "100%", display: "flex", alignItems: "center" }}>
-            <input
-              role="textbox"
-              style={s.comboBoxInput}
-              value={value}
-              placeholder={placeholder}
-              onChange={(e) => onChange(e.target.value)}
-              onFocus={() => setOpen(true)}
-            />
-          </div>
-        </Popover.Anchor>
-        {/* 箭头触发器叠加在输入框右侧 */}
-        <Popover.Trigger asChild>
+      {/* 整个 wrap 作为定位锚点：完整尺寸的 relative 容器，浮层据此对齐输入框。
+          不再用 absolute 箭头当 Popover.Trigger（会导致参照矩形塌陷到 0,0）。 */}
+      <Popover.Anchor asChild>
+        <div style={s.comboBoxWrap}>
+          <input
+            role="textbox"
+            style={s.comboBoxInput}
+            value={value}
+            placeholder={placeholder}
+            onChange={(e) => onChange(e.target.value)}
+            onFocus={() => setOpen(true)}
+          />
+          {/* 箭头仅作视觉切换按钮，不参与 Popover 定位 */}
           <button
             type="button"
             style={s.comboBoxArrow}
             tabIndex={-1}
             aria-label="展开选项"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setOpen((v) => !v)}
           >
             <ChevronDown size={14} />
           </button>
-        </Popover.Trigger>
-      </div>
+        </div>
+      </Popover.Anchor>
       <Popover.Portal>
         <Popover.Content
           style={s.comboBoxList}

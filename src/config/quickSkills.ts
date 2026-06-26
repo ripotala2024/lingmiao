@@ -10,6 +10,8 @@ export interface QuickSkillField {
   placeholder?: string;
   options?: string[];
   optionsSource?: "branches";
+  /** 下拉框的默认推荐值（静态字段直接用；branches 字段作为分支加载失败时的兜底） */
+  defaultValue?: string;
 }
 
 export interface QuickSkill {
@@ -28,7 +30,8 @@ export function buildFullPrompt(
 ): string {
   const body = skill.buildPrompt(values).trim();
   if (!body) return "";
-  return `${body}\n\n${skill.slashName}`;
+  // 命令/技能在前，正文在后
+  return `${skill.slashName}\n\n${body}`;
 }
 
 export const QUICK_SKILLS: QuickSkill[] = [
@@ -100,11 +103,11 @@ export const QUICK_SKILLS: QuickSkill[] = [
     fields: [
       { key: "desc", label: "画面描述", type: "textarea", required: true },
       { key: "style", label: "风格", type: "combobox",
-        options: ["写实", "动漫", "水彩", "油画", "赛博朋克", "扁平插画"] },
+        options: ["写实", "动漫", "水彩", "油画", "赛博朋克", "扁平插画"], defaultValue: "写实" },
       { key: "ratio", label: "尺寸比例", type: "combobox",
-        options: ["1:1", "16:9", "9:16", "4:3"] },
+        options: ["1:1", "16:9", "9:16", "4:3"], defaultValue: "1:1" },
       { key: "model", label: "模型", type: "combobox",
-        options: ["gpt-image-2", "gemini-3-pro-image-preview"] },
+        options: ["gpt-image-2", "gemini-3-pro-image-preview"], defaultValue: "gpt-image-2" },
     ],
     buildPrompt: (v) => {
       const parts = [v.desc];
@@ -122,7 +125,7 @@ export const QUICK_SKILLS: QuickSkill[] = [
     fields: [
       { key: "content", label: "要表达的内容", type: "textarea", required: true },
       { key: "kind", label: "图类型", type: "combobox",
-        options: ["架构图", "流程图", "时序图", "状态机", "ER图", "时间轴", "泳道", "象限"] },
+        options: ["架构图", "流程图", "时序图", "状态机", "ER图", "时间轴", "泳道", "象限"], defaultValue: "架构图" },
     ],
     buildPrompt: (v) => [
       v.content && `要画：${v.content}`,
@@ -137,7 +140,7 @@ export const QUICK_SKILLS: QuickSkill[] = [
     fields: [
       { key: "topic", label: "搜索主题", type: "textarea", required: true },
       { key: "depth", label: "深度", type: "combobox",
-        options: ["快速", "标准", "深度递归"] },
+        options: ["快速", "标准", "深度递归"], defaultValue: "标准" },
     ],
     buildPrompt: (v) => [
       v.topic && `搜索：${v.topic}`,

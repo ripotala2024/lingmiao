@@ -54,7 +54,7 @@
   - `interface QuickSkillField { key; label; type: FieldType; required?; placeholder?; options?: string[]; optionsSource?: "branches" }`
   - `interface QuickSkill { id; label; icon; slashName; fields: QuickSkillField[]; buildPrompt: (v: Record<string,string>) => string; agentFilter?: AgentType[] }`
   - `const QUICK_SKILLS: QuickSkill[]`
-  - `function buildFullPrompt(skill: QuickSkill, values: Record<string,string>): string` — 返回 `skill.buildPrompt(values)` 非空时加 `\n\n${skill.slashName}`，正文为空时返回 `""`
+  - `function buildFullPrompt(skill: QuickSkill, values: Record<string,string>): string` — 正文非空时返回 `${skill.slashName}\n\n${正文}`（命令/技能在前），正文为空时返回 `""`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -89,9 +89,9 @@ describe("buildFullPrompt", () => {
     expect(body).not.toContain("风格");
   });
 
-  it("正文非空时末尾追加 slashName", () => {
+  it("正文非空时开头是 slashName", () => {
     const full = buildFullPrompt(draw, { desc: "橘猫" });
-    expect(full.endsWith("/draw")).toBe(true);
+    expect(full.startsWith("/draw")).toBe(true);
     expect(full).toContain("橘猫");
   });
 

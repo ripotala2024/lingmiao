@@ -551,6 +551,7 @@ export const task = {
   quickSkillActions: {
     display: "flex",
     justifyContent: "flex-end",
+    gap: 8,
     marginTop: 4,
   },
   /** 「填入任务」主按钮 */

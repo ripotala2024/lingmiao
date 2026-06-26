@@ -27,7 +27,14 @@ export function QuickSkillDialog({
   onClose,
   optimize,
 }: QuickSkillDialogProps) {
-  const [values, setValues] = useState<Record<string, string>>({});
+  // 用静态默认值初始化 values（仅 combobox 的 defaultValue），动态 branches 字段在加载后再填
+  const [values, setValues] = useState<Record<string, string>>(() => {
+    const init: Record<string, string> = {};
+    for (const f of skill.fields) {
+      if (f.defaultValue && f.optionsSource !== "branches") init[f.key] = f.defaultValue;
+    }
+    return init;
+  });
   const [branches, setBranches] = useState<string[]>([]);
   const [optimizing, setOptimizing] = useState(false);
   // 优化后覆盖预览正文；用户改动字段时丢弃
@@ -35,15 +42,35 @@ export function QuickSkillDialog({
 
   // 仅当有 branches 类字段时才拉取，失败静默留空（仍可自由输入）
   useEffect(() => {
-    if (!skill.fields.some((f) => f.optionsSource === "branches") || !projectPath) return;
+    const branchFields = skill.fields.filter((f) => f.optionsSource === "branches");
+    if (branchFields.length === 0 || !projectPath) return;
     invoke<GitBranchInfo[]>("git_list_branches", { projectPath })
-      .then((list) => setBranches(list.filter((b) => b.remote === null).map((b) => b.name)))
+      .then((list) => {
+        const local = list.filter((b) => b.remote === null);
+        const names = local.map((b) => b.name);
+        setBranches(names);
+        // 为每个分支字段挑默认值（用户未填时）：优先 main/master，否则当前分支，再否则配置兜底
+        const preferred =
+          names.find((n) => n === "main" || n === "master") ??
+          local.find((b) => b.current)?.name ??
+          undefined;
+        if (preferred) {
+          setValues((prev) => {
+            const next = { ...prev };
+            for (const f of branchFields) {
+              if (!(next[f.key] ?? "").trim()) next[f.key] = preferred;
+            }
+            return next;
+          });
+        }
+      })
       .catch(() => setBranches([]));
   }, [skill, projectPath]);
 
   const body = useMemo(() => skill.buildPrompt(values).trim(), [skill, values]);
   const previewBody = override ?? body;
-  const fullPrompt = previewBody ? `${previewBody}\n\n${skill.slashName}` : "";
+  // 命令/技能在前，正文在后
+  const fullPrompt = previewBody ? `${skill.slashName}\n\n${previewBody}` : "";
   const canSubmit = skill.fields.every((f) => !f.required || (values[f.key] ?? "").trim());
 
   function setField(key: string, v: string) {
@@ -53,7 +80,8 @@ export function QuickSkillDialog({
   }
 
   async function handleOptimize() {
-    if (!optimize || !body || optimizing) return;
+    // 必填项未满足或正文为空时不允许优化（优化空内容没有意义）
+    if (!optimize || !canSubmit || !body || optimizing) return;
     setOptimizing(true);
     try {
       const optimized = await optimize(body);
@@ -67,7 +95,7 @@ export function QuickSkillDialog({
   }
 
   function handleSubmit() {
-    const out = override ? `${override}\n\n${skill.slashName}` : buildFullPrompt(skill, values);
+    const out = override ? `${skill.slashName}\n\n${override}` : buildFullPrompt(skill, values);
     if (out) onSubmit(out);
   }
 
@@ -120,7 +148,7 @@ export function QuickSkillDialog({
           <button
             type="button"
             style={s.quickSkillOptimizeBtn}
-            disabled={!optimize || !body || optimizing}
+            disabled={!optimize || !canSubmit || !body || optimizing}
             onClick={handleOptimize}
           >
             <Sparkles size={12} /> {optimizing ? "优化中…" : "优化提示词"}
@@ -129,6 +157,9 @@ export function QuickSkillDialog({
         <pre style={s.quickSkillPreview}>{fullPrompt || "（填写上方字段后生成）"}</pre>
 
         <div style={s.quickSkillActions}>
+          <button type="button" style={s.modalCancelBtn} onClick={onClose}>
+            取消
+          </button>
           <button
             type="button"
             style={s.quickSkillSubmitBtn}

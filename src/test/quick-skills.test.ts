@@ -15,6 +15,18 @@ describe("QUICK_SKILLS 配置", () => {
       expect(s.fields.some((f) => f.required)).toBe(true);
     }
   });
+
+  it("静态下拉字段（有 options）都配了推荐默认值", () => {
+    for (const s of QUICK_SKILLS) {
+      for (const f of s.fields) {
+        if (f.type === "combobox" && f.options && f.options.length > 0) {
+          expect(f.defaultValue, `${s.id}.${f.key} 缺少 defaultValue`).toBeTruthy();
+          // 默认值必须是候选之一
+          expect(f.options).toContain(f.defaultValue);
+        }
+      }
+    }
+  });
 });
 
 describe("buildFullPrompt", () => {
@@ -27,9 +39,9 @@ describe("buildFullPrompt", () => {
     expect(body).not.toContain("风格");
   });
 
-  it("正文非空时末尾追加 slashName", () => {
+  it("正文非空时开头是 slashName", () => {
     const full = buildFullPrompt(draw, { desc: "橘猫" });
-    expect(full.endsWith("/draw")).toBe(true);
+    expect(full.startsWith("/draw")).toBe(true);
     expect(full).toContain("橘猫");
   });
 
