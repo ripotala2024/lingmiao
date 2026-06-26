@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { CheckCircle2, XCircle, RefreshCw } from "lucide-react";
 import { useI18n } from "../../i18n";
 import s from "../../styles";
-import type { AppSettings, HappyAuthStatus } from "./types";
+import type { AppSettings, HappyAuthStatus, HappyEffectiveUrls } from "./types";
 import { OPEN_HAPPY_LOGIN_EVENT } from "./types";
 
 function StatusIcon({ ok }: { ok: boolean }) {
@@ -22,17 +22,19 @@ export function HappyPanel() {
   const [daemonPort, setDaemonPort] = useState<number | null>(null);
   const [serverUrl, setServerUrl] = useState("");
   const [webappUrl, setWebappUrl] = useState("");
+  const [effectiveUrls, setEffectiveUrls] = useState<HappyEffectiveUrls | null>(null);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const refresh = useCallback(async () => {
-    const [avail, status, port, settings] = await Promise.allSettled([
+    const [avail, status, port, settings, urls] = await Promise.allSettled([
       invoke<boolean | string>("happy_available"),
       invoke<HappyAuthStatus>("happy_auth_status"),
       invoke<number | null>("happy_daemon_status"),
       invoke<AppSettings>("load_app_settings"),
+      invoke<HappyEffectiveUrls>("happy_effective_urls"),
     ]);
     if (avail.status === "fulfilled") {
       setAvailable(!!avail.value);
@@ -44,6 +46,7 @@ export function HappyPanel() {
       setServerUrl(settings.value.happy_server_url ?? "");
       setWebappUrl(settings.value.happy_webapp_url ?? "");
     }
+    if (urls.status === "fulfilled") setEffectiveUrls(urls.value);
   }, []);
 
   useEffect(() => {
@@ -88,6 +91,32 @@ export function HappyPanel() {
       setBusy(false);
     }
   }, []);
+
+  const stopDaemon = useCallback(async () => {
+    setError("");
+    setBusy(true);
+    try {
+      await invoke("happy_daemon_stop");
+      await refresh();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [refresh]);
+
+  const restartDaemon = useCallback(async () => {
+    setError("");
+    setBusy(true);
+    try {
+      await invoke("happy_daemon_restart");
+      await refresh();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [refresh]);
 
   const save = useCallback(async () => {
     setError("");
@@ -177,17 +206,32 @@ export function HappyPanel() {
           </span>
         </div>
         <div style={s.hooksPanelActions}>
-          <button
-            style={
-              disabled || daemonPort != null
-                ? { ...s.hooksPanelPrimaryBtn, ...s.hooksPanelBtnDisabled }
-                : s.hooksPanelPrimaryBtn
-            }
-            disabled={disabled || daemonPort != null}
-            onClick={startDaemon}
-          >
-            {t("appSettings.happy.startDaemon")}
-          </button>
+          {daemonPort == null ? (
+            <button
+              style={disabled ? { ...s.hooksPanelPrimaryBtn, ...s.hooksPanelBtnDisabled } : s.hooksPanelPrimaryBtn}
+              disabled={disabled}
+              onClick={startDaemon}
+            >
+              {t("appSettings.happy.startDaemon")}
+            </button>
+          ) : (
+            <>
+              <button
+                style={disabled ? { ...s.hooksPanelDangerBtn, ...s.hooksPanelBtnDisabled } : s.hooksPanelDangerBtn}
+                disabled={disabled}
+                onClick={stopDaemon}
+              >
+                {t("appSettings.happy.stopDaemon")}
+              </button>
+              <button
+                style={disabled ? { ...s.hooksPanelPrimaryBtn, ...s.hooksPanelBtnDisabled } : s.hooksPanelPrimaryBtn}
+                disabled={disabled}
+                onClick={restartDaemon}
+              >
+                {t("appSettings.happy.restartDaemon")}
+              </button>
+            </>
+          )}
           <button style={s.hooksPanelSecondaryBtn} disabled={busy} onClick={refresh}>
             <RefreshCw size={12} />
             {t("appSettings.happy.refresh")}
@@ -204,7 +248,7 @@ export function HappyPanel() {
             id="happy-server-url"
             style={s.happyEnvInput}
             value={serverUrl}
-            placeholder={t("appSettings.happy.urlPlaceholder")}
+            placeholder={effectiveUrls?.server_url || t("appSettings.happy.urlPlaceholder")}
             onChange={(e) => setServerUrl(e.target.value)}
           />
         </div>
@@ -216,7 +260,7 @@ export function HappyPanel() {
             id="happy-webapp-url"
             style={s.happyEnvInput}
             value={webappUrl}
-            placeholder={t("appSettings.happy.urlPlaceholder")}
+            placeholder={effectiveUrls?.webapp_url || t("appSettings.happy.urlPlaceholder")}
             onChange={(e) => setWebappUrl(e.target.value)}
           />
         </div>

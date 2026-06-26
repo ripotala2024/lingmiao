@@ -12,8 +12,10 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-/// happy CLI 缺省 backend 地址（与 `process.env.HAPPY_SERVER_URL || 默认` 一致）。
-const HAPPY_DEFAULT_SERVER_URL: &str = "https://api.cluster-fluster.com";
+/// happy CLI 缺省 backend 地址（nexus 自建）。
+const HAPPY_DEFAULT_SERVER_URL: &str = "https://happy-api.nexus.lingmiaoai.com";
+/// happy webapp 缺省地址（nexus 自建）。
+const HAPPY_DEFAULT_WEBAPP_URL: &str = "https://happy.nexus.lingmiaoai.com";
 
 #[derive(Debug, Deserialize)]
 pub struct DaemonState {
@@ -77,6 +79,16 @@ pub async fn happy_daemon_status() -> Result<Option<u16>, String> {
     .map_err(|e| e.to_string())
 }
 
+/// happy 子进程统一环境：登录 shell 的 PATH + resolve 后的 server/webapp URL。
+/// 保证 GUI 启动（PATH 不含 nvm）也能找到 node，且未配机器也连到 nexus。
+fn happy_spawn_env() -> Vec<(String, String)> {
+    vec![
+        ("PATH".to_string(), crate::platform::login_shell_path().to_string()),
+        ("HAPPY_SERVER_URL".to_string(), resolve_server_url()),
+        ("HAPPY_WEBAPP_URL".to_string(), resolve_webapp_url()),
+    ]
+}
+
 /// daemon 已运行直接返回端口，否则 `happy daemon start` 拉起并轮询至就绪（最多 5s）。
 #[tauri::command]
 pub async fn happy_daemon_ensure() -> Result<u16, String> {
@@ -98,10 +110,12 @@ pub async fn happy_daemon_ensure() -> Result<u16, String> {
         return Err("happy 未安装".into());
     }
     tokio::task::spawn_blocking(move || {
-        std::process::Command::new(&happy)
-            .arg("daemon")
-            .arg("start")
-            .spawn()
+        let mut cmd = std::process::Command::new(&happy);
+        cmd.arg("daemon").arg("start");
+        for (k, v) in happy_spawn_env() {
+            cmd.env(k, v);
+        }
+        cmd.spawn()
     })
     .await
     .map_err(|e| e.to_string())?
@@ -124,6 +138,52 @@ pub async fn happy_daemon_ensure() -> Result<u16, String> {
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
+}
+
+/// 停止 daemon：`happy daemon stop`。
+/// daemon 未运行时视为成功（幂等）。
+#[tauri::command]
+pub async fn happy_daemon_stop() -> Result<(), String> {
+    tokio::task::spawn_blocking(|| {
+        let happy = crate::platform::detect_path("happy");
+        if happy.is_empty() {
+            return Err("happy 未安装".to_string());
+        }
+        let status = std::process::Command::new(&happy)
+            .args(["daemon", "stop"])
+            .envs(happy_spawn_env())
+            .status()
+            .map_err(|e| e.to_string())?;
+        // exit code 非 0 通常表示 daemon 已不在运行，视为成功
+        let _ = status;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 重启 daemon：先 stop，轮询确认旧进程真正退出（最多 3s），再 ensure。
+/// 返回新 daemon 的 httpPort。
+#[tauri::command]
+pub async fn happy_daemon_restart() -> Result<u16, String> {
+    use std::time::{Duration, Instant};
+    happy_daemon_stop().await?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let still_alive = tokio::task::spawn_blocking(|| {
+            read_daemon_state().map(|s| pid_alive(s.pid)).unwrap_or(false)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if !still_alive {
+            break;
+        }
+        if Instant::now() > deadline {
+            return Err("daemon 停止超时".into());
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    happy_daemon_ensure().await
 }
 
 async fn daemon_port_or_err() -> Result<u16, String> {
@@ -317,25 +377,52 @@ fn read_local_session_keys() -> HashMap<String, String> {
 }
 
 /// 取值优先级：settings 非空 → shell env 非空 → 默认。纯函数便于单测。
-fn pick_server_url(settings_url: &str, env_url: &str) -> String {
+fn pick_url(settings_url: &str, env_url: &str, default_url: &str) -> String {
     if !settings_url.trim().is_empty() {
         return settings_url.trim().to_string();
     }
     if !env_url.trim().is_empty() {
         return env_url.trim().to_string();
     }
-    HAPPY_DEFAULT_SERVER_URL.to_string()
+    default_url.to_string()
 }
 
-/// serverUrl：settings 优先于 shell 环境，最后回退官方地址。
-fn resolve_server_url() -> String {
-    let settings_url = crate::app_settings::load_settings_internal().happy_server_url;
-    let env_url = crate::platform::login_shell_env()
+fn shell_env_value(key: &str) -> String {
+    crate::platform::login_shell_env()
         .iter()
-        .find(|(k, _)| k == "HAPPY_SERVER_URL")
+        .find(|(k, _)| k == key)
         .map(|(_, v)| v.clone())
-        .unwrap_or_default();
-    pick_server_url(&settings_url, &env_url)
+        .unwrap_or_default()
+}
+
+/// serverUrl：settings 优先于 shell 环境，最后回退 nexus 默认。
+pub fn resolve_server_url() -> String {
+    let settings_url = crate::app_settings::load_settings_internal().happy_server_url;
+    pick_url(&settings_url, &shell_env_value("HAPPY_SERVER_URL"), HAPPY_DEFAULT_SERVER_URL)
+}
+
+/// webappUrl：settings 优先于 shell 环境，最后回退 nexus 默认。
+pub fn resolve_webapp_url() -> String {
+    let settings_url = crate::app_settings::load_settings_internal().happy_webapp_url;
+    pick_url(&settings_url, &shell_env_value("HAPPY_WEBAPP_URL"), HAPPY_DEFAULT_WEBAPP_URL)
+}
+
+/// 当前生效的 happy server / webapp URL（优先级：settings > env > 默认值）。
+#[derive(Debug, Serialize, PartialEq)]
+pub struct HappyEffectiveUrls {
+    pub server_url: String,
+    pub webapp_url: String,
+}
+
+/// 返回 resolve 后实际生效的 server/webapp URL，供 UI 展示为 placeholder。
+#[tauri::command]
+pub async fn happy_effective_urls() -> Result<HappyEffectiveUrls, String> {
+    tokio::task::spawn_blocking(|| HappyEffectiveUrls {
+        server_url: resolve_server_url(),
+        webapp_url: resolve_webapp_url(),
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// backend `GET /v1/sessions` 返回的单条原始会话（metadata 为加密 b64）。
@@ -596,10 +683,16 @@ mod tests {
     }
 
     #[test]
-    fn server_url_prefers_settings_then_env_then_default() {
-        assert_eq!(pick_server_url("https://s", "https://e"), "https://s");
-        assert_eq!(pick_server_url("", "https://e"), "https://e");
-        assert_eq!(pick_server_url("", ""), HAPPY_DEFAULT_SERVER_URL);
+    fn pick_url_prefers_settings_then_env_then_default() {
+        assert_eq!(pick_url("https://s", "https://e", "https://d"), "https://s");
+        assert_eq!(pick_url("", "https://e", "https://d"), "https://e");
+        assert_eq!(pick_url("  ", "  ", "https://d"), "https://d");
+    }
+
+    #[test]
+    fn default_urls_point_to_nexus() {
+        assert_eq!(HAPPY_DEFAULT_SERVER_URL, "https://happy-api.nexus.lingmiaoai.com");
+        assert_eq!(HAPPY_DEFAULT_WEBAPP_URL, "https://happy.nexus.lingmiaoai.com");
     }
 
     #[test]
@@ -616,5 +709,18 @@ mod tests {
         let s = parse_auth_status("Not authenticated. Run 'happy auth login'.\n");
         assert!(!s.logged_in);
         assert!(s.machine_id.is_none());
+    }
+
+    #[test]
+    fn effective_urls_serializes_fields() {
+        let urls = HappyEffectiveUrls {
+            server_url: "https://server.example.com".to_string(),
+            webapp_url: "https://app.example.com".to_string(),
+        };
+        let json = serde_json::to_string(&urls).expect("应序列化");
+        assert!(json.contains("\"server_url\""));
+        assert!(json.contains("\"webapp_url\""));
+        assert!(json.contains("https://server.example.com"));
+        assert!(json.contains("https://app.example.com"));
     }
 }
