@@ -12,8 +12,10 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-/// happy CLI 缺省 backend 地址（与 `process.env.HAPPY_SERVER_URL || 默认` 一致）。
-const HAPPY_DEFAULT_SERVER_URL: &str = "https://api.cluster-fluster.com";
+/// happy CLI 缺省 backend 地址（nexus 自建）。
+const HAPPY_DEFAULT_SERVER_URL: &str = "https://happy-api.nexus.lingmiaoai.com";
+/// happy webapp 缺省地址（nexus 自建）。
+const HAPPY_DEFAULT_WEBAPP_URL: &str = "https://happy.nexus.lingmiaoai.com";
 
 #[derive(Debug, Deserialize)]
 pub struct DaemonState {
@@ -317,25 +319,34 @@ fn read_local_session_keys() -> HashMap<String, String> {
 }
 
 /// 取值优先级：settings 非空 → shell env 非空 → 默认。纯函数便于单测。
-fn pick_server_url(settings_url: &str, env_url: &str) -> String {
+fn pick_url(settings_url: &str, env_url: &str, default_url: &str) -> String {
     if !settings_url.trim().is_empty() {
         return settings_url.trim().to_string();
     }
     if !env_url.trim().is_empty() {
         return env_url.trim().to_string();
     }
-    HAPPY_DEFAULT_SERVER_URL.to_string()
+    default_url.to_string()
 }
 
-/// serverUrl：settings 优先于 shell 环境，最后回退官方地址。
-fn resolve_server_url() -> String {
-    let settings_url = crate::app_settings::load_settings_internal().happy_server_url;
-    let env_url = crate::platform::login_shell_env()
+fn shell_env_value(key: &str) -> String {
+    crate::platform::login_shell_env()
         .iter()
-        .find(|(k, _)| k == "HAPPY_SERVER_URL")
+        .find(|(k, _)| k == key)
         .map(|(_, v)| v.clone())
-        .unwrap_or_default();
-    pick_server_url(&settings_url, &env_url)
+        .unwrap_or_default()
+}
+
+/// serverUrl：settings 优先于 shell 环境，最后回退 nexus 默认。
+pub fn resolve_server_url() -> String {
+    let settings_url = crate::app_settings::load_settings_internal().happy_server_url;
+    pick_url(&settings_url, &shell_env_value("HAPPY_SERVER_URL"), HAPPY_DEFAULT_SERVER_URL)
+}
+
+/// webappUrl：settings 优先于 shell 环境，最后回退 nexus 默认。
+pub fn resolve_webapp_url() -> String {
+    let settings_url = crate::app_settings::load_settings_internal().happy_webapp_url;
+    pick_url(&settings_url, &shell_env_value("HAPPY_WEBAPP_URL"), HAPPY_DEFAULT_WEBAPP_URL)
 }
 
 /// backend `GET /v1/sessions` 返回的单条原始会话（metadata 为加密 b64）。
@@ -596,10 +607,16 @@ mod tests {
     }
 
     #[test]
-    fn server_url_prefers_settings_then_env_then_default() {
-        assert_eq!(pick_server_url("https://s", "https://e"), "https://s");
-        assert_eq!(pick_server_url("", "https://e"), "https://e");
-        assert_eq!(pick_server_url("", ""), HAPPY_DEFAULT_SERVER_URL);
+    fn pick_url_prefers_settings_then_env_then_default() {
+        assert_eq!(pick_url("https://s", "https://e", "https://d"), "https://s");
+        assert_eq!(pick_url("", "https://e", "https://d"), "https://e");
+        assert_eq!(pick_url("  ", "  ", "https://d"), "https://d");
+    }
+
+    #[test]
+    fn default_urls_point_to_nexus() {
+        assert_eq!(HAPPY_DEFAULT_SERVER_URL, "https://happy-api.nexus.lingmiaoai.com");
+        assert_eq!(HAPPY_DEFAULT_WEBAPP_URL, "https://happy.nexus.lingmiaoai.com");
     }
 
     #[test]
