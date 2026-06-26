@@ -13,6 +13,8 @@ function wireInvoke(opts: {
   port?: number | null;
   serverUrl?: string;
   webappUrl?: string;
+  effectiveServer?: string;
+  effectiveWebapp?: string;
 }) {
   invokeMock.mockImplementation((cmd: string) => {
     switch (cmd) {
@@ -35,6 +37,15 @@ function wireInvoke(opts: {
         return Promise.resolve();
       case "happy_auth_logout":
         return Promise.resolve();
+      case "happy_effective_urls":
+        return Promise.resolve({
+          server_url: opts.effectiveServer ?? "https://happy-api.nexus.lingmiaoai.com",
+          webapp_url: opts.effectiveWebapp ?? "https://happy.nexus.lingmiaoai.com",
+        });
+      case "happy_daemon_stop":
+        return Promise.resolve();
+      case "happy_daemon_restart":
+        return Promise.resolve((opts.port ?? 8765) + 1);
       default:
         return Promise.resolve();
     }
@@ -95,5 +106,40 @@ describe("HappyPanel", () => {
     await waitFor(() => expect(screen.getByDisplayValue("https://s")).toBeTruthy());
     fireEvent.click(screen.getByText(/appSettings\.happy\.save/).closest("button")!);
     await waitFor(() => expect(screen.getByText(/boom/)).toBeTruthy());
+  });
+
+  it("daemon 运行中展示关闭与重启按钮", async () => {
+    wireInvoke({ available: true, loggedIn: true, port: 8765 });
+    render(<HappyPanel />);
+    await waitFor(() => expect(screen.getByText(/appSettings\.happy\.stopDaemon/)).toBeTruthy());
+    expect(screen.getByText(/appSettings\.happy\.restartDaemon/)).toBeTruthy();
+    expect(screen.queryByText(/appSettings\.happy\.startDaemon/)).toBeNull();
+  });
+
+  it("daemon 未运行只展示启动按钮", async () => {
+    wireInvoke({ available: true, loggedIn: true, port: null });
+    render(<HappyPanel />);
+    await waitFor(() => expect(screen.getByText(/appSettings\.happy\.startDaemon/)).toBeTruthy());
+    expect(screen.queryByText(/appSettings\.happy\.stopDaemon/)).toBeNull();
+  });
+
+  it("关闭按钮调用 happy_daemon_stop", async () => {
+    wireInvoke({ available: true, loggedIn: true, port: 8765 });
+    render(<HappyPanel />);
+    await waitFor(() => expect(screen.getByText(/appSettings\.happy\.stopDaemon/)).toBeTruthy());
+    fireEvent.click(screen.getByText(/appSettings\.happy\.stopDaemon/).closest("button")!);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("happy_daemon_stop"));
+  });
+
+  it("URL 输入框 placeholder 显示生效值", async () => {
+    wireInvoke({
+      available: true,
+      loggedIn: true,
+      effectiveServer: "https://happy-api.nexus.lingmiaoai.com",
+    });
+    render(<HappyPanel />);
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText("https://happy-api.nexus.lingmiaoai.com")).toBeTruthy(),
+    );
   });
 });
