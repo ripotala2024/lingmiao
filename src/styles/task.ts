@@ -380,4 +380,73 @@ export const task = {
     padding: "1px 5px",
     outline: "none",
   },
+  // ── ComboBox ──────────────────────────────────────────────
+  /** 外层容器：relative 定位，让箭头按钮叠加在输入框右侧 */
+  comboBoxWrap: {
+    position: "relative",
+    display: "flex",
+    alignItems: "center",
+    width: "100%",
+  },
+  /** 始终可编辑的文本输入框，留出右侧箭头按钮的空间 */
+  comboBoxInput: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13,
+    color: "var(--text-primary)",
+    background: "var(--bg-input)",
+    border: "1px solid var(--border-medium)",
+    borderRadius: 6,
+    padding: "5px 28px 5px 8px",
+    outline: "none",
+    lineHeight: 1.4,
+  },
+  /** 叠加在输入框右侧的展开箭头按钮 */
+  comboBoxArrow: {
+    position: "absolute",
+    right: 4,
+    top: "50%",
+    transform: "translateY(-50%)",
+    width: 20,
+    height: 20,
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    background: "transparent",
+    border: "none",
+    padding: 0,
+    cursor: "pointer",
+    color: "var(--text-hint)",
+    flexShrink: 0,
+  },
+  /** 下拉候选列表容器，风格与 skillInstallProjectPopoverContent 一致 */
+  comboBoxList: {
+    zIndex: 2000,
+    width: "var(--radix-popover-trigger-width)",
+    minWidth: 160,
+    maxHeight: 200,
+    overflowY: "auto",
+    background: "var(--bg-card)",
+    border: "1px solid var(--border-medium)",
+    borderRadius: 8,
+    boxShadow: "var(--shadow-md)",
+    padding: "4px 0",
+  },
+  /** 单条候选项，风格与 skillInstallProjectOption 一致 */
+  comboBoxOption: {
+    padding: "6px 10px",
+    fontSize: 13,
+    color: "var(--text-primary)",
+    cursor: "pointer",
+    borderRadius: 4,
+    margin: "0 4px",
+    userSelect: "none",
+  },
+  /** 无匹配时的提示文字 */
+  comboBoxEmpty: {
+    padding: "8px 10px",
+    fontSize: 12,
+    color: "var(--text-hint)",
+    textAlign: "center",
+  },
 } satisfies Record<string, React.CSSProperties>;
