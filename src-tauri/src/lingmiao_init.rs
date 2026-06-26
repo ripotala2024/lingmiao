@@ -21,10 +21,6 @@ pub const MARKETPLACES: &[(&str, &str)] = &[
         "https://github.com/Piebald-AI/claude-code-lsps.git",
     ),
     (
-        "ui-ux-pro-max-skill",
-        "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill.git",
-    ),
-    (
         "openai-codex",
         "https://github.com/openai/codex-plugin-cc.git",
     ),
@@ -36,7 +32,6 @@ pub const INSTALL_PLUGINS: &[&str] = &[
     "pyright-lsp@claude-plugins-official",
     "typescript-lsp@claude-plugins-official",
     "frontend-design@claude-plugins-official",
-    "ui-ux-pro-max@ui-ux-pro-max-skill",
     "codex@openai-codex",
 ];
 
@@ -46,7 +41,6 @@ pub const NPM_PACKAGES: &[&str] = &[
     // 注：@anthropic-ai/claude-code 不再走 npm，改由 lingmiao_init_claude 走官方原生安装脚本
     "@openai/codex",
     "happy",
-    "acemcp-node",
 ];
 
 /// ripgrep 兜底二进制锁定版本（GitHub release tag）。手动跟进升级，换取可复现 + 不被 API 限流。
@@ -433,6 +427,17 @@ fn sync_marketplaces_inner(app: &tauri::AppHandle, token: &str, force: bool) -> 
             &detail,
         );
     }
+    // 清退 UIUX Pro Max 市场与插件（已从 MARKETPLACES/INSTALL_PLUGINS 下架）。不计入成败统计，仅 emit 告知。
+    {
+        let (ok, detail) = uninstall_legacy_ui_ux_pro_max();
+        emit(
+            app,
+            "lingmiao-market-progress",
+            "清退 ui-ux-pro-max@ui-ux-pro-max-skill",
+            ok,
+            &detail,
+        );
+    }
     emit(
         app,
         "lingmiao-market-progress",
@@ -531,6 +536,49 @@ fn uninstall_legacy_claude_hud() -> (bool, String) {
     // 3) 删插件缓存目录（不动用户配置目录）
     if let Some(root) = plugin_cache_root() {
         let dir = root.join("claude-hud").join("claude-hud");
+        if dir.exists() {
+            match std::fs::remove_dir_all(&dir) {
+                Ok(_) => notes.push("插件缓存已清除".into()),
+                Err(e) => {
+                    ok = false;
+                    notes.push(format!("清缓存失败：{e}"));
+                }
+            }
+        } else {
+            notes.push("无残留缓存".into());
+        }
+    }
+
+    (ok, notes.join("；"))
+}
+
+/// 清退 ui-ux-pro-max@ui-ux-pro-max-skill：uninstall 插件 + remove 市场 + 删插件缓存。
+/// 该市场与插件已从 MARKETPLACES/INSTALL_PLUGINS 下架，此函数负责幂等清退存量安装。返回 (ok, detail)。
+fn uninstall_legacy_ui_ux_pro_max() -> (bool, String) {
+    let mut notes: Vec<String> = Vec::new();
+    let mut ok = true;
+
+    // 1) 卸载插件
+    let un = run_shell("claude plugin uninstall ui-ux-pro-max@ui-ux-pro-max-skill");
+    if un.ok || legacy_cleanup_satisfied(&un.stderr) {
+        notes.push("插件已卸载/本就未装".into());
+    } else {
+        ok = false;
+        notes.push(format!("卸载失败：{}", un.stderr.trim()));
+    }
+
+    // 2) 移除市场源
+    let rm = run_shell("claude plugin marketplace remove ui-ux-pro-max-skill");
+    if rm.ok || legacy_cleanup_satisfied(&rm.stderr) {
+        notes.push("市场已移除/本就不存在".into());
+    } else {
+        ok = false;
+        notes.push(format!("移除市场失败：{}", rm.stderr.trim()));
+    }
+
+    // 3) 删插件缓存目录（<cache_root>/ui-ux-pro-max-skill/ui-ux-pro-max，与 market/plugin 两级约定一致）
+    if let Some(root) = plugin_cache_root() {
+        let dir = root.join("ui-ux-pro-max-skill").join("ui-ux-pro-max");
         if dir.exists() {
             match std::fs::remove_dir_all(&dir) {
                 Ok(_) => notes.push("插件缓存已清除".into()),
@@ -1700,5 +1748,18 @@ mod tests {
         let all: String = d.items.iter().map(|i| i.command.clone()).collect();
         assert!(all.contains("ripgrep") || all.contains("rg"));
         assert!(!d.items.is_empty());
+    }
+
+    #[test]
+    fn test_ui_ux_pro_max_cleanup_satisfied() {
+        // ui-ux-pro-max 已从 MARKETPLACES 和 INSTALL_PLUGINS 中移除
+        assert!(!super::MARKETPLACES.iter().any(|(name, _)| *name == "ui-ux-pro-max-skill"));
+        assert!(!super::INSTALL_PLUGINS.contains(&"ui-ux-pro-max@ui-ux-pro-max-skill"));
+        // acemcp-node 已从 NPM_PACKAGES 中移除
+        assert!(!super::NPM_PACKAGES.contains(&"acemcp-node"));
+        // legacy_cleanup_satisfied 幂等判定：本就不存在视为成功
+        assert!(super::legacy_cleanup_satisfied("Plugin is not installed"));
+        assert!(super::legacy_cleanup_satisfied("error: not found"));
+        assert!(!super::legacy_cleanup_satisfied("network timeout"));
     }
 }
