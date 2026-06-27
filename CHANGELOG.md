@@ -1,5 +1,7 @@
 # Changelog
 
+- feat(session): 会话回放中超长文本块（如加载的技能文件、长正文/用户消息）默认折叠到约 3 行并带底部渐隐遮罩，附「展开/收起」开关——仅当内容明显很长（约 10 行以上）才触发，中短回复照常完整显示；thinking/tool_use 既有折叠不受影响。
+- fix(task-name): 会话标题生成统一改用 Claude haiku 模型（不再分 agent 类型走 codex 子进程兜底），且强制输出简体中文（提示词模板新增中文约束，英文/混合输入也译为中文标题）；放开 happy 任务命名（此前报 Unsupported agent）；任务启动时若无标题，基于 prompt 静默自动生成一个（失败不打扰，用户仍可手动重生成）。无 `ANTHROPIC_API_KEY` 时手动命名直接报错提示配置（不再兜底 codex），自动命名静默跳过。清理 codex 子进程命名链路 dead code。
 - feat(happy): happy 设置面板完善——修复 daemon 关闭态启动失败（spawn 补 PATH 注入，解决 nvm 安装的 happy 找不到 node）；daemon 控制补全启动/关闭/重启三态；环境变量默认值改为 nexus（server=happy-api.nexus.lingmiaoai.com、webapp=happy.nexus.lingmiaoai.com）并对未配机器主动补配（happy 子进程与 daemon 均注入 resolve 后的值）；两个 URL 输入框 placeholder 显示实际生效地址。
 - feat(new-task): 新建任务界面顶部新增快捷技能标签（头脑风暴/写计划/系统调试/TDD/绘图/画技术图/深度搜索/代码评审）——点击弹窗收集结构化参数，自动拼装含技能引用的提示词填入输入框；下拉项均支持自由输入，基础分支动态探测；可选用 haiku 一键优化提示词。
 - refactor: 移除「代码索引」按钮及 acemcp 后端服务整套（含 acemcp-node npm 包与专属辅助函数下线）；「记忆」功能保留不受影响。

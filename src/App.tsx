@@ -757,6 +757,8 @@ function App() {
       images,
       texts,
     );
+    // 启动后若无标题，基于 prompt 静默自动生成
+    maybeAutoGenerateTaskName(baseTask, project);
   }
 
   function handleRunTodoTask(task: Task) {
@@ -780,6 +782,8 @@ function App() {
     tm.resetTaskTerminal(task.id);
     updateProjectView(task.projectId, { selectedTaskId: task.id, isNewTask: false });
     invokeRunTask(task, task.worktreePath ?? project.path, []);
+    // 启动后若无标题，基于 prompt 静默自动生成
+    maybeAutoGenerateTaskName(task, project);
   }
 
   function markTaskWorktreeDiscarded(taskId: string) {
@@ -1070,6 +1074,20 @@ function App() {
       task.agent === "codex"
         ? (task.codexSessionPath ?? null)
         : (task.claudeSessionPath ?? null);
+    await runGenerateTaskName(task, project, sessionPath, { silent: false });
+  }
+
+  /**
+   * 标题生成的统一实现。手动点击（silent=false，失败弹 toast 并 throw）与
+   * 启动时自动补全（silent=true，失败静默）共用同一并发护栏 shouldApplyGeneratedName。
+   */
+  async function runGenerateTaskName(
+    task: Task,
+    project: Project,
+    sessionPath: string | null,
+    { silent }: { silent: boolean },
+  ) {
+    const taskId = task.id;
     // 点击瞬间的快照，用于 await 完成后的并发校验（防止用户期间 rerun/resume/手改名）
     const expectedPriorName = task.name ?? "";
     const expectedPrompt = task.prompt;
@@ -1103,9 +1121,23 @@ function App() {
         return next;
       });
     } catch (e) {
+      if (silent) {
+        // 自动生成失败不打扰用户（如未配置 ANTHROPIC_API_KEY），用户仍可手动重试
+        console.warn("[autoGenerateTaskName] failed:", e);
+        return;
+      }
       showToast(t("task.generateNameFailed", { error: String(e) }), "error");
       throw e;
     }
+  }
+
+  /**
+   * 任务启动时若尚无标题，基于 prompt 自动生成一个（session 此刻尚未就绪，传 null）。
+   * 静默执行，不阻塞启动流程。
+   */
+  function maybeAutoGenerateTaskName(task: Task, project: Project) {
+    if (task.name) return;
+    void runGenerateTaskName(task, project, null, { silent: true });
   }
 
   function handleUpdateTodo(

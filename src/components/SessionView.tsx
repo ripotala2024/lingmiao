@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, ChevronRight, Wrench, Copy, Check } from "lucide-react";
 import { marked } from "marked";
@@ -16,6 +16,84 @@ interface SessionContent {
 interface SessionMessage {
   role: "user" | "assistant";
   content: SessionContent[];
+}
+
+// 折叠态固定高度（约 3 行）与触发折叠的内容高度阈值。
+// 仅当内容明显很长（如加载的技能文件）才默认折叠，中短回复照常完整显示。
+const COLLAPSED_HEIGHT = 72;
+const COLLAPSE_THRESHOLD = 240;
+
+function CollapsibleContent({
+  fadeColor,
+  children,
+}: {
+  fadeColor: string;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const [collapsible, setCollapsible] = useState(false);
+  const innerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = innerRef.current;
+    if (!el) return;
+    // 测量真实内容高度，决定是否需要折叠开关。
+    const measure = () => setCollapsible(el.scrollHeight > COLLAPSE_THRESHOLD);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [children]);
+
+  const collapsed = collapsible && !expanded;
+
+  return (
+    <div>
+      <div
+        style={{
+          position: "relative",
+          maxHeight: collapsed ? COLLAPSED_HEIGHT : "none",
+          overflow: "hidden",
+        }}
+      >
+        <div ref={innerRef}>{children}</div>
+        {collapsed && (
+          <div
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 36,
+              background: `linear-gradient(transparent, ${fadeColor})`,
+              pointerEvents: "none",
+            }}
+          />
+        )}
+      </div>
+      {collapsible && (
+        <button
+          onClick={() => setExpanded((e) => !e)}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 4,
+            marginTop: 4,
+            background: "none",
+            border: "none",
+            cursor: "pointer",
+            padding: "2px 0",
+            color: "var(--text-hint)",
+            fontSize: 11.5,
+          }}
+        >
+          {expanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+          <span>{expanded ? t("session.showLess") : t("session.showMore")}</span>
+        </button>
+      )}
+    </div>
+  );
 }
 
 function ToolUseCard({ name, input }: { name: string; input: string }) {
@@ -185,7 +263,7 @@ function UserMessageBubble({ text }: { text: string }) {
             wordBreak: "break-word",
           }}
         >
-          {text}
+          <CollapsibleContent fadeColor="var(--bg-subtle)">{text}</CollapsibleContent>
         </div>
       </div>
     </div>
@@ -216,11 +294,12 @@ function MessageBlock({ message }: { message: SessionMessage }) {
         <ThinkingBlock key={i} thinking={t.thinking ?? ""} />
       ))}
       {textParts.map((t, i) => (
-        <div
-          key={i}
-          className="session-prose"
-          dangerouslySetInnerHTML={{ __html: marked(t.text ?? "", { async: false }) as string }}
-        />
+        <CollapsibleContent key={i} fadeColor="var(--bg-root)">
+          <div
+            className="session-prose"
+            dangerouslySetInnerHTML={{ __html: marked(t.text ?? "", { async: false }) as string }}
+          />
+        </CollapsibleContent>
       ))}
       {toolParts.map((t, i) => (
         <ToolUseCard key={i} name={t.name ?? ""} input={t.input ?? ""} />
