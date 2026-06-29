@@ -25,6 +25,7 @@ pub(crate) struct ClaudeSessionInfo {
 }
 
 /// 从 happy 日志解析出的 SessionStart hook 信息（claude 侧）。
+#[derive(Clone)]
 pub(crate) struct HappyHook {
     /// claude 真实 session id（uuid），用于复用 claude 会话回放路径。
     pub(crate) session_id: String,
@@ -61,6 +62,22 @@ pub(crate) fn parse_happy_session_created(line: &str) -> Option<String> {
         None
     } else {
         Some(id.to_string())
+    }
+}
+
+/// 解析 happy 日志里的 `Claude session ID changed: <old> -> <new>` 行，返回新 id。
+/// happy 启动早期可能先报一个临时 claude session（transcript 从不落盘），
+/// 之后才切到真正落盘的 session。采信最新的 new id 才能拿到真实 transcript。
+/// `<old>` 可能是 `null`（首次分配），此处只关心 `<new>`。
+pub(crate) fn parse_happy_session_changed(line: &str) -> Option<String> {
+    let marker = "Claude session ID changed: ";
+    let idx = line.find(marker)?;
+    let rest = &line[idx + marker.len()..];
+    let new_id = rest.split("->").nth(1)?.split_whitespace().next()?;
+    if new_id.is_empty() || new_id == "null" {
+        None
+    } else {
+        Some(new_id.to_string())
     }
 }
 
@@ -1399,7 +1416,9 @@ pub(crate) fn spawn_happy_session_watcher(app: AppHandle, task_id: String, proje
         // macOS 下 hook 行的 cwd 是 realpath（/tmp → /private/tmp），两边都归一化再比较。
         let want_cwd = canonical_or_self(&project_path);
         let started = SystemTime::now();
-        let deadline = Instant::now() + Duration::from_secs(30);
+        // happy 可能在启动后 1-2 分钟才把 claude session 从临时 id 切到落盘 id，
+        // 故放宽到 120s（原 30s 等不到换 id 场景）。
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if let Some((hook, happy_id)) = scan_happy_logs(&logs_dir, &want_cwd, started) {
                 if let Some(id) = happy_id {
@@ -1427,6 +1446,64 @@ pub(crate) fn spawn_happy_session_watcher(app: AppHandle, task_id: String, proje
     });
 }
 
+/// 单个日志文件的解析结果：匹配 cwd 的 hook 列表（按出现顺序）、
+/// changed 链最新 new id、happy cuid。纯解析，不碰文件系统，便于单测。
+pub(crate) struct HappyLogParse {
+    pub(crate) hooks: Vec<HappyHook>,
+    pub(crate) latest_changed_id: Option<String>,
+    pub(crate) happy_id: Option<String>,
+}
+
+/// 纯解析单个 happy 日志内容：抽取所有匹配 `want_cwd` 的 hook、
+/// 最新的 `Claude session ID changed` 目标 id、happy cuid。
+pub(crate) fn parse_happy_log_content(content: &str, want_cwd: &str) -> HappyLogParse {
+    let mut hooks = Vec::new();
+    let mut latest_changed_id = None;
+    let mut happy_id = None;
+    for line in content.lines() {
+        if happy_id.is_none() {
+            if let Some(id) = parse_happy_session_created(line) {
+                happy_id = Some(id);
+            }
+        }
+        if let Some(id) = parse_happy_session_changed(line) {
+            latest_changed_id = Some(id); // 始终采信最新一次切换
+        }
+        if let Some(hook) = parse_happy_hook_line(line) {
+            if canonical_or_self(&hook.cwd) == want_cwd {
+                hooks.push(hook);
+            }
+        }
+    }
+    HappyLogParse {
+        hooks,
+        latest_changed_id,
+        happy_id,
+    }
+}
+
+/// 从一组候选 hook 中选出权威 hook：transcript 必须已落盘（happy 早期会先报
+/// 一个从不落盘的临时 session）。优先选 id == 最新 changed id 的；否则回退到
+/// 最后一个 transcript 已落盘的 hook。全都未落盘 → None（调用方继续轮询）。
+fn pick_landed_hook(parse: &HappyLogParse, exists: &dyn Fn(&str) -> bool) -> Option<HappyHook> {
+    if let Some(target) = &parse.latest_changed_id {
+        if let Some(hook) = parse
+            .hooks
+            .iter()
+            .rev()
+            .find(|h| &h.session_id == target && exists(&h.transcript_path))
+        {
+            return Some(hook.clone());
+        }
+    }
+    parse
+        .hooks
+        .iter()
+        .rev()
+        .find(|h| exists(&h.transcript_path))
+        .cloned()
+}
+
 /// canonicalize 失败（路径暂不存在等）时回退原值，避免发现彻底失败。
 fn canonical_or_self(path: &str) -> String {
     fs::canonicalize(path)
@@ -1434,7 +1511,14 @@ fn canonical_or_self(path: &str) -> String {
         .unwrap_or_else(|_| path.to_string())
 }
 
-/// 扫描 logs 目录：返回 (cwd 归一化后匹配且 mtime 晚于 started 的最新 hook, 同文件内的 happy cuid)。
+/// transcript 文件已落盘判定：存在且非空。happy 早期临时 session 的 jsonl
+/// 从不创建，凭此过滤掉废弃 id。
+fn transcript_landed(path: &str) -> bool {
+    fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false)
+}
+
+/// 扫描 logs 目录：返回 (权威 hook, 同文件内的 happy cuid)。
+/// 只认 transcript 已落盘的最新 hook；跨文件取 mtime 最新者。
 fn scan_happy_logs(
     logs_dir: &Path,
     want_cwd: &str,
@@ -1451,27 +1535,14 @@ fn scan_happy_logs(
         let Ok(content) = fs::read_to_string(e.path()) else {
             continue;
         };
-        let mut found_hook: Option<HappyHook> = None;
-        let mut happy_id: Option<String> = None;
-        for line in content.lines() {
-            if happy_id.is_none() {
-                if let Some(id) = parse_happy_session_created(line) {
-                    happy_id = Some(id);
-                }
-            }
-            if let Some(hook) = parse_happy_hook_line(line) {
-                if canonical_or_self(&hook.cwd) == want_cwd {
-                    found_hook = Some(hook);
-                }
-            }
-        }
-        if let Some(hook) = found_hook {
+        let parse = parse_happy_log_content(&content, want_cwd);
+        if let Some(hook) = pick_landed_hook(&parse, &|p| transcript_landed(p)) {
             let take = match &newest {
                 Some((t, _, _)) => mtime > *t,
                 None => true,
             };
             if take {
-                newest = Some((mtime, hook, happy_id));
+                newest = Some((mtime, hook, parse.happy_id));
             }
         }
     }
@@ -2419,5 +2490,107 @@ mod happy_log_tests {
     #[test]
     fn ignores_line_without_session_created() {
         assert!(parse_happy_session_created("[START] Reporting to daemon").is_none());
+    }
+
+    #[test]
+    fn parses_session_changed_new_id() {
+        let line = "[23:03:53.479] [START] Claude session ID changed: ccb28faf-e4f3-40b9-8f3b-f4beaef1113a -> 7a4ce63d-f957-4cdf-9122-ad34f0dc3892";
+        assert_eq!(
+            parse_happy_session_changed(line).as_deref(),
+            Some("7a4ce63d-f957-4cdf-9122-ad34f0dc3892")
+        );
+    }
+
+    #[test]
+    fn session_changed_from_null_takes_new() {
+        let line = "[23:02:01.859] [START] Claude session ID changed: null -> ccb28faf-e4f3-40b9-8f3b-f4beaef1113a";
+        assert_eq!(
+            parse_happy_session_changed(line).as_deref(),
+            Some("ccb28faf-e4f3-40b9-8f3b-f4beaef1113a")
+        );
+    }
+
+    #[test]
+    fn ignores_non_changed_line() {
+        assert!(parse_happy_session_changed("[START] Reporting to daemon").is_none());
+    }
+
+    fn hook(id: &str, cwd: &str) -> HappyHook {
+        HappyHook {
+            session_id: id.to_string(),
+            transcript_path: format!("/p/{id}.jsonl"),
+            cwd: cwd.to_string(),
+        }
+    }
+
+    #[test]
+    fn pick_prefers_latest_changed_id_when_landed() {
+        // 早期临时 id ccb 未落盘，真 id 7a4 落盘 + 是最新 changed 目标。
+        let parse = HappyLogParse {
+            hooks: vec![hook("ccb", "/cwd"), hook("7a4", "/cwd")],
+            latest_changed_id: Some("7a4".to_string()),
+            happy_id: None,
+        };
+        let landed = |p: &str| p == "/p/7a4.jsonl";
+        let got = pick_landed_hook(&parse, &landed).expect("应选中落盘的真 id");
+        assert_eq!(got.session_id, "7a4");
+    }
+
+    #[test]
+    fn pick_skips_unlanded_temp_session() {
+        // 只有临时 id 的 hook，且其 transcript 从不落盘 → None（继续轮询）。
+        let parse = HappyLogParse {
+            hooks: vec![hook("ccb", "/cwd")],
+            latest_changed_id: Some("ccb".to_string()),
+            happy_id: None,
+        };
+        let landed = |_: &str| false;
+        assert!(pick_landed_hook(&parse, &landed).is_none());
+    }
+
+    #[test]
+    fn pick_falls_back_to_last_landed_when_no_changed() {
+        // 无 changed 行（id 全程未变），回退到最后一个落盘 hook。
+        let parse = HappyLogParse {
+            hooks: vec![hook("a", "/cwd"), hook("b", "/cwd")],
+            latest_changed_id: None,
+            happy_id: None,
+        };
+        let landed = |_: &str| true;
+        let got = pick_landed_hook(&parse, &landed).expect("应回退到最后一个落盘 hook");
+        assert_eq!(got.session_id, "b");
+    }
+
+    #[test]
+    fn pick_changed_target_unlanded_falls_back_to_landed_hook() {
+        // 最新 changed 目标 c 未落盘，但更早的 b 已落盘 → 回退到 b。
+        let parse = HappyLogParse {
+            hooks: vec![hook("a", "/cwd"), hook("b", "/cwd")],
+            latest_changed_id: Some("c".to_string()),
+            happy_id: None,
+        };
+        let landed = |p: &str| p == "/p/b.jsonl";
+        let got = pick_landed_hook(&parse, &landed).expect("changed 目标未落盘应回退");
+        assert_eq!(got.session_id, "b");
+    }
+
+    #[test]
+    fn parse_content_extracts_hooks_changed_and_cuid() {
+        let content = r#"[23:01:55.445] Session created: cmqvshfac0littp0uw2zqhycz (tag: x)
+[23:02:01.858] [hookServer] Received session hook: {"session_id":"ccb28faf","transcript_path":"/p/ccb28faf.jsonl","cwd":"/cwd","hook_event_name":"SessionStart","source":"startup"}
+[23:02:01.859] [START] Claude session ID changed: null -> ccb28faf
+[23:03:53.478] [hookServer] Received session hook: {"session_id":"7a4ce63d","transcript_path":"/p/7a4ce63d.jsonl","cwd":"/cwd","hook_event_name":"SessionStart","source":"startup"}
+[23:03:53.479] [START] Claude session ID changed: ccb28faf -> 7a4ce63d"#;
+        let parse = parse_happy_log_content(content, "/cwd");
+        assert_eq!(parse.hooks.len(), 2);
+        assert_eq!(parse.latest_changed_id.as_deref(), Some("7a4ce63d"));
+        assert_eq!(parse.happy_id.as_deref(), Some("cmqvshfac0littp0uw2zqhycz"));
+    }
+
+    #[test]
+    fn parse_content_filters_by_cwd() {
+        let content = r#"[1] [hookServer] Received session hook: {"session_id":"x","transcript_path":"/p/x.jsonl","cwd":"/other","hook_event_name":"SessionStart","source":"startup"}"#;
+        let parse = parse_happy_log_content(content, "/cwd");
+        assert!(parse.hooks.is_empty());
     }
 }

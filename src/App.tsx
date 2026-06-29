@@ -41,7 +41,7 @@ import { APP_PLATFORM } from "./platform";
 import { useTerminalManager } from "./hooks/useTerminalManager";
 import { useWorktreeDiffStats } from "./hooks/useWorktreeDiffStats";
 import { useI18n } from "./i18n";
-import { resolveResumeTarget, shouldApplyGeneratedName } from "./utils";
+import { downgradeHappyOnTerminal, resolveResumeTarget, shouldApplyGeneratedName } from "./utils";
 import s from "./styles";
 import "./App.css";
 
@@ -1229,6 +1229,9 @@ function App() {
         changed = true;
         const updated: Task = { ...task, status, attentionRequestedAt, updatedAt: Date.now() };
         if (status === "failed" && failureReason) updated.failureReason = failureReason;
+        // happy 终态降级为 claude，避免完成后被 UI 二分判断误当 Codex。
+        const downgrade = downgradeHappyOnTerminal(updated, status);
+        if (downgrade) updated.agent = downgrade.agent;
         return updated;
       });
 

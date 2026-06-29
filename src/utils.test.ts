@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { resolveResumeTarget } from "./utils";
+import { downgradeHappyOnTerminal, resolveResumeTarget } from "./utils";
 import type { Task } from "./types";
 
 function makeTask(partial: Partial<Task>): Task {
@@ -34,5 +34,47 @@ describe("resolveResumeTarget", () => {
   it("claude 任务 → 用 claudeSessionId", () => {
     const task = makeTask({ agent: "claude", claudeSessionId: "claude-id" });
     expect(resolveResumeTarget(task)).toEqual({ agent: "claude", sessionId: "claude-id" });
+  });
+});
+
+describe("downgradeHappyOnTerminal", () => {
+  it("happy 任务终态 done + 有 claudeSessionId → 降级为 claude", () => {
+    const task = makeTask({ agent: "happy", claudeSessionId: "uuid", happySessionId: "cuid" });
+    expect(downgradeHappyOnTerminal(task, "done")).toEqual({ agent: "claude" });
+  });
+
+  it("happy 任务终态 failed + 有 claudeSessionId → 降级为 claude", () => {
+    const task = makeTask({ agent: "happy", claudeSessionId: "uuid" });
+    expect(downgradeHappyOnTerminal(task, "failed")).toEqual({ agent: "claude" });
+  });
+
+  it("happy 任务终态 cancelled + 有 claudeSessionId → 降级为 claude", () => {
+    const task = makeTask({ agent: "happy", claudeSessionId: "uuid" });
+    expect(downgradeHappyOnTerminal(task, "cancelled")).toEqual({ agent: "claude" });
+  });
+
+  it("happy 任务终态但无 claudeSessionId → 不转（保留 happy）", () => {
+    const task = makeTask({ agent: "happy", happySessionId: "cuid" });
+    expect(downgradeHappyOnTerminal(task, "done")).toBeNull();
+  });
+
+  it("happy 任务非终态（running）→ 不转", () => {
+    const task = makeTask({ agent: "happy", claudeSessionId: "uuid" });
+    expect(downgradeHappyOnTerminal(task, "running")).toBeNull();
+  });
+
+  it("happy 任务 interrupted（可恢复）→ 不转", () => {
+    const task = makeTask({ agent: "happy", claudeSessionId: "uuid" });
+    expect(downgradeHappyOnTerminal(task, "interrupted")).toBeNull();
+  });
+
+  it("claude 任务 → 永不转", () => {
+    const task = makeTask({ agent: "claude", claudeSessionId: "uuid" });
+    expect(downgradeHappyOnTerminal(task, "done")).toBeNull();
+  });
+
+  it("codex 任务 → 永不转", () => {
+    const task = makeTask({ agent: "codex", codexSessionId: "cid" });
+    expect(downgradeHappyOnTerminal(task, "done")).toBeNull();
   });
 });

@@ -1,5 +1,7 @@
 # Changelog
 
+- fix(happy): 修复 happy 任务会话发现抓到「废弃 claude session」导致回放打不开的问题——happy 启动早期可能先报一个从不落盘的临时 session，约 1-2 分钟后才切到真正落盘的 session。此前 watcher 抓首个 hook 即认领，踩中换 id 场景就存了不存在的 transcript 路径。现改为采信 `Claude session ID changed` 链的最新目标、且只认 transcript 已落盘的 hook，发现窗口 30s→120s。
+- fix(happy): happy 任务进入终态（done/failed/cancelled）且已发现 claude transcript 时，自动把 agent 降级为 claude——修复此前完成后仍以 happy 身份显示、被 UI 各处 claude/codex 二分判断误当 Codex（图标、标题、会话回放分支全错）的问题。未发现 claudeSessionId 的 happy 任务保持不变。存量已完成 happy 任务一并迁移。
 - feat(session): 会话回放中超长文本块（如加载的技能文件、长正文/用户消息）默认折叠到约 3 行并带底部渐隐遮罩，附「展开/收起」开关——仅当内容明显很长（约 10 行以上）才触发，中短回复照常完整显示；thinking/tool_use 既有折叠不受影响。
 - fix(task-name): 会话标题生成统一改用 Claude haiku 模型（不再分 agent 类型走 codex 子进程兜底），且强制输出简体中文（提示词模板新增中文约束，英文/混合输入也译为中文标题）；放开 happy 任务命名（此前报 Unsupported agent）；任务启动时若无标题，基于 prompt 静默自动生成一个（失败不打扰，用户仍可手动重生成）。无 `ANTHROPIC_API_KEY` 时手动命名直接报错提示配置（不再兜底 codex），自动命名静默跳过。清理 codex 子进程命名链路 dead code。
 - feat(happy): happy 设置面板完善——修复 daemon 关闭态启动失败（spawn 补 PATH 注入，解决 nvm 安装的 happy 找不到 node）；daemon 控制补全启动/关闭/重启三态；环境变量默认值改为 nexus（server=happy-api.nexus.lingmiaoai.com、webapp=happy.nexus.lingmiaoai.com）并对未配机器主动补配（happy 子进程与 daemon 均注入 resolve 后的值）；两个 URL 输入框 placeholder 显示实际生效地址。
