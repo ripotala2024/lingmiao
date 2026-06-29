@@ -38,6 +38,10 @@ fn default_terminal_scrollback() -> u32 {
     1000
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// scrollback 必须在 [500, 5000] 之间且为 500 的倍数；越界或非整步则就近 snap。
 fn clamp_terminal_scrollback(value: u32) -> u32 {
     let clamped = value.clamp(500, 5000);
@@ -83,6 +87,9 @@ pub struct AppSettings {
     pub claude_force_default_tui: bool,
     #[serde(default = "default_terminal_scrollback")]
     pub terminal_scrollback: u32,
+    /// 项目打开时是否默认展开右侧文件面板（FileExplorer）。全局 UI 偏好，缺字段默认 true。
+    #[serde(default = "default_true")]
+    pub open_file_panel_on_project_open: bool,
 }
 
 impl Default for AppSettings {
@@ -99,6 +106,7 @@ impl Default for AppSettings {
             happy_webapp_url: String::new(),
             claude_force_default_tui: default_claude_force_default_tui(),
             terminal_scrollback: default_terminal_scrollback(),
+            open_file_panel_on_project_open: default_true(),
         }
     }
 }
@@ -372,6 +380,7 @@ fn normalize_settings(settings: AppSettings) -> AppSettings {
         happy_webapp_url: settings.happy_webapp_url.trim().to_string(),
         claude_force_default_tui: settings.claude_force_default_tui,
         terminal_scrollback: clamp_terminal_scrollback(settings.terminal_scrollback),
+        open_file_panel_on_project_open: settings.open_file_panel_on_project_open,
     }
 }
 
@@ -394,6 +403,7 @@ fn load_settings_unlocked() -> AppSettings {
             happy_webapp_url: String::new(),
             claude_force_default_tui: default_claude_force_default_tui(),
             terminal_scrollback: default_terminal_scrollback(),
+            open_file_panel_on_project_open: default_true(),
         });
         if let Ok(dir) = crate::storage::lingmiao_dir() {
             let _ = fs::create_dir_all(&dir);
@@ -521,6 +531,25 @@ pub async fn save_terminal_scrollback(scrollback: u32) -> Result<AppSettings, St
         let _guard = settings_lock().lock();
         let mut settings = load_settings_unlocked();
         settings.terminal_scrollback = clamp_terminal_scrollback(scrollback);
+
+        let dir = crate::storage::lingmiao_dir()?;
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = settings_path()?;
+        let normalized = normalize_settings(settings);
+        let raw = serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?;
+        atomic_write(&path, &raw)?;
+        Ok::<AppSettings, String>(normalized)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn save_open_file_panel_on_project_open(enabled: bool) -> Result<AppSettings, String> {
+    tokio::task::spawn_blocking(move || {
+        let _guard = settings_lock().lock();
+        let mut settings = load_settings_unlocked();
+        settings.open_file_panel_on_project_open = enabled;
 
         let dir = crate::storage::lingmiao_dir()?;
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

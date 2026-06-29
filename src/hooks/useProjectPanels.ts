@@ -10,8 +10,8 @@ type OpenDiff =
   | { kind: "commit"; hash: string; message: string }
   | { kind: "commit-file"; hash: string; filePath: string; label: string };
 
-export function useProjectPanels() {
-  const [rightPanel, setRightPanel] = useState<RightPanel>(null);
+export function useProjectPanels(initialPanel: RightPanel = null) {
+  const [rightPanel, setRightPanel] = useState<RightPanel>(initialPanel);
   // 主区工具：与文件/diff/任务视图互斥前景，但 iframe 保活（用 display 切显隐）
   const [mainTool, setMainTool] = useState<MainTool>(null);
   const [openFilesState, setOpenFilesState] = useState<{

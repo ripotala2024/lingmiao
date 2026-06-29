@@ -681,6 +681,8 @@ export function RunningView({
             isActive={visible}
             initialData={restoreState.initialData}
             initialSnapshot={restoreState.initialSnapshot}
+            projectPath={projectPath}
+            pathSeparator={projectPath.includes("\\") ? "\\" : "/"}
           />
         </div>
       ) : (

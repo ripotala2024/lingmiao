@@ -637,6 +637,8 @@ export function NewTaskView({
             setPastedTexts((prev) => [...prev, { id: `${Date.now()}-${Math.random()}`, text }]);
             setIsEmpty(false);
           }}
+          projectPath={project.path}
+          pathSeparator={project.path.includes("\\") ? "\\" : "/"}
         />
 
         {/* Attachment previews (images + pasted text on a single row) */}

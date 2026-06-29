@@ -21,6 +21,8 @@ export function GeneralPanel({
   onAttentionBadgeChange,
   terminalScrollback,
   onTerminalScrollbackChange,
+  openFilePanelOnProjectOpen,
+  onOpenFilePanelChange,
 }: {
   taskDisplayWindow: TaskDisplayWindow;
   onTaskDisplayWindowChange: (window: TaskDisplayWindow) => void;
@@ -28,6 +30,8 @@ export function GeneralPanel({
   onAttentionBadgeChange: (enabled: boolean) => void;
   terminalScrollback: TerminalScrollback;
   onTerminalScrollbackChange: (value: TerminalScrollback) => void;
+  openFilePanelOnProjectOpen: boolean;
+  onOpenFilePanelChange: (enabled: boolean) => void;
 }) {
   const { language, setLanguage, t } = useI18n();
 
@@ -194,6 +198,36 @@ export function GeneralPanel({
           </span>
         </button>
         <span style={hintStyle}>{t("appSettings.attentionBadgeHint")}</span>
+      </div>
+
+      <div style={{ ...fieldStyle, marginTop: 18 }}>
+        <label style={labelStyle}>{t("appSettings.openFilePanel")}</label>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={openFilePanelOnProjectOpen}
+          aria-label={t("appSettings.openFilePanel")}
+          onClick={() => onOpenFilePanelChange(!openFilePanelOnProjectOpen)}
+          style={s.settingToggle}
+        >
+          <span style={s.settingToggleLabel}>{t("appSettings.openFilePanelToggle")}</span>
+          <span
+            style={{
+              ...s.settingToggleTrack,
+              background: openFilePanelOnProjectOpen
+                ? "var(--primary-action-bg)"
+                : "var(--border-medium)",
+            }}
+          >
+            <span
+              style={{
+                ...s.settingToggleKnob,
+                transform: openFilePanelOnProjectOpen ? "translateX(16px)" : "translateX(0)",
+              }}
+            />
+          </span>
+        </button>
+        <span style={hintStyle}>{t("appSettings.openFilePanelHint")}</span>
       </div>
 
       <div style={{ ...fieldStyle, marginTop: 18 }}>

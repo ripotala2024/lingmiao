@@ -252,6 +252,7 @@ pub fn run() {
             app_settings::save_shift_enter_newline,
             app_settings::save_claude_force_default_tui,
             app_settings::save_terminal_scrollback,
+            app_settings::save_open_file_panel_on_project_open,
             app_settings::detect_agent_paths,
             app_settings::detect_agent_versions_for_settings,
             app_settings::get_system_fonts,

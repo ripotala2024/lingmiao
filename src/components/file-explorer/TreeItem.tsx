@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
 import s from "../../styles";
 import { FileIcon } from "./FileIcon";
+import { setDragPayload } from "./dragUtils";
 import { FILE_TREE_HOVER_BG, GITIGNORED_COLOR, type TreeNode } from "./types";
 
 export function TreeItem({
@@ -25,6 +26,8 @@ export function TreeItem({
   const isHighlighted = isSelected || isContextTarget;
   return (
     <div
+      draggable
+      onDragStart={(e) => setDragPayload(e, node)}
       onClick={() => (node.is_dir ? onToggle(node.path) : onSelect(node))}
       onContextMenu={(e) => onContextMenu(e, node)}
       style={{

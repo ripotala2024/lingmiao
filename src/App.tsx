@@ -264,6 +264,11 @@ function App() {
     setTerminalScrollbackState(clamped);
     invoke("save_terminal_scrollback", { scrollback: clamped }).catch(console.error);
   }, []);
+  const [openFilePanelOnOpen, setOpenFilePanelOnOpen] = useState<boolean>(true);
+  const handleOpenFilePanelToggle = useCallback((enabled: boolean) => {
+    setOpenFilePanelOnOpen(enabled);
+    invoke("save_open_file_panel_on_project_open", { enabled }).catch(console.error);
+  }, []);
   const [uiFontFamily, setUiFontFamily] = useState<FontFamily>(() =>
     getInitialFontFamily("lingmiao:uiFontFamily", DEFAULT_UI_FONT),
   );
@@ -389,10 +394,15 @@ function App() {
 
   useEffect(() => {
     let cancelled = false;
-    invoke<{ terminal_scrollback?: unknown }>("load_app_settings")
+    invoke<{ terminal_scrollback?: unknown; open_file_panel_on_project_open?: unknown }>(
+      "load_app_settings",
+    )
       .then((settings) => {
         if (cancelled) return;
         setTerminalScrollbackState(clampTerminalScrollback(settings.terminal_scrollback));
+        if (typeof settings.open_file_panel_on_project_open === "boolean") {
+          setOpenFilePanelOnOpen(settings.open_file_panel_on_project_open);
+        }
       })
       .catch(() => {
         /* 默认 1000 已经在 state 初值,无需 fallback */
@@ -1416,6 +1426,8 @@ function App() {
               onAttentionBadgeChange={setAttentionBadge}
               terminalScrollback={terminalScrollback}
               onTerminalScrollbackChange={handleTerminalScrollbackChange}
+              openFilePanelOnProjectOpen={openFilePanelOnOpen}
+              onOpenFilePanelChange={handleOpenFilePanelToggle}
               uiFontFamily={uiFontFamily}
               onUiFontFamilyChange={setUiFontFamily}
               monoFontFamily={monoFontFamily}
@@ -1455,6 +1467,8 @@ function App() {
             onAttentionBadgeChange={setAttentionBadge}
             terminalScrollback={terminalScrollback}
             onTerminalScrollbackChange={handleTerminalScrollbackChange}
+            openFilePanelOnProjectOpen={openFilePanelOnOpen}
+            onOpenFilePanelChange={handleOpenFilePanelToggle}
             uiFontFamily={uiFontFamily}
             onUiFontFamilyChange={setUiFontFamily}
             monoFontFamily={monoFontFamily}

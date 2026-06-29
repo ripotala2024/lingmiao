@@ -81,6 +81,8 @@ export function ProjectPage({
   onAttentionBadgeChange,
   terminalScrollback,
   onTerminalScrollbackChange,
+  openFilePanelOnProjectOpen,
+  onOpenFilePanelChange,
   uiFontFamily,
   onUiFontFamilyChange,
   monoFontFamily,
@@ -154,6 +156,8 @@ export function ProjectPage({
   onAttentionBadgeChange: (enabled: boolean) => void;
   terminalScrollback: TerminalScrollback;
   onTerminalScrollbackChange: (value: TerminalScrollback) => void;
+  openFilePanelOnProjectOpen: boolean;
+  onOpenFilePanelChange: (enabled: boolean) => void;
   uiFontFamily: FontFamily;
   onUiFontFamilyChange: (family: FontFamily) => void;
   monoFontFamily: FontFamily;
@@ -187,7 +191,7 @@ export function ProjectPage({
     clearFileAndDiff,
     handleRightResizeStart,
     handleTerminalResizeStart,
-  } = useProjectPanels();
+  } = useProjectPanels(openFilePanelOnProjectOpen ? "files" : null);
 
   const [showShellTerminal, setShowShellTerminal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -387,6 +391,8 @@ export function ProjectPage({
         onAttentionBadgeChange={onAttentionBadgeChange}
         terminalScrollback={terminalScrollback}
         onTerminalScrollbackChange={onTerminalScrollbackChange}
+        openFilePanelOnProjectOpen={openFilePanelOnProjectOpen}
+        onOpenFilePanelChange={onOpenFilePanelChange}
         uiFontFamily={uiFontFamily}
         onUiFontFamilyChange={onUiFontFamilyChange}
         monoFontFamily={monoFontFamily}

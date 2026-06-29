@@ -29,6 +29,8 @@ export function SidebarFooterActions({
   onAttentionBadgeChange,
   terminalScrollback,
   onTerminalScrollbackChange,
+  openFilePanelOnProjectOpen,
+  onOpenFilePanelChange,
   uiFontFamily,
   onUiFontFamilyChange,
   monoFontFamily,
@@ -47,6 +49,8 @@ export function SidebarFooterActions({
   onAttentionBadgeChange: (enabled: boolean) => void;
   terminalScrollback: TerminalScrollback;
   onTerminalScrollbackChange: (value: TerminalScrollback) => void;
+  openFilePanelOnProjectOpen: boolean;
+  onOpenFilePanelChange: (enabled: boolean) => void;
   uiFontFamily: FontFamily;
   onUiFontFamilyChange: (family: FontFamily) => void;
   monoFontFamily: FontFamily;
@@ -107,6 +111,8 @@ export function SidebarFooterActions({
           onAttentionBadgeChange={onAttentionBadgeChange}
           terminalScrollback={terminalScrollback}
           onTerminalScrollbackChange={onTerminalScrollbackChange}
+          openFilePanelOnProjectOpen={openFilePanelOnProjectOpen}
+          onOpenFilePanelChange={onOpenFilePanelChange}
           uiFontFamily={uiFontFamily}
           onUiFontFamilyChange={onUiFontFamilyChange}
           monoFontFamily={monoFontFamily}

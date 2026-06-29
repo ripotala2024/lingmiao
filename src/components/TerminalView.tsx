@@ -25,6 +25,7 @@ import {
   refreshTerminalDisplay,
 } from "./terminalShared";
 import { attachLinuxIMEFix, attachMacWebKitShiftInputFix } from "./terminalInputFix";
+import { readDragPayload, toProjectRelative, formatTerminalRef } from "./file-explorer/dragUtils";
 import "@xterm/xterm/css/xterm.css";
 
 interface TerminalViewProps {
@@ -42,6 +43,8 @@ interface TerminalViewProps {
   initialData?: string;
   initialSnapshot?: string;
   onSnapshot?: (snapshot: string) => void;
+  projectPath?: string;
+  pathSeparator?: string;
 }
 
 export function TerminalView({
@@ -57,6 +60,8 @@ export function TerminalView({
   initialData,
   initialSnapshot,
   onSnapshot,
+  projectPath,
+  pathSeparator = "/",
 }: TerminalViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
@@ -295,6 +300,27 @@ export function TerminalView({
     <div
       ref={containerRef}
       className="nezha-xterm-host"
+      onDragOver={
+        projectPath
+          ? (e) => {
+              if (e.dataTransfer.types.includes("application/x-nezha-file")) {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "copy";
+              }
+            }
+          : undefined
+      }
+      onDrop={
+        projectPath
+          ? (e) => {
+              const payload = readDragPayload(e);
+              if (!payload) return;
+              e.preventDefault();
+              const rel = toProjectRelative(payload.path, projectPath, pathSeparator);
+              onInputRef.current(formatTerminalRef(rel));
+            }
+          : undefined
+      }
       style={{
         width: "100%",
         height: "100%",

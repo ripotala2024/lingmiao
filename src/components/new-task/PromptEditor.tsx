@@ -5,6 +5,7 @@ import { CODE_EXTS } from "../../utils";
 import type { FileEntry, CrossProjectRef, MentionItem } from "./MentionPopover";
 import { useI18n } from "../../i18n";
 import { APP_PLATFORM } from "../../platform";
+import { readDragPayload, toProjectRelative } from "../file-explorer/dragUtils";
 import {
   shouldInsertPromptNewlineKey,
   shouldSubmitPromptKey,
@@ -14,6 +15,7 @@ import s from "../../styles";
 
 const FILE_CODE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/></svg>`;
 const FILE_TEXT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>`;
+const FOLDER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`;
 
 function getMentionInfo(): {
   node: Text;
@@ -59,11 +61,16 @@ function getSlashInfo(): {
   return { node: textNode, slashOffset: slashIdx, endOffset: range.startOffset, query };
 }
 
-function createChipElement(file: FileEntry, crossProject?: CrossProjectRef): HTMLSpanElement {
+function createChipElement(
+  file: FileEntry,
+  crossProject?: CrossProjectRef,
+  isDir?: boolean,
+): HTMLSpanElement {
   const chip = document.createElement("span");
   chip.contentEditable = "false";
   chip.dataset.filePath = file.path;
   chip.dataset.fileExt = file.ext;
+  if (isDir) chip.dataset.isDir = "true";
   if (crossProject) {
     chip.dataset.projectId = crossProject.id;
     chip.dataset.projectPath = crossProject.path;
@@ -71,7 +78,7 @@ function createChipElement(file: FileEntry, crossProject?: CrossProjectRef): HTM
   }
 
   const iconSpan = document.createElement("span");
-  iconSpan.innerHTML = CODE_EXTS.has(file.ext) ? FILE_CODE_SVG : FILE_TEXT_SVG;
+  iconSpan.innerHTML = isDir ? FOLDER_SVG : CODE_EXTS.has(file.ext) ? FILE_CODE_SVG : FILE_TEXT_SVG;
   iconSpan.style.cssText = "display:inline-flex;align-items:center;flex-shrink:0;";
 
   chip.appendChild(iconSpan);
@@ -322,6 +329,8 @@ export function PromptEditor({
   onSubmit,
   onContentChange,
   onPasteLargeText,
+  projectPath,
+  pathSeparator = "/",
 }: {
   editorRef: React.RefObject<HTMLDivElement | null>;
   isComposingRef: React.MutableRefObject<boolean>;
@@ -341,6 +350,8 @@ export function PromptEditor({
   onSubmit: (immediate: boolean) => void;
   onContentChange?: (content: PromptEditorContent) => void;
   onPasteLargeText?: (text: string) => void;
+  projectPath?: string;
+  pathSeparator?: string;
 }) {
   const { t } = useI18n();
   const captureContent = useCallback(() => {
@@ -384,6 +395,54 @@ export function PromptEditor({
       editor.focus();
     },
     [captureContent, editorRef, onSelectFile, onSetIsEmpty],
+  );
+
+  const handleDrop = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      if (!projectPath) return;
+      const payload = readDragPayload(e);
+      if (!payload) return;
+      e.preventDefault();
+      const editor = editorRef.current;
+      if (!editor) return;
+
+      const rel = toProjectRelative(payload.path, projectPath, pathSeparator);
+      const lastSep = rel.lastIndexOf(pathSeparator);
+      const file: FileEntry = {
+        path: rel,
+        name: payload.name,
+        dir: lastSep >= 0 ? rel.slice(0, lastSep) : "",
+        ext: payload.isDir ? "" : (payload.name.includes(".") ? payload.name.split(".").pop()! : ""),
+      };
+      const chip = createChipElement(file, undefined, payload.isDir);
+
+      // 优先插到拖放位置的光标；否则追加到编辑器末尾
+      const caret = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+      let range: Range;
+      if (caret && editor.contains(caret.startContainer)) {
+        range = caret;
+      } else {
+        range = document.createRange();
+        range.selectNodeContents(editor);
+        range.collapse(false);
+      }
+      range.insertNode(chip);
+
+      const space = document.createTextNode(" ");
+      chip.after(space);
+      const newRange = document.createRange();
+      newRange.setStart(space, 1);
+      newRange.collapse(true);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(newRange);
+
+      onSelectFile(file);
+      onSetIsEmpty(false);
+      captureContent();
+      editor.focus();
+    },
+    [captureContent, editorRef, onSelectFile, onSetIsEmpty, projectPath, pathSeparator],
   );
 
   const selectProject = useCallback(
@@ -611,6 +670,17 @@ export function PromptEditor({
         onInput={handleInput}
         onKeyDown={handleKeyDown}
         onPaste={handlePaste}
+        onDragOver={
+          projectPath
+            ? (e) => {
+                if (e.dataTransfer.types.includes("application/x-nezha-file")) {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "copy";
+                }
+              }
+            : undefined
+        }
+        onDrop={projectPath ? handleDrop : undefined}
         onSelect={updateMentionState}
         onCompositionStart={() => {
           isComposingRef.current = true;

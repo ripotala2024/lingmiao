@@ -92,6 +92,10 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "appSettings.attentionBadgeToggle": "Show pending-confirmation count",
     "appSettings.attentionBadgeHint":
       "Show a yellow count badge on the project rail for tasks awaiting your confirmation. When off, a yellow dot is shown instead.",
+    "appSettings.openFilePanel": "File Panel",
+    "appSettings.openFilePanelToggle": "Open file panel when entering a project",
+    "appSettings.openFilePanelHint":
+      "Automatically expand the right-side file explorer when you open a project. You can still toggle it manually anytime.",
     "appSettings.terminalScrollback": "Terminal Scrollback",
     "appSettings.terminalScrollbackUnit": "lines",
     "appSettings.terminalScrollbackHint":
@@ -658,6 +662,10 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "appSettings.attentionBadgeToggle": "显示待确认任务数量",
     "appSettings.attentionBadgeHint":
       "在项目栏为等待你确认的任务显示黄色数量角标。关闭后则显示黄色小圆点。",
+    "appSettings.openFilePanel": "文件面板",
+    "appSettings.openFilePanelToggle": "进入项目时打开文件面板",
+    "appSettings.openFilePanelHint":
+      "打开项目时自动展开右侧文件浏览器。你仍可随时手动开关。",
     "appSettings.terminalScrollback": "终端滚动缓冲",
     "appSettings.terminalScrollbackUnit": "行",
     "appSettings.terminalScrollbackHint":
