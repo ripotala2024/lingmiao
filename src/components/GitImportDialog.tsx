@@ -22,8 +22,12 @@ export function GitImportDialog({
   const canSubmit = !loading && gitUrl.trim() !== "" && parentDir !== "" && repoName !== null;
 
   const handleChooseDir = async () => {
-    const selected = await openDialog({ directory: true, multiple: false });
-    if (selected) setParentDir(selected as string);
+    try {
+      const selected = await openDialog({ directory: true, multiple: false });
+      if (selected) setParentDir(selected as string);
+    } catch (e) {
+      setError(String(e));
+    }
   };
 
   const handleSubmit = async () => {
