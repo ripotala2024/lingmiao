@@ -1810,7 +1810,7 @@ mod tests {
 
     #[tokio::test]
     async fn clone_repository_clones_local_bare_repo_and_returns_path() {
-        // 建一个带一次提交的源 repo，再做成 bare，用 file:// clone
+        // 建一个带一次提交的源 repo，用 file:// clone
         let src = TempRepo::new();
         let src_path = src.path_string();
         fs::write(src.path.join("readme.md"), "hi").unwrap();
@@ -1853,6 +1853,10 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(!err.is_empty());
+        assert!(
+            err.contains("父目录不存在") || err.contains("不是目录"),
+            "错误应描述父目录问题，实际：{}",
+            err
+        );
     }
 }
