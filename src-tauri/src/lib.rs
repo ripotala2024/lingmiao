@@ -223,6 +223,7 @@ pub fn run() {
             git::merge_task_worktree,
             git::remove_task_worktree,
             git::worktree_diff_stats,
+            git::clone_repository,
             happy::happy_available,
             happy::happy_daemon_status,
             happy::happy_daemon_ensure,

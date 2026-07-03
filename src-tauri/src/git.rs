@@ -1274,6 +1274,46 @@ pub async fn git_pull(project_path: String) -> Result<String, String> {
     Ok(combined.trim().to_string())
 }
 
+/// 克隆远程 Git 仓库到 `parent_dir/<推导仓库名>`，返回克隆后仓库的绝对路径。
+///
+/// 认证依赖本机 git 环境（凭证助手 / SSH agent / ~/.gitconfig），本命令不做凭证管理。
+/// 不支持取消，仅有超时保护。目标目录已存在时报错，不覆盖不合并。
+#[tauri::command]
+pub async fn clone_repository(git_url: String, parent_dir: String) -> Result<String, String> {
+    // 1. 父目录校验：绝对路径 + 存在 + 是目录
+    let parent = std::path::Path::new(&parent_dir);
+    if !parent.is_absolute() {
+        return Err("父目录必须是绝对路径".to_string());
+    }
+    if !parent.is_dir() {
+        return Err(format!("父目录不存在或不是目录：{}", parent_dir));
+    }
+
+    // 2. 推导仓库名（内部已拒绝含 / \ .. 的非法名）
+    let repo_name = derive_repo_name(&git_url)?;
+
+    // 3. 目标存在性检查
+    let target = parent.join(&repo_name);
+    if target.exists() {
+        return Err(format!("目标目录已存在：{}", target.to_string_lossy()));
+    }
+
+    // 4. clone：cwd=父目录（已存在，满足 run_git_with_timeout 内部校验），
+    //    target 名作为最后一个位置参数；-- 分隔防参数注入。
+    let args = build_clone_args(&git_url, &repo_name);
+    let output =
+        run_git_with_timeout(parent_dir.clone(), args, std::time::Duration::from_secs(600)).await?;
+    if !output.status.success() {
+        return Err(git_command_error(&output, "git clone 失败"));
+    }
+
+    // 5. 返回目标绝对路径（与用户所选父目录表现一致，不 canonicalize）
+    target
+        .to_str()
+        .map(|s| s.to_string())
+        .ok_or_else(|| "克隆路径包含非法字符".to_string())
+}
+
 #[derive(serde::Serialize)]
 pub(crate) struct GitRemoteCounts {
     ahead: i32,
@@ -1596,7 +1636,7 @@ fn accumulate_numstat(stdout: &[u8], additions: &mut i32, deletions: &mut i32) {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_clone_args, derive_repo_name, git_has_head, git_worktree_root,
+        build_clone_args, clone_repository, derive_repo_name, git_has_head, git_worktree_root,
         is_protected_project_relative_path, list_untracked_files, parse_porcelain_z_status,
         path_to_string, run_git_check, untracked_files_under_directory, GitFileChange,
     };
@@ -1766,5 +1806,53 @@ mod tests {
         let dd = args.iter().position(|a| a == "--").unwrap();
         let url_pos = args.iter().position(|a| a == "-x-malicious-url").unwrap();
         assert!(dd < url_pos, "-- 必须排在 url 之前");
+    }
+
+    #[tokio::test]
+    async fn clone_repository_clones_local_bare_repo_and_returns_path() {
+        // 建一个带一次提交的源 repo，再做成 bare，用 file:// clone
+        let src = TempRepo::new();
+        let src_path = src.path_string();
+        fs::write(src.path.join("readme.md"), "hi").unwrap();
+        run_git_check(&src_path, &["add", "."]).unwrap();
+        run_git_check(&src_path, &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]).unwrap();
+
+        let parent = std::env::temp_dir().join(format!("lingmiao-clone-parent-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&parent).unwrap();
+        let parent_str = parent.to_str().unwrap().to_string();
+        let url = format!("file://{}", src_path);
+
+        // 源目录名即推导出的 repo 名
+        let expected_name = derive_repo_name(&url).unwrap();
+        let result = clone_repository(url, parent_str.clone()).await.unwrap();
+
+        assert_eq!(result, parent.join(&expected_name).to_str().unwrap());
+        assert!(parent.join(&expected_name).join("readme.md").exists());
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[tokio::test]
+    async fn clone_repository_errors_when_target_exists() {
+        let parent = std::env::temp_dir().join(format!("lingmiao-clone-exists-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(parent.join("bar")).unwrap();
+        let err = clone_repository(
+            "https://github.com/foo/bar.git".to_string(),
+            parent.to_str().unwrap().to_string(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("已存在"), "错误信息应说明目标已存在，实际：{}", err);
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[tokio::test]
+    async fn clone_repository_errors_when_parent_missing() {
+        let err = clone_repository(
+            "https://github.com/foo/bar.git".to_string(),
+            "/nonexistent-parent-xyz-123".to_string(),
+        )
+        .await
+        .unwrap_err();
+        assert!(!err.is_empty());
     }
 }
