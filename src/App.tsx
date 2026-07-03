@@ -642,10 +642,7 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function handleOpen() {
-    const selected = await openDialog({ directory: true, multiple: false });
-    if (!selected) return;
-    const path = selected as string;
+  function importProjectByPath(path: string) {
     const existing = projects.find((p) => p.path === path);
     const project: Project = existing
       ? { ...existing, lastOpenedAt: Date.now() }
@@ -665,6 +662,12 @@ function App() {
     });
     // 打开项目时维护项目级 .gitignore（best-effort，静默）
     invoke("sync_project_gitignore", { projectPath: path }).catch(() => {});
+  }
+
+  async function handleOpen() {
+    const selected = await openDialog({ directory: true, multiple: false });
+    if (!selected) return;
+    importProjectByPath(selected as string);
   }
 
   function handleProjectClick(project: Project) {
