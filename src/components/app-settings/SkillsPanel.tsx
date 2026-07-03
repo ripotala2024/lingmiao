@@ -3,14 +3,13 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { FolderOpen, RotateCcw } from "lucide-react";
 import { useI18n } from "../../i18n";
-import type { Project, SkillHubConfig, SetSkillHubResult, DetectedSkillsPath } from "../../types";
+import type { SkillHubConfig, SetSkillHubResult, DetectedSkillsPath } from "../../types";
 import { SKILL_HUB_CHANGED_EVENT } from "./types";
 import s from "../../styles";
 
 export function SkillsPanel() {
   const { t } = useI18n();
   const [config, setConfig] = useState<SkillHubConfig | null>(null);
-  const [hubProjectName, setHubProjectName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [detected, setDetected] = useState<DetectedSkillsPath | null>(null);
@@ -27,24 +26,6 @@ export function SkillsPanel() {
       .catch(() => setDetected(null));
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    if (!config?.hubProjectId) {
-      setHubProjectName(null);
-      return;
-    }
-    invoke<Project[]>("load_projects")
-      .then((projects) => {
-        if (cancelled) return;
-        const hub = projects.find((p) => p.id === config.hubProjectId);
-        setHubProjectName(hub?.name ?? null);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [config?.hubProjectId]);
-
   const handlePick = useCallback(async () => {
     setError(null);
     const selected = await openDialog({ directory: true, multiple: false });
@@ -55,12 +36,7 @@ export function SkillsPanel() {
         path: selected as string,
       });
       setConfig(result.config);
-      setHubProjectName(result.project.name);
-      window.dispatchEvent(
-        new CustomEvent(SKILL_HUB_CHANGED_EVENT, {
-          detail: { projects: result.projects },
-        }),
-      );
+      window.dispatchEvent(new CustomEvent(SKILL_HUB_CHANGED_EVENT));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -77,10 +53,7 @@ export function SkillsPanel() {
         path: detected.path,
       });
       setConfig(result.config);
-      setHubProjectName(result.project.name);
-      window.dispatchEvent(
-        new CustomEvent(SKILL_HUB_CHANGED_EVENT, { detail: { projects: result.projects } }),
-      );
+      window.dispatchEvent(new CustomEvent(SKILL_HUB_CHANGED_EVENT));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -94,7 +67,6 @@ export function SkillsPanel() {
     try {
       await invoke("clear_skill_hub");
       setConfig(null);
-      setHubProjectName(null);
       window.dispatchEvent(new CustomEvent(SKILL_HUB_CHANGED_EVENT));
     } catch (e) {
       setError(String(e));
@@ -157,13 +129,6 @@ export function SkillsPanel() {
         </div>
         <span style={s.skillsPanelHint}>{t("skill.settings.hubPathHint")}</span>
       </div>
-
-      {hubProjectName ? (
-        <div style={s.skillsPanelMetaRow}>
-          <span style={s.skillsPanelMetaLabel}>{t("skill.settings.hubProject")}</span>
-          <span style={s.skillsPanelMetaValue}>{hubProjectName}</span>
-        </div>
-      ) : null}
 
       {error ? <div style={s.skillsPanelError}>{error}</div> : null}
     </div>

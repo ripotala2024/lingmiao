@@ -288,10 +288,6 @@ export interface SkillDeleteResult {
 
 export interface SetSkillHubResult {
   config: SkillHubConfig;
-  project: Project;
-  createdNewProject: boolean;
-  /** 后端写入后的权威 projects 列表 */
-  projects: Project[];
 }
 
 // ── 灵妙体系 ──────────────────────────────────────────────────────────────────

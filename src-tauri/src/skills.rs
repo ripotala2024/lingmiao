@@ -5,9 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::storage::{
-    atomic_write, ensure_lingmiao_dirs, load_projects, lingmiao_dir, save_projects, Project,
-};
+use crate::storage::{atomic_write, ensure_lingmiao_dirs, load_projects, lingmiao_dir};
 
 // ── Data types ───────────────────────────────────────────────────────────────
 
@@ -65,10 +63,6 @@ struct InstallationsFile {
 #[serde(rename_all = "camelCase")]
 pub struct SetHubResult {
     pub config: SkillHubConfig,
-    pub project: Project,
-    pub created_new_project: bool,
-    /// 后端写入后的完整 projects 列表；前端用它替换 React state，避免竞态覆盖。
-    pub projects: Vec<Project>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -646,49 +640,16 @@ pub async fn set_skill_hub_path(path: String) -> Result<SetHubResult, String> {
         }
         let hub_path_str = canonical.to_string_lossy().into_owned();
 
-        let mut projects = load_projects()?;
-        let existing = projects
-            .iter()
-            .find(|p| {
-                Path::new(&p.path).canonicalize().ok().as_deref() == Some(canonical.as_path())
-            })
-            .cloned();
-
-        let (project, created_new_project) = match existing {
-            Some(p) => (p, false),
-            None => {
-                let name = canonical
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("skills_hub")
-                    .to_string();
-                let new_project = Project {
-                    id: now_ms().to_string(),
-                    name,
-                    path: hub_path_str.clone(),
-                    branch: None,
-                    last_opened_at: now_ms(),
-                    hidden_from_rail: false,
-                };
-                projects.push(new_project.clone());
-                save_projects(projects.clone())?;
-                (new_project, true)
-            }
-        };
-
+        // 技能库目录不再登记为 project：技能中心（SkillHubView）完全由 hub_path 驱动，
+        // 无需把目录塞进 projects.json，避免它常驻侧边栏。hub_project_id 恒为 None。
         let config = SkillHubConfig {
-            hub_project_id: Some(project.id.clone()),
+            hub_project_id: None,
             hub_path: Some(hub_path_str),
             created_at: Some(now_ms()),
         };
         save_hub_config_internal(&config)?;
 
-        Ok(SetHubResult {
-            config,
-            project,
-            created_new_project,
-            projects,
-        })
+        Ok(SetHubResult { config })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1264,4 +1225,5 @@ mod tests {
         assert_eq!(p.name.as_deref(), Some("foo"));
         assert_eq!(p.description.as_deref(), Some("bar"));
     }
+
 }
