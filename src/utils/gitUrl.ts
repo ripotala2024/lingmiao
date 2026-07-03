@@ -19,17 +19,19 @@ export function deriveRepoName(url: string): string | null {
   if (!s) return null;
 
   // 4. 从右往左按 / \ : 分割，取最后一段
-  // 使用 rsplit 逻辑：从末尾往前找，直到遇到分隔符
+  // 使用 rsplit 逻辑：从末尾往前找最后一个分隔符，取其之后的部分
   let last = "";
+  let foundSeparator = false;
   for (let i = s.length - 1; i >= 0; i--) {
     const c = s[i];
     if (c === "/" || c === "\\" || c === ":") {
       last = s.slice(i + 1);
+      foundSeparator = true;
       break;
     }
   }
   // 如果没找到任何分隔符，整个字符串就是 last
-  if (last === "" && s.length > 0) {
+  if (!foundSeparator) {
     last = s;
   }
 
