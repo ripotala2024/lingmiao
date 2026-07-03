@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Sparkles, ChevronDown, Search } from "lucide-react";
 import type { ClaudeSkillInfo } from "../../types";
+import { interleaveSkillsBySource } from "../../utils";
 
 const sx = {
   trigger: {
@@ -88,13 +89,16 @@ export function SkillSelector({
     // 剥掉用户习惯性键入的前导 `/`：plugin 技能 slashName 形如 `/owner:name`，
     // 若按字面 `/xxx` 子串匹配，命名空间技能（前导 `/` 后是 owner 而非技能名）永远命中不了
     const q = query.trim().toLowerCase().replace(/^\/+/, "");
-    if (!q) return skills;
-    return skills.filter(
-      (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.slashName.toLowerCase().includes(q) ||
-        (s.description ?? "").toLowerCase().includes(q),
-    );
+    const base = !q
+      ? skills
+      : skills.filter(
+          (s) =>
+            s.name.toLowerCase().includes(q) ||
+            s.slashName.toLowerCase().includes(q) ||
+            (s.description ?? "").toLowerCase().includes(q),
+        );
+    // 按来源交错，避免数量庞大的 aib 插件独占列表顶部把其他来源顶到看不见
+    return interleaveSkillsBySource(base);
   }, [skills, query]);
 
   function pick(slashName: string) {

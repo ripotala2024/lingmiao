@@ -30,6 +30,7 @@ import {
   normalizeSendShortcut,
   type SendShortcut,
 } from "../shortcuts";
+import { interleaveSkillsBySource } from "../utils";
 import claudeGif from "../assets/gif/claude.gif";
 import codexGif from "../assets/gif/codex.gif";
 import s from "../styles";
@@ -382,7 +383,8 @@ export function NewTaskView({
             s.slashName.toLowerCase().includes(q) ||
             (s.description ?? "").toLowerCase().includes(q),
         );
-    return list.slice(0, 8);
+    // 先按来源交错再截断，避免 aib 独占前 8 项把其他来源全挤掉
+    return interleaveSkillsBySource(list).slice(0, 8);
   }, [slashSearch, skills]);
 
   function updateMentionState() {

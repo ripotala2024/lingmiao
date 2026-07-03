@@ -1,4 +1,4 @@
-import type { AgentType, Task, TaskStatus } from "./types";
+import type { AgentType, ClaudeSkillInfo, Task, TaskStatus } from "./types";
 
 export const AVATAR_COLORS: [string, string][] = [
   ["#2563D6", "#1E4FA8"],
@@ -247,4 +247,60 @@ export function shouldApplyGeneratedName(
       : (current.claudeSessionPath ?? null);
   if (currentSessionPath !== expected.sessionPath) return false;
   return true;
+}
+
+/**
+ * 技能列表按来源交错排序（round-robin），避免单一来源（尤其数量庞大的 aib 插件）
+ * 因字母序独占前排、把其他来源挤到列表末尾/被 slice 截断而在 UI 上“消失”。
+ *
+ * 分组顺序：user → project → plugin（plugin 内按命名空间 slash 前缀二次分组）。
+ * 组内保持原有顺序（调用方已按 slashName 排序），随后各组轮流取一个交错输出。
+ * 这样 slice(0, N) 也能覆盖到多种来源，用户第一眼即可看到全局/项目/多插件技能。
+ */
+export function interleaveSkillsBySource(skills: ClaudeSkillInfo[]): ClaudeSkillInfo[] {
+  if (skills.length <= 1) return skills.slice();
+
+  // 按 group key 分桶：user / project 各一桶，plugin 按命名空间前缀分多桶
+  const buckets = new Map<string, ClaudeSkillInfo[]>();
+  const order: string[] = [];
+  const bucketKey = (s: ClaudeSkillInfo): string => {
+    if (s.source !== "plugin") return s.source;
+    // plugin slashName 形如 "/<plugin>:<name>"，取命名空间作为桶
+    const ns = s.slashName.replace(/^\/+/, "").split(":")[0];
+    return `plugin:${ns}`;
+  };
+  for (const s of skills) {
+    const key = bucketKey(s);
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = [];
+      buckets.set(key, bucket);
+      order.push(key);
+    }
+    bucket.push(s);
+  }
+
+  // 桶排序：user 最前，project 次之，plugin 命名空间按字母序，保证结果稳定
+  const rank = (key: string): number => {
+    if (key === "user") return 0;
+    if (key === "project") return 1;
+    return 2;
+  };
+  order.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+
+  // round-robin 交错
+  const result: ClaudeSkillInfo[] = [];
+  const lists = order.map((k) => buckets.get(k)!);
+  let idx = 0;
+  let remaining = skills.length;
+  while (remaining > 0) {
+    for (const list of lists) {
+      if (idx < list.length) {
+        result.push(list[idx]);
+        remaining--;
+      }
+    }
+    idx++;
+  }
+  return result;
 }
