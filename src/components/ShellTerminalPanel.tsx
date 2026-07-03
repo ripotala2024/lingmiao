@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { attachSmartCopy } from "./terminalCopyHelper";
+import { useTerminalPathDrop } from "./useTerminalPathDrop";
 import type { TerminalFontSize, FontFamily, ThemeVariant } from "../types";
 import {
   applyTerminalThemeOnPanel,
@@ -18,6 +19,7 @@ import {
   applyTerminalFontFamily,
   applyDomCharSizeOverride,
   refreshTerminalDisplay,
+  unregisterActiveTerminal,
 } from "./terminalShared";
 import { attachLinuxIMEFix, attachMacWebKitShiftInputFix } from "./terminalInputFix";
 import { Plus, Terminal as TerminalIcon, Trash2, X } from "lucide-react";
@@ -31,6 +33,8 @@ interface ShellOutputEvent {
 
 export interface ShellTerminalPanelHandle {
   sendCommand: (cmd: string) => void;
+  openPath: (projectPath: string) => boolean;
+  sendCommandToPath: (projectPath: string, cmd: string) => boolean;
 }
 
 interface ShellTerminalInstanceHandle {
@@ -40,6 +44,7 @@ interface ShellTerminalInstanceHandle {
 interface ShellSession {
   id: string;
   title: string;
+  projectPath: string;
 }
 
 interface Props {
@@ -57,10 +62,11 @@ interface Props {
 
 const MAX_SHELLS = 5;
 
-function createShellSession(projectId: string, index: number): ShellSession {
+function createShellSession(projectId: string, index: number, projectPath: string): ShellSession {
   return {
     id: `shell:${projectId}:${index}:${Date.now()}`,
     title: `Terminal ${index}`,
+    projectPath,
   };
 }
 
@@ -101,6 +107,20 @@ const ShellTerminalInstance = forwardRef<ShellTerminalInstanceHandle, {
       }),
       [shellId],
     );
+
+    const insertDroppedPathText = useCallback(
+      (text: string) => {
+        invoke("send_input", { taskId: shellId, data: text }).catch(console.error);
+        terminalRef.current?.focus();
+      },
+      [shellId],
+    );
+
+    useTerminalPathDrop({
+      containerRef,
+      isActive,
+      onInsertText: insertDroppedPathText,
+    });
 
     useEffect(() => {
       if (!containerRef.current) return;
@@ -209,6 +229,9 @@ const ShellTerminalInstance = forwardRef<ShellTerminalInstanceHandle, {
 
       return () => {
         cleaned = true;
+        // 必须最先 unregister:后续任一 dispose 调用抛错会中断 cleanup,
+        // 让 term 永久滞留 activeTerminals,下次 sibling 广播命中 zombie。
+        unregisterActiveTerminal(term);
         if (initTimeoutId !== null) {
           window.clearTimeout(initTimeoutId);
         }
@@ -250,13 +273,17 @@ const ShellTerminalInstance = forwardRef<ShellTerminalInstanceHandle, {
     }, [isActive, shellId]);
 
     useEffect(() => {
-      if (terminalRef.current && containerRef.current) {
-        applyTerminalThemeOnPanel(terminalRef.current, themeVariant, containerRef.current);
-        // 主题/对比度变化后 xterm 算出的最终前景色变了，但 WebGL atlas 仍缓存
-        // 旧色的 glyph 纹理，不刷新会看到颜色和字形错位。
-        refreshTerminalDisplay(terminalRef.current);
-      }
-    }, [themeVariant]);
+      if (!terminalRef.current || !containerRef.current) return;
+      // 同一 panel 内多个 shell 用 visibility 切换前后台,后台 shell 的 canvas
+      // 不可见,xterm WebGL renderer 不会把新主题色提交到 GPU;等切回该 shell
+      // 这个 effect 不会再跑,看到的还是旧主题色。守在 isActive 上,切回前台
+      // (isActive false→true) 时补 apply 一次。
+      if (!isActive) return;
+      applyTerminalThemeOnPanel(terminalRef.current, themeVariant, containerRef.current);
+      // 主题/对比度变化后 xterm 算出的最终前景色变了，但 WebGL atlas 仍缓存
+      // 旧色的 glyph 纹理，不刷新会看到颜色和字形错位。
+      refreshTerminalDisplay(terminalRef.current);
+    }, [themeVariant, isActive]);
 
     useEffect(() => {
       if (!terminalRef.current || !fitAddonRef.current || !containerRef.current) return;
@@ -337,15 +364,52 @@ export const ShellTerminalPanel = forwardRef<ShellTerminalPanelHandle, Props>(
     const { t } = useI18n();
     const initialShellRef = useRef<ShellSession | null>(null);
     if (!initialShellRef.current) {
-      initialShellRef.current = createShellSession(projectId, 1);
+      initialShellRef.current = createShellSession(projectId, 1, projectPath);
     }
 
     const nextShellIndexRef = useRef(2);
     const shellRefs = useRef<Record<string, ShellTerminalInstanceHandle | null>>({});
+    const pendingShellCommandsRef = useRef<Record<string, string[]>>({});
     const [shells, setShells] = useState<ShellSession[]>(() => [initialShellRef.current!]);
     const [activeShellId, setActiveShellId] = useState<string | null>(() => initialShellRef.current!.id);
+    const shellsRef = useRef(shells);
     const activeShellIdRef = useRef(activeShellId);
+    shellsRef.current = shells;
     activeShellIdRef.current = activeShellId;
+
+    const openPath = useCallback(
+      (nextProjectPath: string): string | null => {
+        const existingShell = shellsRef.current.find((shell) => shell.projectPath === nextProjectPath);
+        if (existingShell) {
+          setActiveShellId(existingShell.id);
+          return existingShell.id;
+        }
+
+        if (shellsRef.current.length >= MAX_SHELLS) return null;
+
+        const nextShell = createShellSession(projectId, nextShellIndexRef.current++, nextProjectPath);
+        const nextShells = [...shellsRef.current, nextShell];
+        shellsRef.current = nextShells;
+        setShells(nextShells);
+        setActiveShellId(nextShell.id);
+        return nextShell.id;
+      },
+      [projectId],
+    );
+
+    const handleShellReady = useCallback(
+      (shellId: string) => {
+        const pendingCommands = pendingShellCommandsRef.current[shellId];
+        if (pendingCommands?.length) {
+          delete pendingShellCommandsRef.current[shellId];
+          for (const cmd of pendingCommands) {
+            shellRefs.current[shellId]?.sendCommand(cmd);
+          }
+        }
+        onReady?.();
+      },
+      [onReady],
+    );
 
     useImperativeHandle(
       ref,
@@ -355,16 +419,33 @@ export const ShellTerminalPanel = forwardRef<ShellTerminalPanelHandle, Props>(
           if (!currentShellId) return;
           shellRefs.current[currentShellId]?.sendCommand(cmd);
         },
+        openPath: (nextProjectPath: string) => {
+          return openPath(nextProjectPath) !== null;
+        },
+        sendCommandToPath: (nextProjectPath: string, cmd: string) => {
+          const shellId = openPath(nextProjectPath);
+          if (!shellId) return false;
+          const shell = shellRefs.current[shellId];
+          if (shell) {
+            shell.sendCommand(cmd);
+            return true;
+          }
+          pendingShellCommandsRef.current[shellId] = [
+            ...(pendingShellCommandsRef.current[shellId] ?? []),
+            cmd,
+          ];
+          return true;
+        },
       }),
-      [],
+      [openPath],
     );
 
     const handleAddShell = useCallback(() => {
       if (shells.length >= MAX_SHELLS) return;
-      const nextShell = createShellSession(projectId, nextShellIndexRef.current++);
+      const nextShell = createShellSession(projectId, nextShellIndexRef.current++, projectPath);
       setShells((prev) => [...prev, nextShell]);
       setActiveShellId(nextShell.id);
-    }, [projectId, shells.length]);
+    }, [projectId, projectPath, shells.length]);
 
     const handleCloseShell = useCallback(
       (shellId: string) => {
@@ -372,8 +453,10 @@ export const ShellTerminalPanel = forwardRef<ShellTerminalPanelHandle, Props>(
         if (closingIndex === -1) return;
 
         const nextShells = shells.filter((shell) => shell.id !== shellId);
+        shellsRef.current = nextShells;
         setShells(nextShells);
         delete shellRefs.current[shellId];
+        delete pendingShellCommandsRef.current[shellId];
 
         if (nextShells.length === 0) {
           onClose();
@@ -458,12 +541,12 @@ export const ShellTerminalPanel = forwardRef<ShellTerminalPanelHandle, Props>(
                   shellRefs.current[shell.id] = instance;
                 }}
                 shellId={shell.id}
-                projectPath={projectPath}
+                projectPath={shell.projectPath}
                 isActive={isActive && activeShellId === shell.id}
                 themeVariant={themeVariant}
                 terminalFontSize={terminalFontSize}
                 monoFontFamily={monoFontFamily}
-                onReady={onReady}
+                onReady={() => handleShellReady(shell.id)}
               />
             ))}
           </div>

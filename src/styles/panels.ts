@@ -569,7 +569,7 @@ export const panels = {
     textTransform: "uppercase" as const,
     flex: 1,
   },
-  fileExplorerRefreshBtn: {
+  fileExplorerIconButton: {
     background: "none",
     border: "none",
     cursor: "pointer",
@@ -579,6 +579,10 @@ export const panels = {
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
+  },
+  fileExplorerIconButtonActive: {
+    background: "var(--bg-selected)",
+    color: "var(--accent)",
   },
   fileExplorerRootLabel: {
     display: "flex",
@@ -813,6 +817,38 @@ export const panels = {
     margin: "0 4px",
     boxSizing: "border-box" as const,
     userSelect: "none" as const,
+  },
+  fileTreeRowDragging: {
+    background: "var(--bg-selected)",
+    opacity: 0.58,
+    cursor: "grabbing",
+  },
+  fileTreeDragPreview: {
+    position: "fixed" as const,
+    zIndex: 2200,
+    display: "flex",
+    alignItems: "center",
+    gap: 7,
+    maxWidth: 320,
+    height: 30,
+    padding: "0 10px",
+    color: "var(--text-primary)",
+    background: "var(--bg-card)",
+    border: "1px solid var(--accent)",
+    borderRadius: 6,
+    boxShadow: "var(--shadow-popover)",
+    pointerEvents: "none" as const,
+    transform: "translate(12px, 10px)",
+    fontFamily: "var(--font-ui)",
+    fontSize: 12,
+    fontWeight: 600,
+    boxSizing: "border-box" as const,
+  },
+  fileTreeDragPreviewLabel: {
+    minWidth: 0,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap" as const,
   },
   fileTreeChevron: {
     width: 12,

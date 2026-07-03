@@ -4,6 +4,7 @@ import { common } from "./common";
 import { dialogs } from "./dialogs";
 import { font } from "./font";
 import { gitDiff } from "./git-diff";
+import { kanban } from "./kanban";
 import { layout } from "./layout";
 import { lingmiao } from "./lingmiao";
 import { panels } from "./panels";
@@ -22,10 +23,24 @@ const s = {
   ...common,
   ...font,
   ...timeline,
+  ...kanban,
   ...skillHub,
   ...lingmiao,
 } satisfies Record<string, React.CSSProperties>;
 
 export default s;
 
-export { common, dialogs, font, gitDiff, layout, lingmiao, panels, skillHub, task, terminal, timeline };
+export {
+  common,
+  dialogs,
+  font,
+  gitDiff,
+  kanban,
+  layout,
+  lingmiao,
+  panels,
+  skillHub,
+  task,
+  terminal,
+  timeline,
+};

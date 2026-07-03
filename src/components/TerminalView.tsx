@@ -4,6 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { attachSmartCopy } from "./terminalCopyHelper";
+import { useTerminalPathDrop } from "./useTerminalPathDrop";
 import {
   DEFAULT_SHIFT_ENTER_NEWLINE,
   matchesTerminalNewline,
@@ -23,6 +24,7 @@ import {
   applyTerminalFontFamily,
   applyDomCharSizeOverride,
   refreshTerminalDisplay,
+  unregisterActiveTerminal,
 } from "./terminalShared";
 import { attachLinuxIMEFix, attachMacWebKitShiftInputFix } from "./terminalInputFix";
 import { readDragPayload, toProjectRelative, formatTerminalRef } from "./file-explorer/dragUtils";
@@ -89,6 +91,17 @@ export function TerminalView({
     lastSizeRef.current = { cols, rows };
     onResizeRef.current(cols, rows);
   }, []);
+
+  const insertDroppedPathText = useCallback((text: string) => {
+    onInputRef.current(text);
+    terminalRef.current?.focus();
+  }, []);
+
+  useTerminalPathDrop({
+    containerRef,
+    isActive,
+    onInsertText: insertDroppedPathText,
+  });
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -197,6 +210,9 @@ export function TerminalView({
 
     return () => {
       disposed = true;
+      // 必须最先 unregister:后续任一 dispose 调用抛错会中断 cleanup,
+      // 让 term 永久滞留 activeTerminals,下次 sibling 广播命中 zombie。
+      unregisterActiveTerminal(term);
       try {
         const snapshot = serializeAddon.serialize();
         if (snapshot) onSnapshotRef.current?.(snapshot);
@@ -259,11 +275,16 @@ export function TerminalView({
 
   useEffect(() => {
     if (!terminalRef.current || !containerRef.current) return;
+    // 后台 task 的 RunningView 容器是 visibility:hidden,此时设置
+    // term.options.theme 虽同步生效,但 xterm WebGL renderer 不会把新主题色
+    // 提交到不可见的 canvas;等用户切回该 task 时这个 effect 不会再跑,看到的
+    // 还是旧主题色。守在 isActive,切回前台 (isActive false→true) 时补 apply 一次。
+    if (!isActive) return;
     applyTerminalThemeOnPanel(terminalRef.current, themeVariant, containerRef.current);
     // 主题/对比度变化后 xterm 算出的最终前景色变了，但 WebGL atlas 仍缓存
     // 旧色的 glyph 纹理，不刷新会看到颜色和字形错位。
     refreshTerminalDisplay(terminalRef.current);
-  }, [themeVariant]);
+  }, [themeVariant, isActive]);
 
   useEffect(() => {
     if (!terminalRef.current || !fitAddonRef.current || !containerRef.current) return;

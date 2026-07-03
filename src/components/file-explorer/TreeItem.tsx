@@ -1,7 +1,7 @@
+import type React from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import s from "../../styles";
 import { FileIcon } from "./FileIcon";
-import { setDragPayload } from "./dragUtils";
 import { FILE_TREE_HOVER_BG, GITIGNORED_COLOR, type TreeNode } from "./types";
 
 export function TreeItem({
@@ -9,39 +9,45 @@ export function TreeItem({
   depth,
   selectedPath,
   contextPath,
+  draggingPath,
   onSelect,
   onToggle,
   onContextMenu,
+  onPointerDown,
 }: {
   node: TreeNode;
   depth: number;
   selectedPath: string | null;
   contextPath: string | null;
+  draggingPath: string | null;
   onSelect: (node: TreeNode) => void;
   onToggle: (path: string) => void;
   onContextMenu: (e: React.MouseEvent, node: TreeNode) => void;
+  onPointerDown: (e: React.PointerEvent, node: TreeNode) => void;
 }) {
   const isSelected = selectedPath === node.path;
   const isContextTarget = contextPath === node.path;
+  const isDragging = draggingPath === node.path;
   const isHighlighted = isSelected || isContextTarget;
   return (
     <div
-      draggable
-      onDragStart={(e) => setDragPayload(e, node)}
+      draggable={false}
       onClick={() => (node.is_dir ? onToggle(node.path) : onSelect(node))}
       onContextMenu={(e) => onContextMenu(e, node)}
+      onPointerDown={(e) => onPointerDown(e, node)}
       style={{
         ...s.fileTreeRow,
+        ...(isDragging ? s.fileTreeRowDragging : null),
         paddingLeft: 8 + depth * 14,
-        background: isHighlighted ? "var(--bg-selected)" : "transparent",
+        background: isDragging || isHighlighted ? "var(--bg-selected)" : "transparent",
       }}
       onMouseEnter={(e) => {
-        if (!isHighlighted) {
+        if (!isHighlighted && !isDragging) {
           e.currentTarget.style.background = FILE_TREE_HOVER_BG;
         }
       }}
       onMouseLeave={(e) => {
-        if (!isHighlighted) {
+        if (!isHighlighted && !isDragging) {
           e.currentTarget.style.background = "transparent";
         }
       }}
