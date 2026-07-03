@@ -34,6 +34,7 @@ import type { FontFamily } from "./types";
 import { quoteFontName } from "./utils/fonts";
 import { WelcomePage } from "./components/WelcomePage";
 import { ProjectPage } from "./components/ProjectPage";
+import { GitImportDialog } from "./components/GitImportDialog";
 import { SKILL_HUB_CHANGED_EVENT } from "./components/app-settings/types";
 import { KanbanView, OPEN_KANBAN_VIEW_EVENT } from "./components/KanbanView";
 import { useToast } from "./components/Toast";
@@ -309,6 +310,7 @@ function App() {
   const [skillHubConfig, setSkillHubConfig] = useState<SkillHubConfig | null>(null);
   const [hubMode, setHubMode] = useState(false);
   const [showKanban, setShowKanban] = useState(false);
+  const [gitImportOpen, setGitImportOpen] = useState(false);
 
   const tm = useTerminalManager();
   const pendingResumeStartsRef = useRef<Record<string, () => void>>({});
@@ -662,6 +664,16 @@ function App() {
     });
     // 打开项目时维护项目级 .gitignore（best-effort，静默）
     invoke("sync_project_gitignore", { projectPath: path }).catch(() => {});
+  }
+
+  function handleImportGit() {
+    setGitImportOpen(true);
+  }
+
+  async function handleGitCloneImport(gitUrl: string, parentDir: string) {
+    const path = await invoke<string>("clone_repository", { gitUrl, parentDir });
+    importProjectByPath(path);
+    setGitImportOpen(false);
   }
 
   async function handleOpen() {
@@ -1487,6 +1499,7 @@ function App() {
               onSwitchProject={handleProjectClick}
               onCommitProjectOrder={handleCommitProjectOrder}
               onOpen={handleOpen}
+              onImportGit={handleImportGit}
               themeVariant={themeVariant}
               themeMode={themeMode}
               systemPrefersDark={systemPrefersDark}
@@ -1524,6 +1537,12 @@ function App() {
           />
         </div>
       )}
+      {gitImportOpen && (
+        <GitImportDialog
+          onClose={() => setGitImportOpen(false)}
+          onSubmit={handleGitCloneImport}
+        />
+      )}
       {!activeProject && (
         <div
           style={{
@@ -1537,6 +1556,7 @@ function App() {
             allProjects={sortedProjects}
             tasks={tasks}
             onOpen={handleOpen}
+            onImportGit={handleImportGit}
             onProjectClick={handleProjectClick}
             onDeleteProject={handleDeleteProject}
             onToggleProjectHidden={handleToggleProjectHidden}

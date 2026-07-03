@@ -69,6 +69,7 @@ export function ProjectPage({
   onSwitchProject,
   onCommitProjectOrder,
   onOpen,
+  onImportGit,
   themeVariant,
   themeMode,
   systemPrefersDark,
@@ -144,6 +145,7 @@ export function ProjectPage({
     visibleIds: string[],
   ) => void;
   onOpen: () => void;
+  onImportGit: () => void;
   themeVariant: ThemeVariant;
   themeMode: ThemeMode;
   systemPrefersDark: boolean;
@@ -404,6 +406,7 @@ export function ProjectPage({
         onSwitch={onSwitchProject}
         onCommitProjectOrder={onCommitProjectOrder}
         onOpen={onOpen}
+        onImportGit={onImportGit}
         singleProjectMode={hubMode}
       />
       <TaskPanel

@@ -34,6 +34,7 @@ export function ProjectRail({
   onSwitch,
   onCommitProjectOrder,
   onOpen,
+  onImportGit,
   singleProjectMode = false,
 }: {
   projects: Project[];
@@ -47,6 +48,7 @@ export function ProjectRail({
     visibleIds: string[],
   ) => void;
   onOpen: () => void;
+  onImportGit: () => void;
   singleProjectMode?: boolean;
 }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -332,6 +334,7 @@ export function ProjectRail({
           drawerOpen={drawerOpen}
           onToggleDrawer={() => setDrawerOpen((v) => !v)}
           onOpen={onOpen}
+          onImportGit={onImportGit}
         />
       )}
 

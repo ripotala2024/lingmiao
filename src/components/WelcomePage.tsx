@@ -61,7 +61,15 @@ function SidebarItem({
   );
 }
 
-function WelcomeEmpty({ hasProjects, onOpen }: { hasProjects: boolean; onOpen: () => void }) {
+function WelcomeEmpty({
+  hasProjects,
+  onOpen,
+  onImportGit,
+}: {
+  hasProjects: boolean;
+  onOpen: () => void;
+  onImportGit: () => void;
+}) {
   const { t } = useI18n();
   return (
     <div style={s.emptyState}>
@@ -78,10 +86,16 @@ function WelcomeEmpty({ hasProjects, onOpen }: { hasProjects: boolean; onOpen: (
           <div style={{ fontSize: 12.5, color: "var(--text-muted)", marginBottom: 20 }}>
             {t("welcome.openLocalRepo")}
           </div>
-          <button style={s.emptyOpenBtn} onClick={onOpen}>
-            <FolderOpen size={14} strokeWidth={2} />
-            {t("welcome.openProjectFolder")}
-          </button>
+          <div style={s.actionRow}>
+            <button style={s.emptyOpenBtn} onClick={onOpen}>
+              <FolderOpen size={14} strokeWidth={2} />
+              {t("welcome.openProjectFolder")}
+            </button>
+            <button style={s.emptyOpenBtn} onClick={onImportGit}>
+              <GitBranch size={14} strokeWidth={2} />
+              {t("welcome.importFromGit")}
+            </button>
+          </div>
         </>
       )}
     </div>
@@ -93,6 +107,7 @@ export function WelcomePage({
   allProjects,
   tasks,
   onOpen,
+  onImportGit,
   onProjectClick,
   onDeleteProject,
   onToggleProjectHidden,
@@ -122,6 +137,7 @@ export function WelcomePage({
   allProjects: Project[];
   tasks: Task[];
   onOpen: () => void;
+  onImportGit: () => void;
   onProjectClick: (p: Project) => void;
   onDeleteProject: (projectId: string) => void;
   onToggleProjectHidden: (projectId: string) => void;
@@ -276,6 +292,10 @@ export function WelcomePage({
               </div>
 
               <div style={s.actionRow}>
+                <button style={s.primaryActionBtn} onClick={onImportGit}>
+                  <GitBranch size={14} strokeWidth={2.2} />
+                  <span>{t("welcome.importFromGit")}</span>
+                </button>
                 <button style={s.primaryActionBtn} onClick={onOpen}>
                   <Plus size={14} strokeWidth={2.3} />
                   <span>{t("welcome.openProject")}</span>
@@ -300,7 +320,7 @@ export function WelcomePage({
 
             <div style={s.projectList}>
               {filtered.length === 0 ? (
-                <WelcomeEmpty hasProjects={projects.length > 0} onOpen={onOpen} />
+                <WelcomeEmpty hasProjects={projects.length > 0} onOpen={onOpen} onImportGit={onImportGit} />
               ) : (
                 filtered.map((p) => {
                   const [from] = getAvatarGradient(p.name);

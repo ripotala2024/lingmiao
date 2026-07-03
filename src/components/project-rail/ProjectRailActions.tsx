@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronsRight, LayoutGrid, Plus } from "lucide-react";
+import { ChevronsRight, GitBranch, LayoutGrid, Plus } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { APP_PLATFORM } from "../../platform";
 import { getKanbanShortcutLabel } from "../../shortcuts";
@@ -10,15 +10,18 @@ export function ProjectRailActions({
   drawerOpen,
   onToggleDrawer,
   onOpen,
+  onImportGit,
 }: {
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   onOpen: () => void;
+  onImportGit: () => void;
 }) {
   const { t } = useI18n();
   const [addHov, setAddHov] = useState(false);
   const [expandHov, setExpandHov] = useState(false);
   const [kanbanHov, setKanbanHov] = useState(false);
+  const [importHov, setImportHov] = useState(false);
 
   return (
     <>
@@ -50,6 +53,16 @@ export function ProjectRailActions({
           strokeWidth={2.5}
           style={drawerOpen ? s.railExpandIconOpen : s.railExpandIcon}
         />
+      </button>
+
+      <button
+        title={t("welcome.importFromGit")}
+        onClick={onImportGit}
+        onMouseEnter={() => setImportHov(true)}
+        onMouseLeave={() => setImportHov(false)}
+        style={importHov ? s.railAddBtnHover : s.railAddBtn}
+      >
+        <GitBranch size={14} strokeWidth={2.5} />
       </button>
 
       <button
