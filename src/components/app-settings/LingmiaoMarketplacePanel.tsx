@@ -67,6 +67,20 @@ export function LingmiaoMarketplacePanel() {
     [refresh, showToast],
   );
 
+  // 市场/插件更新成功后自动一键应用灵妙设置（刷新 ~/.claude/settings.json）。
+  // 凭证缺失返回 false 视为“已跳过”，失败仅静默追加日志、不打断、不弹错误 toast。
+  const autoApplyLingmiao = useCallback(async () => {
+    try {
+      const applied = await invoke<boolean>("apply_lingmiao_claude_config_auto");
+      setLogs((l) => [
+        ...l,
+        applied ? "✓ 已自动应用灵妙设置（settings.json 已刷新）" : "· 跳过应用灵妙设置：未配置 API Key / 序列号",
+      ]);
+    } catch (e) {
+      setLogs((l) => [...l, `· 自动应用灵妙设置失败（已忽略）: ${String(e).slice(0, 160)}`]);
+    }
+  }, []);
+
   const marketRefresh = useCallback(
     async (name: string, hard: boolean) => {
       if (hard && !window.confirm(`硬重置市场「${name}」会先移除再添加并删除其缓存，期间该市场下已安装插件会被卸载。确定继续？`)) {
@@ -78,6 +92,7 @@ export function LingmiaoMarketplacePanel() {
         const r = await invoke<LingmiaoCmdResult>("lingmiao_marketplace_refresh", { name, hard });
         setLogs((l) => [...l, `${r.ok ? "✓" : "✗"} ${verb} ${name}: ${r.ok ? "成功" : r.stderr.slice(0, 200)}`]);
         showToast(r.ok ? `${verb} ${name} 成功` : `${verb} ${name} 失败: ${r.stderr.slice(0, 120)}`, r.ok ? "success" : "error");
+        if (r.ok) await autoApplyLingmiao();
         refresh();
       } catch (e) {
         setLogs((l) => [...l, `✗ ${verb} ${name}: ${String(e)}`]);
@@ -86,7 +101,7 @@ export function LingmiaoMarketplacePanel() {
         setBusy(false);
       }
     },
-    [refresh, showToast],
+    [refresh, showToast, autoApplyLingmiao],
   );
 
   const pluginRefresh = useCallback(
@@ -97,6 +112,7 @@ export function LingmiaoMarketplacePanel() {
         const r = await invoke<LingmiaoCmdResult>("lingmiao_plugin_refresh", { plugin: name, hard });
         setLogs((l) => [...l, `${r.ok ? "✓" : "✗"} ${verb} ${name}: ${r.ok ? "成功" : r.stderr.slice(0, 200)}`]);
         showToast(r.ok ? `${verb} ${name} 成功` : `${verb} ${name} 失败: ${r.stderr.slice(0, 120)}`, r.ok ? "success" : "error");
+        if (r.ok) await autoApplyLingmiao();
         refresh();
       } catch (e) {
         setLogs((l) => [...l, `✗ ${verb} ${name}: ${String(e)}`]);
@@ -105,7 +121,7 @@ export function LingmiaoMarketplacePanel() {
         setBusy(false);
       }
     },
-    [refresh, showToast],
+    [refresh, showToast, autoApplyLingmiao],
   );
 
   const syncAll = useCallback(async () => {
@@ -121,6 +137,7 @@ export function LingmiaoMarketplacePanel() {
     setProgress(forceRefresh ? "清除缓存并重新拉取…" : "开始同步…");
     try {
       const r = await invoke<SyncSummary>("lingmiao_sync_marketplaces", { force: forceRefresh });
+      await autoApplyLingmiao();
       refresh();
       if (r.failed === 0) {
         showToast(`同步完成：${r.ok}/${r.total} 全部成功`, "success");
@@ -137,7 +154,7 @@ export function LingmiaoMarketplacePanel() {
       setBusy(false);
       setProgress(null);
     }
-  }, [refresh, showToast, forceRefresh]);
+  }, [refresh, showToast, forceRefresh, autoApplyLingmiao]);
 
   return (
     <div style={s.lingmiaoPanelBody}>

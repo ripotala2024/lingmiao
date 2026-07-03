@@ -79,8 +79,36 @@ pub async fn apply_lingmiao_claude_config(
     api_configs: Value,
     api_key: String,
 ) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || {
-        let channel = pick_claude_channel(&api_configs)?;
+    tokio::task::spawn_blocking(move || write_claude_config(&api_configs, api_key))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// 市场更新/同步后自动应用灵妙 Claude 配置（一键应用灵妙设置）。
+///
+/// 与手动路径（`apply_lingmiao_claude_config`）等价，但凭证由本地自动读取、
+/// 渠道自动拉取，无需前端传参。凭证缺失（未配 api_key / serial）时返回
+/// `Ok(false)` 表示“已跳过、非错误”，供调用方静默提示；成功返回 `Ok(true)`。
+#[tauri::command]
+pub async fn apply_lingmiao_claude_config_auto() -> Result<bool, String> {
+    let creds = crate::common_config::load_lingmiao_credentials().await?;
+    // 凭证不全：跳过而非报错（市场刷新本身已成功，不应因此判失败）
+    if creds.api_key.is_empty() || creds.serial.is_empty() {
+        return Ok(false);
+    }
+    let api_configs = crate::common_config::fetch_api_configs(creds.serial).await?;
+    let api_key = creds.api_key;
+    tokio::task::spawn_blocking(move || write_claude_config(&api_configs, api_key))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(true)
+}
+
+/// 核心：挑选 Claude 渠道、合并 env/model、写入 settings.json 与 config.json。
+/// 同步阻塞函数，须在 `spawn_blocking` 中调用。
+fn write_claude_config(api_configs: &Value, api_key: String) -> Result<(), String> {
+    {
+        let channel = pick_claude_channel(api_configs)?;
         let config = channel.get("config").ok_or("渠道缺少 config")?;
 
         // 收集灵妙 env
@@ -116,9 +144,7 @@ pub async fn apply_lingmiao_claude_config(
         // 附带写入：~/.claude/config.json primaryApiKey
         write_primary_api_key()?;
         Ok::<(), String>(())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    }
 }
 
 fn write_primary_api_key() -> Result<(), String> {

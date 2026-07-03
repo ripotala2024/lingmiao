@@ -59,4 +59,37 @@ describe("LingmiaoMarketplacePanel 状态", () => {
     );
     confirmSpy.mockRestore();
   });
+
+  it("市场更新成功后自动应用灵妙设置", async () => {
+    const { default: userEvent } = await import("@testing-library/user-event");
+    render(<LingmiaoMarketplacePanel />);
+    await waitFor(() => expect(screen.getByText("lingmiaoai")).toBeTruthy());
+    const updateBtns = screen.getAllByText("更新");
+    await userEvent.click(updateBtns[0]);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("apply_lingmiao_claude_config_auto"),
+    );
+  });
+
+  it("市场更新失败时不应触发自动应用灵妙设置", async () => {
+    const { default: userEvent } = await import("@testing-library/user-event");
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "lingmiao_plugin_status")
+        return Promise.resolve({
+          marketplaces: [{ name: "lingmiaoai", url: "https://cnb.cool/x.git" }],
+          plugins: [],
+        });
+      if (cmd === "lingmiao_marketplace_refresh")
+        return Promise.resolve({ ok: false, stderr: "boom" });
+      return Promise.resolve(null);
+    });
+    render(<LingmiaoMarketplacePanel />);
+    await waitFor(() => expect(screen.getByText("lingmiaoai")).toBeTruthy());
+    const updateBtns = screen.getAllByText("更新");
+    await userEvent.click(updateBtns[0]);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("lingmiao_marketplace_refresh", { name: "lingmiaoai", hard: false }),
+    );
+    expect(invokeMock).not.toHaveBeenCalledWith("apply_lingmiao_claude_config_auto");
+  });
 });

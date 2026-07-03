@@ -296,6 +296,7 @@ pub fn run() {
             common_config::fetch_common_configs,
             common_config::fetch_api_configs,
             lingmiao_apply::apply_lingmiao_claude_config,
+            lingmiao_apply::apply_lingmiao_claude_config_auto,
             lingmiao_apply::apply_lingmiao_codex_config,
             dev_tools::ensure_claude_mem_running,
             global_rules::sync_project_gitignore,
