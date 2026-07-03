@@ -123,6 +123,36 @@ fn run_git_check<S: AsRef<std::ffi::OsStr>>(project_path: &str, args: &[S]) -> R
     Ok(())
 }
 
+/// 从 Git URL 推导仓库目录名。与前端 deriveRepoName 规则保持一致：
+/// 去 query/fragment → 去尾斜杠 → 取末段（按 / \ : 分隔）→ 去 .git 后缀。
+/// 结果为空或等于危险名（含 ..）时返回 Err，防止逃逸出父目录。
+pub(crate) fn derive_repo_name(url: &str) -> Result<String, String> {
+    let mut s = url.trim();
+    if let Some(idx) = s.find(['?', '#']) {
+        s = &s[..idx];
+    }
+    let s = s.trim_end_matches(['/', '\\']);
+    let last = s
+        .rsplit(|c| c == '/' || c == '\\' || c == ':')
+        .next()
+        .unwrap_or("");
+    let name = last.strip_suffix(".git").unwrap_or(last).trim();
+    if name.is_empty() || name == ".." || name == "." {
+        return Err("无法从该 Git 地址推导出有效的仓库名".to_string());
+    }
+    Ok(name.to_string())
+}
+
+/// 构造 git clone 参数。`--` 分隔符防止以 `-` 开头的 URL 被解析成 git 参数。
+fn build_clone_args(url: &str, repo_name: &str) -> Vec<String> {
+    vec![
+        "clone".to_string(),
+        "--".to_string(),
+        url.to_string(),
+        repo_name.to_string(),
+    ]
+}
+
 fn git_command_error(output: &Output, fallback: &str) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -1566,9 +1596,9 @@ fn accumulate_numstat(stdout: &[u8], additions: &mut i32, deletions: &mut i32) {
 #[cfg(test)]
 mod tests {
     use super::{
-        git_has_head, git_worktree_root, is_protected_project_relative_path, list_untracked_files,
-        parse_porcelain_z_status, path_to_string, run_git_check, untracked_files_under_directory,
-        GitFileChange,
+        build_clone_args, derive_repo_name, git_has_head, git_worktree_root,
+        is_protected_project_relative_path, list_untracked_files, parse_porcelain_z_status,
+        path_to_string, run_git_check, untracked_files_under_directory, GitFileChange,
     };
     use std::{fs, path::PathBuf, process::Command};
 
@@ -1708,5 +1738,33 @@ mod tests {
             list_untracked_files(&repo_path).unwrap(),
             vec!["new-file.txt".to_string()]
         );
+    }
+
+    #[test]
+    fn derive_repo_name_handles_various_url_shapes() {
+        assert_eq!(derive_repo_name("https://github.com/foo/bar.git").unwrap(), "bar");
+        assert_eq!(derive_repo_name("https://github.com/foo/bar").unwrap(), "bar");
+        assert_eq!(derive_repo_name("git@github.com:foo/bar.git").unwrap(), "bar");
+        assert_eq!(derive_repo_name("https://github.com/foo/bar/").unwrap(), "bar");
+        assert_eq!(derive_repo_name("ssh://git@host:22/foo/baz.git").unwrap(), "baz");
+        assert_eq!(derive_repo_name("git@github.com:solo.git").unwrap(), "solo");
+        assert_eq!(derive_repo_name("https://host/foo/bar.git?ref=main").unwrap(), "bar");
+    }
+
+    #[test]
+    fn derive_repo_name_rejects_empty_and_traversal() {
+        assert!(derive_repo_name("").is_err());
+        assert!(derive_repo_name("   ").is_err());
+        assert!(derive_repo_name("/").is_err());
+        assert!(derive_repo_name("https://host/..").is_err());
+    }
+
+    #[test]
+    fn build_clone_args_puts_dashdash_before_url() {
+        let args = build_clone_args("-x-malicious-url", "repo");
+        assert_eq!(args, vec!["clone", "--", "-x-malicious-url", "repo"]);
+        let dd = args.iter().position(|a| a == "--").unwrap();
+        let url_pos = args.iter().position(|a| a == "-x-malicious-url").unwrap();
+        assert!(dd < url_pos, "-- 必须排在 url 之前");
     }
 }
