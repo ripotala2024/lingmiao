@@ -23,11 +23,15 @@ dist-ssr
 *.sw?
 .lingmiao
 .nezha
-.claude
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/run-release/
 .husky
 .local_docs
 bump-version.sh
 .env*
+!.env.example
 
 
 # TypeScript / Vite build artifacts
