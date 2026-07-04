@@ -15,6 +15,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { getFileColor } from "../utils";
+import { useToast } from "./Toast";
 import ReactCodeMirror, { EditorView } from "@uiw/react-codemirror";
 import { githubDark, githubLight } from "@uiw/codemirror-theme-github";
 import { solarizedLight } from "@uiw/codemirror-theme-solarized";
@@ -91,6 +92,29 @@ function isPreviewableImageFile(fileName: string): boolean {
 export function isHtmlFile(fileName: string): boolean {
   const ext = fileName.split(".").pop()?.toLowerCase();
   return ext === "html" || ext === "htm";
+}
+
+// Build an asset:// URL that preserves path separators so the iframe's base URL
+// resolves relative resources (e.g. `assets/app.css`) correctly. Tauri's built-in
+// convertFileSrc encodeURIComponent's the whole path (turning `/` into `%2F`),
+// which collapses the base URL to `asset://localhost/` and breaks relative refs.
+export function toAssetPreviewUrl(filePath: string): string {
+  const isWindows = filePath.includes("\\") || /^[a-zA-Z]:/.test(filePath);
+  if (isWindows) {
+    // Windows uses the http scheme form; keep Tauri's single-segment encoding.
+    return convertFileSrc(filePath);
+  }
+  // Tauri's asset handler strips exactly ONE leading `/` then treats the rest as
+  // the file path. We therefore emit a DOUBLE leading slash so both the main doc
+  // and relative resources (resolved against this base URL) still map to absolute
+  // paths after that single strip. Real slashes (not %2F) are what let the iframe
+  // base URL resolve `assets/app.css` correctly in the first place.
+  const encoded = filePath
+    .replace(/^\/+/, "")
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+  return `asset://localhost//${encoded}`;
 }
 
 function getLanguageExtension(fileName: string): Extension {
@@ -476,7 +500,7 @@ function FilePreviewPane({
         {showHtmlPreview && (
           <iframe
             key={reloadNonce}
-            src={convertFileSrc(filePath)}
+            src={toAssetPreviewUrl(filePath)}
             sandbox="allow-scripts allow-same-origin"
             className="html-preview-frame"
             title={fileName}
@@ -617,6 +641,7 @@ export function FileViewer({
   onRunMakeTarget?: (target: string) => void;
 }) {
   const { t } = useI18n();
+  const { showToast } = useToast();
   const [previewModes, setPreviewModes] = useState<Record<string, boolean>>({});
   // Per-path nonce; bumping it re-mounts the HTML preview iframe to reload the file.
   const [reloadNonces, setReloadNonces] = useState<Record<string, number>>({});
@@ -858,7 +883,9 @@ export function FileViewer({
                 type="button"
                 className="file-viewer-tool-btn"
                 onClick={() => {
-                  openPath(activeTab.path).catch(() => {});
+                  openPath(activeTab.path).catch((err) => {
+                    showToast(`${t("file.openInBrowserFailed")}: ${String(err)}`, "error");
+                  });
                 }}
                 title={t("file.openInBrowser")}
                 aria-label={t("file.openInBrowser")}
