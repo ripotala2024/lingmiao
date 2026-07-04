@@ -45,7 +45,9 @@ iframe 的 `src` 用 `convertFileSrc(filePath)` 指向真实磁盘文件，由 W
    - 追加后示例：`frame-src http://127.0.0.1:* asset: http://asset.localhost;`
    - 同步在 `img-src` / `style-src` / `script-src` 视实测需要放行 asset 来源（iframe 内部资源由 WebView 处理，但父页面 CSP 仍约束 frame 来源；以 dev 实测为准）。
 
-> capabilities：`opener:default` 已在 `default.json`，浏览器打开无需新增权限。asset 协议由 `tauri.conf.json` 的 `assetProtocol` 启用，无需额外 capability 条目（Tauri 2 核心协议）。实现时以实测为准，若需 `core:` 权限再补。
+3. `src-tauri/Cargo.toml` → tauri 依赖须加 `protocol-asset` feature：`tauri = { version = "2", features = ["protocol-asset"] }`。否则 build script 报 “does not match the allowlist … add the `protocol-asset` feature”。
+
+> capabilities：`opener:default` 已在 `default.json`，浏览器打开无需新增权限。asset 协议由 `tauri.conf.json` 的 `assetProtocol` 启用 + Cargo `protocol-asset` feature，无需额外 capability 条目。
 
 ### 安全边界（已知取舍，明确记录）
 

@@ -1,9 +1,19 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { openPath } from "@tauri-apps/plugin-opener";
 import { Marked } from "marked";
 import DOMPurify from "dompurify";
 import * as Popover from "@radix-ui/react-popover";
-import { X, AlertCircle, Eye, PencilLine, MoreHorizontal, List } from "lucide-react";
+import {
+  X,
+  AlertCircle,
+  Eye,
+  PencilLine,
+  MoreHorizontal,
+  List,
+  RotateCw,
+  ExternalLink,
+} from "lucide-react";
 import { getFileColor } from "../utils";
 import ReactCodeMirror, { EditorView } from "@uiw/react-codemirror";
 import { githubDark, githubLight } from "@uiw/codemirror-theme-github";
@@ -76,6 +86,11 @@ function renderMarkdownWithToc(content: string): { html: string; toc: TocEntry[]
 function isPreviewableImageFile(fileName: string): boolean {
   const ext = fileName.split(".").pop()?.toLowerCase();
   return ext === "png" || ext === "jpg" || ext === "jpeg" || ext === "gif" || ext === "webp" || ext === "bmp" || ext === "svg";
+}
+
+export function isHtmlFile(fileName: string): boolean {
+  const ext = fileName.split(".").pop()?.toLowerCase();
+  return ext === "html" || ext === "htm";
 }
 
 function getLanguageExtension(fileName: string): Extension {
@@ -301,12 +316,14 @@ function FilePreviewPane({
   projectPath,
   themeVariant,
   previewMode,
+  reloadNonce,
 }: {
   filePath: string;
   fileName: string;
   projectPath: string;
   themeVariant: ThemeVariant;
   previewMode: boolean;
+  reloadNonce: number;
 }) {
   const editorTheme =
     themeVariant === "dark" || themeVariant === "midnight"
@@ -321,7 +338,9 @@ function FilePreviewPane({
   const [loading, setLoading] = useState(true);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const isMarkdown = isMarkdownFile(fileName);
+  const isHtml = isHtmlFile(fileName);
   const isPreviewableImage = isPreviewableImageFile(fileName);
+  const showHtmlPreview = isHtml && previewMode;
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -454,7 +473,16 @@ function FilePreviewPane({
           minHeight: 0,
         }}
       >
-        {loading && (
+        {showHtmlPreview && (
+          <iframe
+            key={reloadNonce}
+            src={convertFileSrc(filePath)}
+            sandbox="allow-scripts allow-same-origin"
+            className="html-preview-frame"
+            title={fileName}
+          />
+        )}
+        {!showHtmlPreview && loading && (
           <div
             style={{
               position: "absolute",
@@ -469,7 +497,7 @@ function FilePreviewPane({
             {t("common.loading")}
           </div>
         )}
-        {error && !loading && (
+        {!showHtmlPreview && error && !loading && (
           <div
             style={{
               display: "flex",
@@ -485,7 +513,8 @@ function FilePreviewPane({
             <span style={{ fontSize: 12.5 }}>{error}</span>
           </div>
         )}
-        {!loading &&
+        {!showHtmlPreview &&
+          !loading &&
           !error &&
           (isPreviewableImage && imagePreview ? (
             <ImagePreviewPane
@@ -589,6 +618,8 @@ export function FileViewer({
 }) {
   const { t } = useI18n();
   const [previewModes, setPreviewModes] = useState<Record<string, boolean>>({});
+  // Per-path nonce; bumping it re-mounts the HTML preview iframe to reload the file.
+  const [reloadNonces, setReloadNonces] = useState<Record<string, number>>({});
   const [menuOpen, setMenuOpen] = useState(false);
   // Right-click context menu for a tab: anchored at the cursor, scoped to the
   // tab that was right-clicked (which may differ from the active tab).
@@ -641,8 +672,8 @@ export function FileViewer({
         if (tab.path in prev) {
           // 已经初始化过的 tab：保留之前的状态（包括用户主动切到编辑模式）
           next[tab.path] = prev[tab.path];
-        } else if (isMarkdownFile(tab.name)) {
-          // 新打开的 markdown 文件默认进入预览模式
+        } else if (isMarkdownFile(tab.name) || isHtmlFile(tab.name)) {
+          // 新打开的 markdown / html 文件默认进入预览模式
           next[tab.path] = true;
         }
       }
@@ -665,8 +696,10 @@ export function FileViewer({
 
   // 新打开的 markdown 文件 useEffect 同步 previewMode 前会有一帧 undefined，
   // 直接根据文件名兜底默认值，避免闪一帧编辑器
-  const activePreviewMode = previewModes[activeTab.path] ?? isMarkdownFile(activeTab.name);
+  const activePreviewMode =
+    previewModes[activeTab.path] ?? (isMarkdownFile(activeTab.name) || isHtmlFile(activeTab.name));
   const activeIsMarkdown = isMarkdownFile(activeTab.name);
+  const activeIsHtml = isHtmlFile(activeTab.name);
   const canCloseOtherTabs = tabs.length > 1;
   const activeTabIndex = tabs.findIndex((tab) => tab.path === activeTab.path);
   const canCloseTabsToRight = activeTabIndex !== -1 && activeTabIndex < tabs.length - 1;
@@ -805,12 +838,41 @@ export function FileViewer({
             flexShrink: 0,
           }}
         >
-          {activeIsMarkdown && (
+          {activeIsHtml && activePreviewMode && (
+            <>
+              <button
+                type="button"
+                className="file-viewer-tool-btn"
+                onClick={() =>
+                  setReloadNonces((prev) => ({
+                    ...prev,
+                    [activeTab.path]: (prev[activeTab.path] ?? 0) + 1,
+                  }))
+                }
+                title={t("file.refreshPreview")}
+                aria-label={t("file.refreshPreview")}
+              >
+                <RotateCw size={13} />
+              </button>
+              <button
+                type="button"
+                className="file-viewer-tool-btn"
+                onClick={() => {
+                  openPath(activeTab.path).catch(() => {});
+                }}
+                title={t("file.openInBrowser")}
+                aria-label={t("file.openInBrowser")}
+              >
+                <ExternalLink size={13} />
+              </button>
+            </>
+          )}
+          {(activeIsMarkdown || activeIsHtml) && (
             <button
               onClick={() =>
                 setPreviewModes((prev) => ({
                   ...prev,
-                  [activeTab.path]: !prev[activeTab.path],
+                  [activeTab.path]: !(prev[activeTab.path] ?? activePreviewMode),
                 }))
               }
               title={activePreviewMode ? t("common.edit") : t("common.preview")}
@@ -940,7 +1002,8 @@ export function FileViewer({
                 fileName={tab.name}
                 projectPath={projectPath}
                 themeVariant={themeVariant}
-                previewMode={previewModes[tab.path] ?? isMarkdownFile(tab.name)}
+                previewMode={previewModes[tab.path] ?? (isMarkdownFile(tab.name) || isHtmlFile(tab.name))}
+                reloadNonce={reloadNonces[tab.path] ?? 0}
               />
             </div>
           );
