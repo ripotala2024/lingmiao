@@ -142,3 +142,22 @@ Vitest 组件测试（可覆盖）：
 ## 提交流程提醒
 
 nezha 为 issue-first 硬性流程：本功能涉及 UI 新增，**需先开 GitHub issue 提案并待 maintainer 批复后再开 PR**；PR 需附改前/改后截图（暗色+亮色主题、预览态/编辑态多状态）。此约束在进入实现/提 PR 阶段执行。
+
+## 实测调试记录（tauri dev 手测暴露的三个根因）
+
+初版实现按 quickplan 用了 `convertFileSrc` + `openPath` + `assetProtocol.scope=["$HOME/**"]`，手测暴露三处问题，逐一定位根因（均查实 Tauri 源码 / ACL manifest，非猜测）：
+
+1. **浏览器按钮无反应 → 报 `Not allowed to open path`**
+   - 根因：`opener:default` 权限集不含 `open_path` 命令；且即便加 `opener:allow-open-path` 也只启用命令、不含路径 scope。
+   - 修复：capability 中将该权限写成对象形式并配 scope：`{"identifier":"opener:allow-open-path","allow":[{"path":"**"}]}`。
+
+2. **打开的页面白屏（项目在 `/Volumes/...`）**
+   - 根因：asset 协议 scope 设为 `$HOME/**`，而项目不在 home 下 → scope 不匹配 → 403。
+   - 修复：`assetProtocol.scope` 放宽为 `["**"]`（本地开发工具场景，同 iframe sandbox 的安全权衡，已接受）。
+
+3. **页面渲染但样式全丢（相对 CSS/JS 404）**
+   - 根因：Tauri 原生 `convertFileSrc` 在 macOS 把整条路径 `encodeURIComponent` 成**单个 URL segment**（`/`→`%2F`），iframe base URL 退化为 `asset://localhost/`，相对资源 `assets/app.css` 解析错位 → 404。改用真斜杠后又**全白**：因 asset handler（`tauri/src/protocol/asset.rs`）只 `strip` **一个**前导 `/` 再当文件路径打开，单斜杠使主文档路径变相对、打不开。
+   - 修复：自建 `toAssetPreviewUrl()`，输出 `asset://localhost//<真斜杠、逐段编码的绝对路径>`——**双前导斜杠**使 handler 剥一个后，主文档与相对资源解析后都仍是绝对路径。Windows 路径委托回 `convertFileSrc`（其用 http scheme 形式）。
+   - 回归覆盖：`toAssetPreviewUrl` 三个单测（保留斜杠、段内编码、Windows 委托）。
+
+配套：`openPath` 失败改为 Toast 可见提示（新增 `file.openInBrowserFailed` 文案），替换原静默 `catch(() => {})`，便于后续排查。

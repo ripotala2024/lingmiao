@@ -31,7 +31,6 @@ pub const INSTALL_PLUGINS: &[&str] = &[
     "document-skills@anthropic-agent-skills",
     "pyright-lsp@claude-plugins-official",
     "typescript-lsp@claude-plugins-official",
-    "frontend-design@claude-plugins-official",
     "codex@openai-codex",
 ];
 
@@ -1761,5 +1760,15 @@ mod tests {
         assert!(super::legacy_cleanup_satisfied("Plugin is not installed"));
         assert!(super::legacy_cleanup_satisfied("error: not found"));
         assert!(!super::legacy_cleanup_satisfied("network timeout"));
+    }
+
+    #[test]
+    fn test_frontend_design_delisted_but_market_kept() {
+        // frontend-design 已从 INSTALL_PLUGINS 下架：不再自动安装、不再在市场面板展示
+        assert!(!super::INSTALL_PLUGINS.contains(&"frontend-design@claude-plugins-official"));
+        // claude-plugins-official 市场须保留——仍托管 pyright-lsp / typescript-lsp
+        assert!(super::MARKETPLACES.iter().any(|(name, _)| *name == "claude-plugins-official"));
+        assert!(super::INSTALL_PLUGINS.contains(&"pyright-lsp@claude-plugins-official"));
+        assert!(super::INSTALL_PLUGINS.contains(&"typescript-lsp@claude-plugins-official"));
     }
 }

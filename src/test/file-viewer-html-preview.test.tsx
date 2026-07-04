@@ -17,7 +17,7 @@ vi.mock("@uiw/react-codemirror", () => ({
   EditorView: { lineWrapping: {}, theme: () => ({}) },
 }));
 
-import { FileViewer, isHtmlFile } from "../components/FileViewer";
+import { FileViewer, isHtmlFile, toAssetPreviewUrl } from "../components/FileViewer";
 import { I18nProvider } from "../i18n";
 
 const noop = () => {};
@@ -53,6 +53,29 @@ describe("isHtmlFile", () => {
     expect(isHtmlFile("style.css")).toBe(false);
     expect(isHtmlFile("script.js")).toBe(false);
     expect(isHtmlFile("noext")).toBe(false);
+  });
+});
+
+describe("toAssetPreviewUrl", () => {
+  it("preserves path separators so relative resources resolve", () => {
+    const url = toAssetPreviewUrl("/Volumes/DevSpace/proj/docs/index.html");
+    // Double leading slash: Tauri's asset handler strips exactly one `/`, leaving
+    // an absolute path for both the main doc and relative resources. Slashes must
+    // survive as real `/` (not %2F) so the base URL resolves `assets/app.css`.
+    expect(url).toBe("asset://localhost//Volumes/DevSpace/proj/docs/index.html");
+    expect(url).not.toContain("%2F");
+  });
+
+  it("encodes special characters within each segment", () => {
+    const url = toAssetPreviewUrl("/Users/a b/my page.html");
+    expect(url).toBe("asset://localhost//Users/a%20b/my%20page.html");
+  });
+
+  it("delegates Windows paths to convertFileSrc", () => {
+    const url = toAssetPreviewUrl("C:\\Users\\a\\index.html");
+    // Mock convertFileSrc returns asset://localhost/<encoded-whole-path>.
+    expect(url).toContain("asset://localhost/");
+    expect(url).toContain("%5C");
   });
 });
 
