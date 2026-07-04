@@ -55,8 +55,10 @@ function readVersions() {
     cargo: readFileSync(VF.cargo, "utf8").match(/^version\s*=\s*"([^"]+)"/m)?.[1],
   };
 }
-const baseVersion = (v) => v.replace(/-fix\.\d+$/, "");
-const isValid = (v) => /^\d+\.\d+\.\d+(-fix\.\d+)?$/.test(v);
+// 本地发版号形如 0.4.4-1（纯数字预发布号）。注意：预发布标识符必须纯数字，
+// 否则 Windows MSI(WiX) 打包会报 "pre-release identifier must be numeric-only"。
+const baseVersion = (v) => v.replace(/-\d+$/, "");
+const isValid = (v) => /^\d+\.\d+\.\d+(-\d+)?$/.test(v);
 
 // ---------- plan ----------
 function cmdPlan() {
@@ -65,11 +67,11 @@ function cmdPlan() {
   const base = optVal("--base", baseVersion(cur.pkg));
   let maxN = 0;
   for (const t of sh("git tag --list").split("\n")) {
-    const m = t.match(new RegExp(`^v${base.replace(/\./g, "\\.")}-fix\\.(\\d+)$`));
+    const m = t.match(new RegExp(`^v${base.replace(/\./g, "\\.")}-(\\d+)$`));
     if (m) maxN = Math.max(maxN, parseInt(m[1], 10));
   }
-  const next = `${base}-fix.${maxN + 1}`;
-  log(`上游基线：${base}    已有最大 fix 序号：${maxN}`);
+  const next = `${base}-${maxN + 1}`;
+  log(`上游基线：${base}    已有最大修订号：${maxN}`);
   log(`==> 建议下一个本地发版版本：${next}（tag: v${next}）`);
   log(`下一步：node release.mjs bump ${next} --execute`);
   return next;
@@ -77,8 +79,8 @@ function cmdPlan() {
 
 // ---------- bump ----------
 function cmdBump(v) {
-  if (!v) throw new Error("用法：bump <版本>，如 bump 0.4.4-fix.1");
-  if (!isValid(v)) throw new Error(`版本格式错误：${v}（应形如 0.4.4-fix.1）`);
+  if (!v) throw new Error("用法：bump <版本>，如 bump 0.4.4-1");
+  if (!isValid(v)) throw new Error(`版本格式错误：${v}（应形如 0.4.4-1，预发布号须纯数字，否则 Windows MSI 打包失败）`);
   const st = sh("git status --porcelain");
   if (st) log("⚠️  工作区有未提交改动，bump 只会提交版本文件：\n" + st + "\n");
   log(`将把三处版本号改为 ${v}`);
