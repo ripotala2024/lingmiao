@@ -161,6 +161,15 @@ function platformOf(name) {
   if (/\.(exe|msi)$/i.test(name)) return /arm64/i.test(name) ? "Windows-arm64" : "Windows-x64";
   return "unknown";
 }
+// 面向用户的下载标签：Windows 有 exe+msi 两个同平台包，label 必须带安装类型区分，
+// 否则钉钉/发版说明里出现两个同名「Windows-x64」看不出差别。OSS key 仍用 platformOf
+// （文件名自带 .exe/.msi 扩展名，天然不冲突）。
+function displayLabel(name) {
+  const plat = platformOf(name);
+  if (/\.exe$/i.test(name)) return `${plat} (exe 安装程序)`;
+  if (/\.msi$/i.test(name)) return `${plat} (msi 安装包)`;
+  return plat; // dmg：每平台仅一个，无需再区分
+}
 function localFiles(v) {
   if (!existsSync(DIST)) return [];
   return readdirSync(DIST).filter((n) => /\.(dmg|exe|msi)$/i.test(n));
@@ -188,7 +197,7 @@ function cmdUpload(v) {
 // ---------- changelog ----------
 function downloadTable(v) {
   const files = localFiles(v);
-  const mapping = files.map((n) => ({ platform: platformOf(n), url: `${CDN_BASE}/${ossKey(v, n)}` }));
+  const mapping = files.map((n) => ({ platform: displayLabel(n), url: `${CDN_BASE}/${ossKey(v, n)}` }));
   mapping.sort((a, b) => a.platform.localeCompare(b.platform));
   return mapping;
 }
