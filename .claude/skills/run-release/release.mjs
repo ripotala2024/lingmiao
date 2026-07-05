@@ -192,35 +192,51 @@ function downloadTable(v) {
   mapping.sort((a, b) => a.platform.localeCompare(b.platform));
   return mapping;
 }
-function releaseNotes(v) {
-  try {
-    const body = JSON.parse(gh(["release", "view", `v${v}`, "--json", "body"])).body || "";
-    return body.trim();
-  } catch { return ""; }
+const NOTES_PLACEHOLDER = "<!-- 在此用人话写本版更新说明；notify 会读这段发到钉钉。未填写则拒发。 -->";
+const notesPath = (v) => join(ROOT, "docs/releases", `${v}.md`);
+
+// 从 docs/releases/{v}.md 的「## 更新说明」段读回人工写的内容。
+// 返回 null 表示：文件不存在 / 段落缺失 / 仍是占位符（视为未填写）。
+function readNotesFromFile(v) {
+  const p = notesPath(v);
+  if (!existsSync(p)) return null;
+  const md = readFileSync(p, "utf8");
+  const m = md.match(/##\s*更新说明\s*\n([\s\S]*?)(?:\n##\s|\n?$)/);
+  if (!m) return null;
+  let body = m[1].trim();
+  if (!body || body.includes(NOTES_PLACEHOLDER)) return null;
+  return body;
 }
+
 // 说明：仓库根的 CHANGELOG.md 是「滚动式开发流水账」（# Changelog + 扁平 bullet，
 // 无版本分段、无下载链接），不要往里塞发版下载信息以免破坏其格式。
 // 带下载地址的发版说明是独立产物，写到 docs/releases/{版本}.md。
+//
+// 更新说明由人工撰写（不从 git 提交/Release body 自动生成）：changelog 只写出
+// 占位符骨架，你在文件里用人话补「## 更新说明」段，notify 再读回这段发钉钉。
+// 重跑 changelog 若文件已存在且已填写过说明，会保留你写的内容、只刷新下载表。
 function cmdChangelog(v) {
   if (!v) throw new Error("用法：changelog <版本>");
   const date = new Date().toISOString().slice(0, 10);
   const dl = downloadTable(v);
-  const notes = releaseNotes(v);
+  const existingNotes = readNotesFromFile(v); // 保留已写内容
+  const notesBlock = existingNotes ? existingNotes : NOTES_PLACEHOLDER;
   let md = `# 灵妙 ${v}\n\n发布日期：${date}　基线：${baseVersion(v)}\n\n`;
-  md += `## 更新说明\n\n`;
-  md += (notes ? notes : `（本次为本地发版，无额外说明）`) + "\n\n";
+  md += `## 更新说明\n\n${notesBlock}\n\n`;
   md += `## 下载\n\n`;
   if (dl.length) { md += `| 平台 | 下载地址 |\n| --- | --- |\n`; for (const d of dl) md += `| ${d.platform} | ${d.url} |\n`; }
   else md += `_（尚无本地产物，先 download/upload）_\n`;
   md += "\n";
-  const dir = join(ROOT, "docs/releases");
-  const path = join(dir, `${v}.md`);
+  const path = notesPath(v);
   log(`将写入 ${path.replace(ROOT + "/", "")}（含 ${dl.length} 个下载链接）：\n`);
   log(md);
+  if (!existingNotes) log(`⚠️  「## 更新说明」还是占位符——写完后请用人话补上，notify 才能发。\n`);
   if (!EXECUTE) { dry(`写 docs/releases/${v}.md`); return md; }
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, md);
-  log(`✅ 已写 ${path}。下一步：node release.mjs notify ${v} --execute`);
+  log(`✅ 已写 ${path}`);
+  if (!existingNotes) log(`👉 现在编辑该文件的「## 更新说明」段用人话写更新内容，再跑 notify ${v} --execute`);
+  else log(`下一步：node release.mjs notify ${v} --execute`);
   return md;
 }
 
@@ -247,9 +263,12 @@ async function cmdNotify(v) {
   const env = loadEnv();
   if (!env.DINGTALK_WEBHOOK) throw new Error(".env 里缺 DINGTALK_WEBHOOK");
   const dl = downloadTable(v);
-  const notes = releaseNotes(v);
+  const notes = readNotesFromFile(v);
+  if (!notes) throw new Error(
+    `更新说明未填写。请先跑 changelog ${v} --execute 生成 docs/releases/${v}.md，` +
+    `再编辑其中「## 更新说明」段用人话写清本版更新，然后重跑 notify。`);
   let text = `## 灵妙 ${v} 已发布\n\n`;
-  if (notes) text += notes.split("\n").slice(0, 12).join("\n") + "\n\n";
+  text += notes + "\n\n";
   text += `### 下载地址\n`;
   for (const d of dl) text += `- [${d.platform}](${d.url})\n`;
   const payload = { msgtype: "markdown", markdown: { title: `灵妙 ${v} 发布`, text } };
@@ -264,16 +283,21 @@ async function cmdNotify(v) {
 }
 
 // ---------- all ----------
+// 注意：all 走到 changelog 为止就停。更新说明需人工撰写，notify 依赖它，
+// 不能在同一条命令里自动接上——否则会因说明未填写被 notify 的守卫拦下。
 async function cmdAll(v) {
   if (!v) throw new Error("用法：all <版本>");
-  log("=== all：tag → track → download → upload → changelog → notify ===\n");
+  log("=== all：tag → track → download → upload → changelog（notify 需人工写说明后单独跑）===\n");
   cmdTag(v); log("");
   if (EXECUTE) { await cmdTrack(v); log(""); }
   else log("  [dry-run] 跳过 track（真跑时会轮询 CI 直到完成）\n");
   cmdDownload(v); log("");
   cmdUpload(v); log("");
   cmdChangelog(v); log("");
-  await cmdNotify(v);
+  const hasNotes = readNotesFromFile(v);
+  log("=== all 到此为止 ===");
+  if (hasNotes) log(`更新说明已存在。最后一步：node release.mjs notify ${v} --execute`);
+  else log(`👉 请编辑 docs/releases/${v}.md 的「## 更新说明」段用人话写更新内容，再跑 notify ${v} --execute`);
 }
 
 // ---------- 入口 ----------

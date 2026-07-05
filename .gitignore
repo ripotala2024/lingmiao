@@ -32,6 +32,8 @@ dist-ssr
 bump-version.sh
 .env*
 !.env.example
+# 发版脚本下载的安装包产物，不入库
+dist-release/
 
 
 # TypeScript / Vite build artifacts
