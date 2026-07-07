@@ -198,16 +198,18 @@ fn untrack_ignored_files(workspace_root: &str, entries: &[GitignoreEntry]) {
         .collect();
 
     for pattern in patterns {
-        let listed = Command::new("git")
-            .args(["ls-files", "--", pattern])
-            .current_dir(workspace_root)
-            .output();
+        let mut list_cmd = Command::new("git");
+        list_cmd.args(["ls-files", "--", pattern]).current_dir(workspace_root);
+        crate::subprocess::configure_background_command(&mut list_cmd);
+        let listed = list_cmd.output();
         let has_tracked = matches!(listed, Ok(o) if !o.stdout.is_empty());
         if has_tracked {
-            let _ = Command::new("git")
+            let mut rm_cmd = Command::new("git");
+            rm_cmd
                 .args(["rm", "--cached", "-r", "--quiet", "--", pattern])
-                .current_dir(workspace_root)
-                .output();
+                .current_dir(workspace_root);
+            crate::subprocess::configure_background_command(&mut rm_cmd);
+            let _ = rm_cmd.output();
         }
     }
 }
