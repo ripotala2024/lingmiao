@@ -510,42 +510,60 @@ pub async fn read_file_content(path: String, project_path: String) -> Result<Str
     Ok(buf)
 }
 
+fn read_image_data_url_from_path(path: std::path::PathBuf) -> Result<ImagePreviewData, String> {
+    use std::io::Read;
+
+    let mime_type = previewable_image_mime_type(&path)
+        .ok_or_else(|| "Unsupported image format".to_string())?;
+
+    let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if meta.len() > MAX_IMAGE_PREVIEW_BYTES {
+        return Err(format!(
+            "Image too large ({:.1} MB)",
+            meta.len() as f64 / 1024.0 / 1024.0
+        ));
+    }
+
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    std::io::BufReader::new(file)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+
+    Ok(ImagePreviewData {
+        data_url: format!(
+            "data:{};base64,{}",
+            mime_type,
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        ),
+        mime_type: mime_type.to_string(),
+        byte_length: meta.len(),
+    })
+}
+
 #[tauri::command]
 pub async fn read_image_preview(path: String, project_path: String) -> Result<ImagePreviewData, String> {
     let validated_path = validate_path_within(&path, &project_path, true)?;
 
-    tauri::async_runtime::spawn_blocking(move || {
-        use std::io::Read;
+    tauri::async_runtime::spawn_blocking(move || read_image_data_url_from_path(validated_path))
+        .await
+        .map_err(|e| e.to_string())?
+}
 
-        let mime_type = previewable_image_mime_type(&validated_path)
-            .ok_or_else(|| "Unsupported image format".to_string())?;
+#[tauri::command]
+pub async fn read_dropped_image(path: String) -> Result<ImagePreviewData, String> {
+    let path = Path::new(&path);
+    if !path.is_absolute() {
+        return Err("Path must be absolute".to_string());
+    }
+    let path = path.canonicalize().map_err(|e| e.to_string())?;
+    if !path.is_file() {
+        return Err("Dropped path is not a file".to_string());
+    }
 
-        let file = std::fs::File::open(&validated_path).map_err(|e| e.to_string())?;
-        let meta = file.metadata().map_err(|e| e.to_string())?;
-        if meta.len() > MAX_IMAGE_PREVIEW_BYTES {
-            return Err(format!(
-                "Image too large ({:.1} MB)",
-                meta.len() as f64 / 1024.0 / 1024.0
-            ));
-        }
-
-        let mut bytes = Vec::with_capacity(meta.len() as usize);
-        std::io::BufReader::new(file)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-
-        Ok(ImagePreviewData {
-            data_url: format!(
-                "data:{};base64,{}",
-                mime_type,
-                base64::engine::general_purpose::STANDARD.encode(bytes)
-            ),
-            mime_type: mime_type.to_string(),
-            byte_length: meta.len(),
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || read_image_data_url_from_path(path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

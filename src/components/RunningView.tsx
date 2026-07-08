@@ -694,6 +694,7 @@ export function RunningView({
             initialData={restoreState.initialData}
             initialSnapshot={restoreState.initialSnapshot}
             projectPath={projectPath}
+            taskId={task.id}
             pathSeparator={projectPath.includes("\\") ? "\\" : "/"}
           />
         </div>
