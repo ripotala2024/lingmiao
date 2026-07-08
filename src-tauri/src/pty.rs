@@ -120,7 +120,7 @@ fn save_task_images(
     let attachments_dir = task_attachments_dir(project_path, task_id);
     fs::create_dir_all(&attachments_dir).map_err(|e| e.to_string())?;
     let mut paths = Vec::new();
-    for (i, data_url) in images.iter().enumerate() {
+    for (_i, data_url) in images.iter().enumerate() {
         // 解析 "data:image/png;base64,<data>" 格式
         let comma = data_url.find(',').ok_or("invalid image data URL")?;
         let header = &data_url[..comma];
@@ -138,7 +138,7 @@ fn save_task_images(
         let data = base64::engine::general_purpose::STANDARD
             .decode(b64)
             .map_err(|e| e.to_string())?;
-        let filename = format!("{}.{}", i, ext);
+        let filename = format!("{}.{}", uuid::Uuid::new_v4(), ext);
         let file_path = attachments_dir.join(&filename);
         fs::write(&file_path, &data).map_err(|e| e.to_string())?;
         paths.push(file_path.to_string_lossy().into_owned());
@@ -521,6 +521,17 @@ fn build_happy_cmd(agent_bin: &str, permission_mode: &str) -> CommandBuilder {
 }
 
 // ── Tauri 命令 ───────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn save_task_image_attachments(
+    project_path: String,
+    task_id: String,
+    images: Vec<String>,
+) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || save_task_images(&project_path, &task_id, &images))
+        .await
+        .map_err(|e| e.to_string())?
+}
 
 #[tauri::command]
 pub async fn run_task(

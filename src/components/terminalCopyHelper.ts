@@ -163,6 +163,43 @@ export interface TerminalKeyOptions {
   matchesNewline?: (e: KeyboardEvent) => boolean;
   /** Called (instead of the default submit) when that combo is pressed. */
   onNewline?: () => void;
+  /**
+   * Called on Ctrl/Cmd+V when the clipboard holds image data. Return true if
+   * the images were handled (skips the text-paste fallback).
+   */
+  onPasteImages?: (files: File[]) => boolean;
+}
+
+const IMAGE_CLIPBOARD_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"];
+
+/** Read image blobs from the async clipboard, hand them to `onPasteImages`,
+ *  and fall back to plain-text paste when there are none. */
+async function pasteFromClipboard(
+  terminal: Terminal,
+  onPasteImages?: (files: File[]) => boolean,
+): Promise<void> {
+  if (onPasteImages && typeof navigator.clipboard?.read === "function") {
+    try {
+      const items = await navigator.clipboard.read();
+      const files: File[] = [];
+      for (const item of items) {
+        const type = IMAGE_CLIPBOARD_TYPES.find((t) => item.types.includes(t));
+        if (!type) continue;
+        const blob = await item.getType(type);
+        const ext = type.split("/")[1] ?? "png";
+        files.push(new File([blob], `pasted-${Date.now()}.${ext}`, { type }));
+      }
+      if (files.length > 0 && onPasteImages(files)) return;
+    } catch {
+      /* clipboard.read denied/unsupported — fall through to text paste */
+    }
+  }
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) terminal.paste(text);
+  } catch {
+    /* ignore */
+  }
 }
 
 /**
@@ -191,7 +228,8 @@ export function attachSmartCopy(
     }
 
     // Windows / Linux WebView 下 Ctrl+V 不会触发 xterm textarea 的 paste 事件，
-    // 需要手动读剪贴板并通过 term.paste() 注入。macOS WKWebView 走 Cmd+V 原生路径。
+    // 需要手动读剪贴板：优先取图片交给 onPasteImages，否则回退文本 term.paste()。
+    // macOS WKWebView 走 Cmd+V 原生路径。
     if (
       e.type === "keydown" &&
       APP_PLATFORM !== "macos" &&
@@ -202,12 +240,7 @@ export function attachSmartCopy(
       (e.key === "v" || e.key === "V")
     ) {
       e.preventDefault();
-      navigator.clipboard
-        .readText()
-        .then((text) => {
-          if (text) terminal.paste(text);
-        })
-        .catch(() => {});
+      void pasteFromClipboard(terminal, keyOptions?.onPasteImages);
       return false;
     }
 
