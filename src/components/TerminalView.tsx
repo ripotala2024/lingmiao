@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SerializeAddon } from "@xterm/addon-serialize";
@@ -30,6 +31,38 @@ import { attachLinuxIMEFix, attachMacWebKitShiftInputFix } from "./terminalInput
 import { readDragPayload, toProjectRelative, formatTerminalRef } from "./file-explorer/dragUtils";
 import "@xterm/xterm/css/xterm.css";
 
+interface ImagePreviewData {
+  dataUrl: string;
+  mimeType: string;
+  byteLength: number;
+}
+
+function imageMimeFromName(name: string): string | null {
+  const ext = name.split(".").pop()?.toLowerCase();
+  switch (ext) {
+    case "png": return "image/png";
+    case "jpg":
+    case "jpeg": return "image/jpeg";
+    case "gif": return "image/gif";
+    case "webp": return "image/webp";
+    case "bmp": return "image/bmp";
+    case "svg": return "image/svg+xml";
+    default: return null;
+  }
+}
+
+function isImageFile(file: File): boolean {
+  return file.type.startsWith("image/") || !!imageMimeFromName(file.name);
+}
+
+function normalizeImageDataUrl(dataUrl: string, file: File): string {
+  const mime = file.type.startsWith("image/") ? file.type : imageMimeFromName(file.name);
+  if (!mime) return dataUrl;
+  return dataUrl
+    .replace(/^data:;base64,/, `data:${mime};base64,`)
+    .replace(/^data:application\/octet-stream;base64,/, `data:${mime};base64,`);
+}
+
 interface TerminalViewProps {
   onInput: (data: string) => void;
   onResize: (cols: number, rows: number) => void;
@@ -46,6 +79,7 @@ interface TerminalViewProps {
   initialSnapshot?: string;
   onSnapshot?: (snapshot: string) => void;
   projectPath?: string;
+  taskId?: string;
   pathSeparator?: string;
 }
 
@@ -63,6 +97,7 @@ export function TerminalView({
   initialSnapshot,
   onSnapshot,
   projectPath,
+  taskId,
   pathSeparator = "/",
 }: TerminalViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -75,6 +110,7 @@ export function TerminalView({
   const onSnapshotRef = useRef(onSnapshot);
   const lastSizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const shiftEnterNewlineRef = useRef<boolean>(DEFAULT_SHIFT_ENTER_NEWLINE);
+  const readImageFilesRef = useRef<(files: File[]) => boolean>(() => false);
   onReadyRef.current = onReady;
   onSnapshotRef.current = onSnapshot;
 
@@ -96,6 +132,75 @@ export function TerminalView({
     onInputRef.current(text);
     terminalRef.current?.focus();
   }, []);
+
+  const insertImageDataUrls = useCallback(async (dataUrls: string[]) => {
+    if (!projectPath || !taskId || dataUrls.length === 0) return;
+    try {
+      const paths = await invoke<string[]>("save_task_image_attachments", {
+        projectPath,
+        taskId,
+        images: dataUrls,
+      });
+      if (paths.length === 0) return;
+      const text = paths
+        .map((path) => formatTerminalRef(toProjectRelative(path, projectPath, pathSeparator)))
+        .join("");
+      onInputRef.current(text);
+      terminalRef.current?.focus();
+    } catch (e) {
+      console.warn("Failed to attach terminal images", e);
+    }
+  }, [projectPath, taskId, pathSeparator]);
+
+  const readImageFiles = useCallback((files: File[]) => {
+    const imageFiles = files.filter(isImageFile);
+    if (imageFiles.length === 0) return false;
+    void Promise.all(
+      imageFiles.map((file) => new Promise<string | null>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const raw = ev.target?.result as string;
+          resolve(raw ? normalizeImageDataUrl(raw, file) : null);
+        };
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(file);
+      })),
+    ).then((results) => insertImageDataUrls(results.filter((dataUrl): dataUrl is string => !!dataUrl)));
+    return true;
+  }, [insertImageDataUrls]);
+  readImageFilesRef.current = readImageFiles;
+
+  const readImagePaths = useCallback(async (paths: string[]) => {
+    const imagePaths = paths.filter((path) => !!imageMimeFromName(path));
+    if (imagePaths.length === 0) return false;
+    const results = await Promise.all(
+      imagePaths.map((path) =>
+        invoke<ImagePreviewData>("read_dropped_image", { path })
+          .then((preview) => preview.dataUrl)
+          .catch((e) => {
+            console.warn("Failed to read dropped terminal image", path, e);
+            return null;
+          }),
+      ),
+    );
+    await insertImageDataUrls(results.filter((dataUrl): dataUrl is string => !!dataUrl));
+    return true;
+  }, [insertImageDataUrls]);
+
+  useEffect(() => {
+    if (!isActive || !projectPath || !taskId) return;
+    let unlisten: (() => void) | undefined;
+    getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (event.payload.type !== "drop") return;
+        void readImagePaths(event.payload.paths);
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch((e) => console.warn("Failed to listen for terminal image drops", e));
+    return () => unlisten?.();
+  }, [isActive, projectPath, taskId, readImagePaths]);
 
   useTerminalPathDrop({
     containerRef,
@@ -177,6 +282,7 @@ export function TerminalView({
     const disposeSmartCopy = attachSmartCopy(term, {
       matchesNewline: (e) => matchesTerminalNewline(e, shiftEnterNewlineRef.current),
       onNewline: () => onInputRef.current(TERMINAL_NEWLINE_SEQUENCE),
+      onPasteImages: (files) => readImageFilesRef.current(files),
     });
     const linuxIME = attachLinuxIMEFix(term, (data) => onInputRef.current(data));
     const disposeOnData = { dispose: () => linuxIME.dispose() };
@@ -196,7 +302,28 @@ export function TerminalView({
       });
     };
 
+    // xterm 的隐藏 textarea 会抢先消费 paste(把复制的文件名当文本敲入),
+    // 故在 capture 阶段拦截:若剪贴板含图片则由我们处理并阻止 xterm 的默认粘贴。
+    const handlePaste = (e: ClipboardEvent) => {
+      const data = e.clipboardData;
+      if (!data) return;
+      if (readImageFilesRef.current(Array.from(data.files))) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      const imageItems = Array.from(data.items).filter((item) => item.type.startsWith("image/"));
+      if (imageItems.length > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        readImageFilesRef.current(
+          imageItems.map((item) => item.getAsFile()).filter((f): f is File => !!f),
+        );
+      }
+    };
+
     container.addEventListener("pointerdown", handlePointerDown as EventListener);
+    container.addEventListener("paste", handlePaste, true);
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -232,6 +359,7 @@ export function TerminalView({
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeObserver.disconnect();
       container.removeEventListener("pointerdown", handlePointerDown as EventListener);
+      container.removeEventListener("paste", handlePaste, true);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       terminalRef.current = null;
       term.dispose();
@@ -325,7 +453,10 @@ export function TerminalView({
       onDragOver={
         projectPath
           ? (e) => {
-              if (e.dataTransfer.types.includes("application/x-nezha-file")) {
+              if (
+                e.dataTransfer.types.includes("application/x-nezha-file") ||
+                e.dataTransfer.types.includes("Files")
+              ) {
                 e.preventDefault();
                 e.dataTransfer.dropEffect = "copy";
               }
@@ -335,6 +466,10 @@ export function TerminalView({
       onDrop={
         projectPath
           ? (e) => {
+              if (e.dataTransfer.types.includes("Files")) {
+                if (readImageFiles(Array.from(e.dataTransfer.files))) e.preventDefault();
+                return;
+              }
               const payload = readDragPayload(e);
               if (!payload) return;
               e.preventDefault();

@@ -115,6 +115,7 @@ pub async fn happy_daemon_ensure() -> Result<u16, String> {
         for (k, v) in happy_spawn_env() {
             cmd.env(k, v);
         }
+        crate::subprocess::configure_background_command(&mut cmd);
         cmd.spawn()
     })
     .await
@@ -149,11 +150,10 @@ pub async fn happy_daemon_stop() -> Result<(), String> {
         if happy.is_empty() {
             return Err("happy 未安装".to_string());
         }
-        let status = std::process::Command::new(&happy)
-            .args(["daemon", "stop"])
-            .envs(happy_spawn_env())
-            .status()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = std::process::Command::new(&happy);
+        cmd.args(["daemon", "stop"]).envs(happy_spawn_env());
+        crate::subprocess::configure_background_command(&mut cmd);
+        let status = cmd.status().map_err(|e| e.to_string())?;
         // exit code 非 0 通常表示 daemon 已不在运行，视为成功
         let _ = status;
         Ok(())
@@ -279,10 +279,10 @@ pub async fn happy_auth_status() -> Result<HappyAuthStatus, String> {
         if happy.is_empty() {
             return HappyAuthStatus { logged_in: false, machine_id: None, host: None };
         }
-        let out = std::process::Command::new(&happy)
-            .args(["auth", "status"])
-            .env("PATH", crate::platform::login_shell_path())
-            .output();
+        let mut cmd = std::process::Command::new(&happy);
+        cmd.args(["auth", "status"]).env("PATH", crate::platform::login_shell_path());
+        crate::subprocess::configure_background_command(&mut cmd);
+        let out = cmd.output();
         match out {
             Ok(o) => {
                 let text = format!(
@@ -306,11 +306,10 @@ pub async fn happy_auth_logout() -> Result<(), String> {
         if happy.is_empty() {
             return Err("happy 未安装".to_string());
         }
-        let status = std::process::Command::new(&happy)
-            .args(["auth", "logout"])
-            .env("PATH", crate::platform::login_shell_path())
-            .status()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = std::process::Command::new(&happy);
+        cmd.args(["auth", "logout"]).env("PATH", crate::platform::login_shell_path());
+        crate::subprocess::configure_background_command(&mut cmd);
+        let status = cmd.status().map_err(|e| e.to_string())?;
         if status.success() {
             Ok(())
         } else {

@@ -18,7 +18,8 @@
         "height": 720,
         "minWidth": 900,
         "minHeight": 580,
-        "acceptFirstMouse": true
+        "acceptFirstMouse": true,
+        "dragDropEnabled": true
       }
     ],
     "security": {

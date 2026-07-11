@@ -360,6 +360,7 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "newTask.initializePrompt":
       "Please initialize a standard, best-practice {file} based on the current project.",
     "newTask.promptPlaceholder": "Describe your task… type @ to mention a file",
+    "newTask.dropImageHint": "Drop to add image",
     "newTask.moreComposeActions": "More compose actions",
     "newTask.images": "Images",
     "newTask.planMode": "Plan mode",
@@ -956,6 +957,7 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "newTask.initializeButton": "一键初始化",
     "newTask.initializePrompt": "请根据当前项目初始化一个标准的最佳 {file}。",
     "newTask.promptPlaceholder": "描述你的任务… 输入 @ 可引用文件",
+    "newTask.dropImageHint": "松开以添加图片",
     "newTask.moreComposeActions": "更多编辑操作",
     "newTask.images": "图片",
     "newTask.planMode": "计划模式",

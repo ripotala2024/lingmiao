@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { TriangleAlert, Sparkles } from "lucide-react";
 import type { Project, AgentType, PermissionMode, ClaudeSkillInfo } from "../types";
 import type { HookAgentReadiness } from "./app-settings/types";
@@ -38,6 +39,38 @@ import s from "../styles";
 interface PastedImage {
   id: string;
   dataUrl: string;
+}
+
+interface ImagePreviewData {
+  dataUrl: string;
+  mimeType: string;
+  byteLength: number;
+}
+
+function imageMimeFromName(name: string): string | null {
+  const ext = name.split(".").pop()?.toLowerCase();
+  switch (ext) {
+    case "png": return "image/png";
+    case "jpg":
+    case "jpeg": return "image/jpeg";
+    case "gif": return "image/gif";
+    case "webp": return "image/webp";
+    case "bmp": return "image/bmp";
+    case "svg": return "image/svg+xml";
+    default: return null;
+  }
+}
+
+function isImageFile(file: File): boolean {
+  return file.type.startsWith("image/") || !!imageMimeFromName(file.name);
+}
+
+function normalizeImageDataUrl(dataUrl: string, file: File): string {
+  const mime = file.type.startsWith("image/") ? file.type : imageMimeFromName(file.name);
+  if (!mime) return dataUrl;
+  return dataUrl
+    .replace(/^data:;base64,/, `data:${mime};base64,`)
+    .replace(/^data:application\/octet-stream;base64,/, `data:${mime};base64,`);
 }
 
 export interface NewTaskDraft {
@@ -131,6 +164,7 @@ export function NewTaskView({
   const [pastedTexts, setPastedTexts] = useState<PastedText[]>(
     initialDraft?.pastedTexts ?? [],
   );
+  const [isDraggingImage, setIsDraggingImage] = useState(false);
   const [isEmpty, setIsEmpty] = useState(
     () =>
       !(initialDraft?.promptHtml ?? "").replace(/<[^>]+>/g, "").trim() &&
@@ -480,25 +514,109 @@ export function NewTaskView({
     setPastedTexts([]);
   }
 
+  // Read image File objects into pastedImages (shared by paste + HTML5 drag-drop fallback).
+  const addImageFiles = useCallback((files: File[]) => {
+    const imageFiles = files.filter(isImageFile);
+    if (imageFiles.length === 0) return false;
+    for (const file of imageFiles) {
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const raw = ev.target?.result as string;
+        if (!raw) return;
+        setPastedImages((prev) => [...prev, { id: `${Date.now()}-${Math.random()}`, dataUrl: normalizeImageDataUrl(raw, file) }]);
+        setIsEmpty(false);
+      };
+      reader.readAsDataURL(file);
+    }
+    return true;
+  }, []);
+
+  const addImagePaths = useCallback(async (paths: string[]) => {
+    const imagePaths = paths.filter((p) => !!imageMimeFromName(p));
+    if (imagePaths.length === 0) return false;
+
+    const results = await Promise.all(
+      imagePaths.map((path) =>
+        invoke<ImagePreviewData>("read_dropped_image", { path })
+          .then((preview) => preview.dataUrl)
+          .catch((e) => {
+            console.warn("Failed to read dropped image", path, e);
+            return null;
+          }),
+      ),
+    );
+    const dataUrls = results.filter((dataUrl): dataUrl is string => !!dataUrl);
+    if (dataUrls.length === 0) {
+      showToast("图片读取失败，请确认图片格式和大小", "error");
+      return true;
+    }
+    setPastedImages((prev) => [
+      ...prev,
+      ...dataUrls.map((dataUrl) => ({ id: `${Date.now()}-${Math.random()}`, dataUrl })),
+    ]);
+    setIsEmpty(false);
+    return true;
+  }, [showToast]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (event.payload.type === "enter" || event.payload.type === "over") {
+          setIsDraggingImage(true);
+          return;
+        }
+        if (event.payload.type === "leave") {
+          setIsDraggingImage(false);
+          return;
+        }
+        if (event.payload.type === "drop") {
+          setIsDraggingImage(false);
+          void addImagePaths(event.payload.paths);
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch((e) => console.warn("Failed to listen for native file drops", e));
+
+    return () => unlisten?.();
+  }, [addImagePaths]);
+
   // Handle image paste at this level (PromptEditor delegates image items up)
   function handleEditorPaste(e: React.ClipboardEvent<HTMLDivElement>) {
+    const files = Array.from(e.clipboardData.files);
+    if (addImageFiles(files)) {
+      e.preventDefault();
+      return;
+    }
+
     const items = Array.from(e.clipboardData.items);
     const imageItems = items.filter((item) => item.type.startsWith("image/"));
     if (imageItems.length > 0) {
       e.preventDefault();
-      for (const item of imageItems) {
-        const file = item.getAsFile();
-        if (!file) continue;
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-          const dataUrl = ev.target?.result as string;
-          if (!dataUrl) return;
-          setPastedImages((prev) => [...prev, { id: `${Date.now()}-${Math.random()}`, dataUrl }]);
-          setIsEmpty(false);
-        };
-        reader.readAsDataURL(file);
-      }
+      const itemFiles = imageItems.map((item) => item.getAsFile()).filter((f): f is File => !!f);
+      addImageFiles(itemFiles);
     }
+  }
+
+  // HTML5 fallback for environments where native Tauri file-drop is disabled.
+  function handleImageDragOver(e: React.DragEvent<HTMLDivElement>) {
+    if (e.dataTransfer.types.includes("Files")) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      if (!isDraggingImage) setIsDraggingImage(true);
+    }
+  }
+  function handleImageDragLeave(e: React.DragEvent<HTMLDivElement>) {
+    // Only clear when the pointer actually leaves the compose card.
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) setIsDraggingImage(false);
+  }
+  function handleImageDrop(e: React.DragEvent<HTMLDivElement>) {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    const files = Array.from(e.dataTransfer.files);
+    if (addImageFiles(files)) e.preventDefault();
+    setIsDraggingImage(false);
   }
 
   return (
@@ -581,8 +699,19 @@ export function NewTaskView({
       )}
 
       {/* Compose card */}
-      <div style={{ ...s.composeCard, position: "relative" }} onPaste={handleEditorPaste}>
-        {/* Mention dropdown */}
+      <div
+        style={{ ...s.composeCard, position: "relative" }}
+        onPaste={handleEditorPaste}
+        onDragOver={handleImageDragOver}
+        onDragLeave={handleImageDragLeave}
+        onDrop={handleImageDrop}
+      >
+        {/* Drop hint overlay (shown while dragging image files from the OS) */}
+        {isDraggingImage && (
+          <div style={s.imageDropOverlay}>
+            <span>{t("newTask.dropImageHint")}</span>
+          </div>
+        )}
         {mentionSearch !== null && (
           <MentionPopover
             mentionSearch={mentionSearch}
