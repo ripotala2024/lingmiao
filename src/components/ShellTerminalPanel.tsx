@@ -11,6 +11,7 @@ import {
   applyTerminalThemeOnPanel,
   initTerminal,
   loadWebglAddon,
+  attachLinkHandlers,
   safeFit,
   createSmartWriter,
   attachMacWebKitTerminalGuard,
@@ -58,6 +59,8 @@ interface Props {
   onReady?: () => void;
   height?: number;
   onResizeStart?: (e: React.MouseEvent) => void;
+  /** 点击终端中的文件路径链接时触发，line 从 1 开始 */
+  onOpenFile?: (path: string, line?: number) => void;
 }
 
 const MAX_SHELLS = 5;
@@ -78,9 +81,10 @@ const ShellTerminalInstance = forwardRef<ShellTerminalInstanceHandle, {
   terminalFontSize: TerminalFontSize;
   monoFontFamily: FontFamily;
   onReady?: () => void;
+  onOpenFile?: (path: string, line?: number) => void;
 }>(
   function ShellTerminalInstance(
-    { shellId, projectPath, isActive, themeVariant, terminalFontSize, monoFontFamily, onReady },
+    { shellId, projectPath, isActive, themeVariant, terminalFontSize, monoFontFamily, onReady, onOpenFile },
     ref,
   ) {
     const containerRef = useRef<HTMLDivElement>(null);
@@ -91,12 +95,14 @@ const ShellTerminalInstance = forwardRef<ShellTerminalInstanceHandle, {
     const terminalFontSizeRef = useRef(terminalFontSize);
     const monoFontFamilyRef = useRef(monoFontFamily);
     const onReadyRef = useRef(onReady);
+    const onOpenFileRef = useRef(onOpenFile);
     const lastSizeRef = useRef<{ cols: number; rows: number } | null>(null);
     themeVariantRef.current = themeVariant;
     isActiveRef.current = isActive;
     terminalFontSizeRef.current = terminalFontSize;
     monoFontFamilyRef.current = monoFontFamily;
     onReadyRef.current = onReady;
+    onOpenFileRef.current = onOpenFile;
 
     useImperativeHandle(
       ref,
@@ -144,6 +150,10 @@ const ShellTerminalInstance = forwardRef<ShellTerminalInstanceHandle, {
       const disposeScrollbarAutoHide = attachTerminalScrollbarAutoHide(term, container);
       const disposeInputFix = attachMacWebKitShiftInputFix(term);
       const webglHandle = loadWebglAddon(term);
+      const disposeLinkHandlers = attachLinkHandlers(term, {
+        projectPath,
+        onOpenFile: (p, line) => onOpenFileRef.current?.(p, line),
+      });
       const writer = createSmartWriter(term);
       const disposeMacWebKitGuard = attachMacWebKitTerminalGuard({ term, container, writer });
 
@@ -247,6 +257,7 @@ const ShellTerminalInstance = forwardRef<ShellTerminalInstanceHandle, {
         fitAddonRef.current = null;
         disposeCharSizeOverride();
         webglHandle.dispose();
+        disposeLinkHandlers();
         disposeScrollbarAutoHide();
         disposeMacWebKitGuard();
         disposeInputFix();
@@ -358,6 +369,7 @@ export const ShellTerminalPanel = forwardRef<ShellTerminalPanelHandle, Props>(
       onReady,
       height = 240,
       onResizeStart,
+      onOpenFile,
     },
     ref,
   ) {
@@ -547,6 +559,7 @@ export const ShellTerminalPanel = forwardRef<ShellTerminalPanelHandle, Props>(
                 terminalFontSize={terminalFontSize}
                 monoFontFamily={monoFontFamily}
                 onReady={() => handleShellReady(shell.id)}
+                onOpenFile={onOpenFile}
               />
             ))}
           </div>

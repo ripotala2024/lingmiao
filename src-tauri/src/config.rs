@@ -20,6 +20,14 @@ prompt_prefix = ""
 commit_prompt = "You are a git commit message generator. Based on the provided git diff, write a concise and descriptive commit message. Follow these rules:\n1. Use the imperative mood (e.g., \"Add feature\" not \"Added feature\")\n2. First line: type(scope): short summary (50 chars or less)\n   Types: feat, fix, docs, style, refactor, test, chore\n3. If needed, add a blank line then a brief body explaining what and why\n4. Output ONLY the commit message text, no explanations or markdown formatting"
 # Timeout in seconds when generating commit messages via the AI agent
 commit_message_timeout_secs = 15
+
+# Run scripts — add entries to configure one-click launch from the Scripts panel.
+# mac_command runs on macOS/Linux; win_command runs on Windows.
+# Example:
+# [[scripts]]
+# name = "前端开发"
+# mac_command = "pnpm dev"
+# win_command = "pnpm dev"
 "#;
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
@@ -46,10 +54,22 @@ fn default_commit_message_timeout_secs() -> u64 {
     DEFAULT_COMMIT_MESSAGE_TIMEOUT_SECS
 }
 
+/// 单条运行脚本配置，mac_command 用于 macOS/Linux，win_command 用于 Windows。
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+pub struct ScriptConfig {
+    pub name: String,
+    #[serde(default)]
+    pub mac_command: String,
+    #[serde(default)]
+    pub win_command: String,
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct ProjectConfig {
     pub agent: AgentConfig,
     pub git: GitConfig,
+    #[serde(default)]
+    pub scripts: Vec<ScriptConfig>,
 }
 
 impl Default for ProjectConfig {
@@ -64,6 +84,7 @@ impl Default for ProjectConfig {
                 commit_prompt: "You are a git commit message generator. Based on the provided git diff, write a concise and descriptive commit message. Follow these rules:\n1. Use the imperative mood (e.g., \"Add feature\" not \"Added feature\")\n2. First line: type(scope): short summary (50 chars or less)\n   Types: feat, fix, docs, style, refactor, test, chore\n3. If needed, add a blank line then a brief body explaining what and why\n4. Output ONLY the commit message text, no explanations or markdown formatting".to_string(),
                 commit_message_timeout_secs: default_commit_message_timeout_secs(),
             },
+            scripts: Vec::new(),
         }
     }
 }
@@ -173,6 +194,33 @@ pub fn write_agent_config_file(agent: String, content: String) -> Result<(), Str
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     atomic_write(&path, &content)
+}
+
+/// 按脚本名查找并返回当前平台对应的命令字符串。
+/// macOS/Linux 返回 mac_command，Windows 返回 win_command。
+/// 找不到脚本名或命令为空时返回 Err。
+#[tauri::command]
+pub fn get_script_command(project_path: String, script_name: String) -> Result<String, String> {
+    let config = read_project_config(project_path)?;
+    let script = config
+        .scripts
+        .iter()
+        .find(|s| s.name == script_name)
+        .ok_or_else(|| format!("未找到脚本: {script_name}"))?;
+
+    let cmd = if std::env::consts::OS == "windows" {
+        &script.win_command
+    } else {
+        &script.mac_command
+    };
+
+    if cmd.trim().is_empty() {
+        return Err(format!(
+            "脚本 \"{}\" 在当前平台（{}）没有配置命令",
+            script_name, std::env::consts::OS
+        ));
+    }
+    Ok(cmd.clone())
 }
 
 #[cfg(test)]

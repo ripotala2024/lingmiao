@@ -17,6 +17,7 @@ import {
   applyTerminalThemeOnPanel,
   initTerminal,
   loadWebglAddon,
+  attachLinkHandlers,
   safeFit,
   createSmartWriter,
   attachMacWebKitTerminalGuard,
@@ -81,6 +82,8 @@ interface TerminalViewProps {
   projectPath?: string;
   taskId?: string;
   pathSeparator?: string;
+  /** 点击终端中的文件路径链接时触发，line 从 1 开始 */
+  onOpenFile?: (path: string, line?: number) => void;
 }
 
 export function TerminalView({
@@ -99,6 +102,7 @@ export function TerminalView({
   projectPath,
   taskId,
   pathSeparator = "/",
+  onOpenFile,
 }: TerminalViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
@@ -108,11 +112,13 @@ export function TerminalView({
   const onRegisterRef = useRef(onRegisterTerminal);
   const onReadyRef = useRef(onReady);
   const onSnapshotRef = useRef(onSnapshot);
+  const onOpenFileRef = useRef(onOpenFile);
   const lastSizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const shiftEnterNewlineRef = useRef<boolean>(DEFAULT_SHIFT_ENTER_NEWLINE);
   const readImageFilesRef = useRef<(files: File[]) => boolean>(() => false);
   onReadyRef.current = onReady;
   onSnapshotRef.current = onSnapshot;
+  onOpenFileRef.current = onOpenFile;
 
   // Keep refs current on every render
   onInputRef.current = onInput;
@@ -232,6 +238,10 @@ export function TerminalView({
     const disposeScrollbarAutoHide = attachTerminalScrollbarAutoHide(term, container);
     const disposeInputFix = attachMacWebKitShiftInputFix(term);
     const webglHandle = loadWebglAddon(term);
+    const disposeLinkHandlers = attachLinkHandlers(term, {
+      projectPath,
+      onOpenFile: (p, line) => onOpenFileRef.current?.(p, line),
+    });
 
     const size = safeFit(fitAddon, term, container);
     if (size) notifyResize(size.cols, size.rows);
@@ -351,6 +361,7 @@ export function TerminalView({
       fitAddonRef.current = null;
       disposeCharSizeOverride();
       webglHandle.dispose();
+      disposeLinkHandlers();
       disposeScrollbarAutoHide();
       disposeMacWebKitGuard();
       disposeInputFix();

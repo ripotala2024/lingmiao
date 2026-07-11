@@ -218,6 +218,292 @@ pub async fn generate_task_name(
     Ok(sanitized)
 }
 
+// ── suggest_scripts ──────────────────────────────────────────────────────────
+
+const SUGGEST_SCRIPTS_TIMEOUT: Duration = Duration::from_secs(30);
+const SUGGEST_SCRIPTS_MAX_TOKENS: u32 = 1024;
+
+/// 扫描项目根目录的特征文件，提取关键字段，拼成 ≤800 token 的摘要。
+/// 不传递密钥、密码等敏感信息。
+fn scan_project_summary(project_path: &str) -> String {
+    let root = Path::new(project_path);
+    let mut parts: Vec<String> = Vec::new();
+
+    // package.json → scripts + workspaces
+    if let Ok(raw) = std::fs::read_to_string(root.join("package.json")) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(scripts) = v.get("scripts").and_then(|s| s.as_object()) {
+                // 连命令内容一起给出（截断超长命令），让模型基于真实脚本判断，而非猜测常见项目结构
+                let lines: Vec<String> = scripts
+                    .iter()
+                    .take(30)
+                    .map(|(k, val)| {
+                        let cmd = val.as_str().unwrap_or("");
+                        let cmd = if cmd.chars().count() > 100 {
+                            let truncated: String = cmd.chars().take(100).collect();
+                            format!("{truncated}…")
+                        } else {
+                            cmd.to_string()
+                        };
+                        format!("  {k}: {cmd}")
+                    })
+                    .collect();
+                parts.push(format!("package.json scripts:\n{}", lines.join("\n")));
+            }
+            if let Some(name) = v.get("name").and_then(|n| n.as_str()) {
+                parts.push(format!("package name: {name}"));
+            }
+            if let Some(ws) = v.get("workspaces") {
+                parts.push(format!("workspaces: {ws}"));
+            }
+        }
+    }
+
+    // pnpm-workspace.yaml
+    if let Ok(raw) = std::fs::read_to_string(root.join("pnpm-workspace.yaml")) {
+        let trimmed = raw.lines().take(10).collect::<Vec<_>>().join("\n");
+        parts.push(format!("pnpm-workspace.yaml:\n{trimmed}"));
+    }
+
+    // turbo.json
+    if let Ok(raw) = std::fs::read_to_string(root.join("turbo.json")) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            // tasks（新版）或 pipeline（旧版）
+            let tasks = v.get("tasks").or_else(|| v.get("pipeline"));
+            if let Some(obj) = tasks.and_then(|t| t.as_object()) {
+                let keys: Vec<&str> = obj.keys().map(|k| k.as_str()).collect();
+                parts.push(format!("turbo tasks: {}", keys.join(", ")));
+            }
+        }
+    }
+
+    // Makefile：提取 target 名（非 . 开头、非下划线开头）
+    for fname in &["Makefile", "makefile", "GNUmakefile"] {
+        if let Ok(raw) = std::fs::read_to_string(root.join(fname)) {
+            let targets: Vec<&str> = raw
+                .lines()
+                .filter_map(|l| {
+                    let t = l.split(':').next()?.trim();
+                    if !t.is_empty()
+                        && !t.starts_with('.')
+                        && !t.starts_with('_')
+                        && !t.starts_with('#')
+                        && t.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+                    {
+                        Some(t)
+                    } else {
+                        None
+                    }
+                })
+                .take(20)
+                .collect();
+            if !targets.is_empty() {
+                parts.push(format!("Makefile targets: {}", targets.join(", ")));
+            }
+            break;
+        }
+    }
+
+    // docker-compose.yml
+    for fname in &["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"] {
+        if let Ok(raw) = std::fs::read_to_string(root.join(fname)) {
+            // 简单提取 services 下的 key（不依赖 yaml 解析库）
+            let services: Vec<&str> = raw
+                .lines()
+                .filter_map(|l| {
+                    let trimmed = l.trim();
+                    if l.starts_with("  ") && !l.starts_with("   ") && trimmed.ends_with(':') {
+                        Some(trimmed.trim_end_matches(':'))
+                    } else {
+                        None
+                    }
+                })
+                .take(10)
+                .collect();
+            if !services.is_empty() {
+                parts.push(format!("docker-compose services: {}", services.join(", ")));
+            }
+            break;
+        }
+    }
+
+    // Cargo.toml → [[bin]] names
+    if let Ok(raw) = std::fs::read_to_string(root.join("Cargo.toml")) {
+        let bins: Vec<&str> = raw
+            .lines()
+            .filter_map(|l| {
+                let t = l.trim();
+                if t.starts_with("name") && t.contains('=') {
+                    let val = t.split('=').nth(1)?.trim().trim_matches('"');
+                    Some(val)
+                } else {
+                    None
+                }
+            })
+            .take(5)
+            .collect();
+        if !bins.is_empty() {
+            parts.push(format!("Cargo bin names: {}", bins.join(", ")));
+        }
+    }
+
+    // pyproject.toml → [project.scripts]
+    if let Ok(raw) = std::fs::read_to_string(root.join("pyproject.toml")) {
+        let in_scripts = raw.lines().skip_while(|l| *l != "[project.scripts]").skip(1);
+        let script_keys: Vec<&str> = in_scripts
+            .take_while(|l| !l.starts_with('['))
+            .filter_map(|l| l.split('=').next().map(str::trim).filter(|s| !s.is_empty()))
+            .take(10)
+            .collect();
+        if !script_keys.is_empty() {
+            parts.push(format!("pyproject scripts: {}", script_keys.join(", ")));
+        }
+    }
+
+    // .env.example → 端口类变量（不含值）
+    for fname in &[".env.example", ".env"] {
+        if let Ok(raw) = std::fs::read_to_string(root.join(fname)) {
+            let ports: Vec<&str> = raw
+                .lines()
+                .filter_map(|l| {
+                    let key = l.split('=').next()?.trim();
+                    if key.to_ascii_uppercase().contains("PORT") {
+                        Some(key)
+                    } else {
+                        None
+                    }
+                })
+                .take(5)
+                .collect();
+            if !ports.is_empty() {
+                parts.push(format!("port vars: {}", ports.join(", ")));
+            }
+            break; // 只读第一个存在的
+        }
+    }
+
+    // 根目录顶层条目：帮模型判断项目形状（monorepo?、有无 src/apps/packages 等）。
+    // 过滤噪音目录（node_modules、.git、target 等），目录名带 / 后缀以区分。
+    if let Ok(entries) = std::fs::read_dir(root) {
+        const IGNORE: &[&str] = &[
+            "node_modules", ".git", "target", "dist", "build", ".next",
+            ".turbo", ".cache", "coverage", ".DS_Store", ".idea", ".vscode",
+        ];
+        let mut names: Vec<String> = entries
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().to_string();
+                if IGNORE.contains(&name.as_str()) {
+                    return None;
+                }
+                let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                Some(if is_dir { format!("{name}/") } else { name })
+            })
+            .take(40)
+            .collect();
+        names.sort();
+        if !names.is_empty() {
+            parts.push(format!("root entries: {}", names.join(", ")));
+        }
+    }
+
+    // README 开头：常包含"如何运行/开发"说明，是脚本推荐的高价值线索。
+    for fname in &["README.md", "README", "readme.md", "README.txt"] {
+        if let Ok(raw) = std::fs::read_to_string(root.join(fname)) {
+            let excerpt: String = raw.chars().take(600).collect();
+            let excerpt = excerpt.trim();
+            if !excerpt.is_empty() {
+                parts.push(format!("README excerpt:\n{excerpt}"));
+            }
+            break; // 只读第一个存在的
+        }
+    }
+
+    if parts.is_empty() {
+        return "(no recognizable project structure files found)".to_string();
+    }
+
+    // 总长兜底：防止极端大 README 或超多脚本撑爆输入 token。
+    let joined = parts.join("\n");
+    const MAX_SUMMARY_CHARS: usize = 4000;
+    if joined.chars().count() > MAX_SUMMARY_CHARS {
+        let truncated: String = joined.chars().take(MAX_SUMMARY_CHARS).collect();
+        format!("{truncated}\n…(truncated)")
+    } else {
+        joined
+    }
+}
+
+const SUGGEST_SCRIPTS_PROMPT: &str = r#"You are a project run-configuration assistant.
+Based ONLY on the actual project structure below, suggest the few most useful run scripts a developer would run day-to-day.
+
+Rules:
+1. Suggest AT MOST 3-6 scripts. Fewer is better. Only include a script if there is concrete evidence for it in the summary — do NOT invent scripts for tools/services the project does not actually use.
+2. Strongly prefer the project's OWN defined scripts/targets (e.g. an existing "dev" script → "pnpm dev"). Do not fabricate raw process commands when a project script already exists.
+3. Focus on what's run most often: dev/start, build, test, lint. Skip niche or one-off commands.
+4. For each: a short Chinese name (≤10 chars), a macOS/Linux shell command, a Windows cmd command. If a command is cross-platform, use it for both.
+5. Do NOT force a "全栈启动"/all-in-one entry unless the project genuinely has a single command that starts everything.
+6. Output ONLY a valid JSON array, no markdown fences, no explanation:
+[{"name":"开发","mac_command":"pnpm dev","win_command":"pnpm dev"}]
+
+Project structure summary:
+{summary}
+"#;
+
+/// 智能侦测项目结构并通过 haiku 推荐运行脚本配置列表。
+/// 返回 Vec<ScriptConfig>（JSON 序列化后传给前端）。
+#[tauri::command]
+pub async fn suggest_scripts(
+    project_path: String,
+) -> Result<Vec<crate::config::ScriptConfig>, String> {
+    // 1. 校验路径
+    let p = project_path.clone();
+    tokio::task::spawn_blocking(move || validate_project_path_for_naming(&p))
+        .await
+        .map_err(|e| format!("project_path 校验线程错误: {e}"))??;
+
+    // 2. 扫描项目结构（阻塞 I/O 在 spawn_blocking 中完成）
+    let summary = {
+        let p2 = project_path.clone();
+        tokio::task::spawn_blocking(move || scan_project_summary(&p2))
+            .await
+            .map_err(|e| format!("扫描项目结构失败: {e}"))?
+    };
+
+    // 3. 获取凭证
+    let creds = crate::agent_assist_http::read_claude_credentials()
+        .ok_or_else(|| "未找到 Claude API 凭证（ANTHROPIC_API_KEY 未设置）".to_string())?;
+
+    // 4. 调用 haiku
+    let prompt = SUGGEST_SCRIPTS_PROMPT.replace("{summary}", &summary);
+    let raw = crate::agent_assist_http::call_haiku_messages(
+        &creds,
+        &prompt,
+        SUGGEST_SCRIPTS_MAX_TOKENS,
+        SUGGEST_SCRIPTS_TIMEOUT,
+    )
+    .await?;
+
+    // 5. 解析 JSON（去除可能的代码围栏）
+    let cleaned = {
+        let t = raw.trim();
+        if t.starts_with("```") {
+            t.lines()
+                .skip(1)
+                .take_while(|l| !l.trim_start().starts_with("```"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            t.to_string()
+        }
+    };
+
+    let scripts: Vec<crate::config::ScriptConfig> =
+        serde_json::from_str(&cleaned).map_err(|e| format!("解析推荐脚本 JSON 失败: {e}\n原始: {cleaned}"))?;
+
+    Ok(scripts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

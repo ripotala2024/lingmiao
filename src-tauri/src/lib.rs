@@ -31,6 +31,7 @@ mod subprocess;
 mod usage;
 mod lingmiao_init;
 mod global_rules;
+mod shell;
 
 use session::{ClaudeSessionInfo, CodexSessionInfo};
 
@@ -468,6 +469,9 @@ pub fn run() {
             dev_tools::restart_claude_mem,
             dev_tools::claude_mem_status,
             global_rules::sync_project_gitignore,
+            shell::open_url,
+            agent_assist::suggest_scripts,
+            config::get_script_command,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

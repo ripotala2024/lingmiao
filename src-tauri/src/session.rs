@@ -697,7 +697,15 @@ pub(crate) enum SessionContent {
 
 #[tauri::command]
 pub async fn read_session_messages(session_path: String) -> Result<Vec<SessionMessage>, String> {
-    let content = std::fs::read_to_string(&session_path).map_err(|e| e.to_string())?;
+    // 会话文件可能已被外部 agent（如 Claude Code 默认 30 天）清理，
+    // 此时返回哨兵串让前端展示友好提示，而非裸 `os error 2`。
+    let content = std::fs::read_to_string(&session_path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "SESSION_FILE_MISSING".to_string()
+        } else {
+            e.to_string()
+        }
+    })?;
     let lines: Vec<&str> = content.lines().filter(|l| !l.trim().is_empty()).collect();
     if is_codex_format(&lines) {
         Ok(parse_codex_session(&lines))

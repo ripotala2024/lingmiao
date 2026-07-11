@@ -345,7 +345,9 @@ export function SessionView({ sessionPath }: { sessionPath: string }) {
       )}
       {error && (
         <div style={{ color: "var(--text-muted)", fontSize: 13, padding: "12px 0" }}>
-          {t("session.unableToLoad", { error })}
+          {error === "SESSION_FILE_MISSING"
+            ? t("session.fileMissing")
+            : t("session.unableToLoad", { error })}
         </div>
       )}
       {!loading && !error && messages.length === 0 && (

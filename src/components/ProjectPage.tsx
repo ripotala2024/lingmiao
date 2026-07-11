@@ -25,6 +25,7 @@ import { GitDiffViewer } from "./GitDiffViewer";
 import { ProjectRail } from "./ProjectRail";
 import { SettingsDialog } from "./SettingsDialog";
 import { RightToolbar } from "./RightToolbar";
+import { RunScriptsPanel } from "./RunScriptsPanel";
 import { HappySessionsPanel } from "./HappySessionsPanel";import { TodoTaskView } from "./TodoTaskView";
 import { ShellTerminalPanel, type ShellTerminalPanelHandle } from "./ShellTerminalPanel";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -311,6 +312,21 @@ export function ProjectPage({
     });
   }, [project.path]);
 
+  // 从运行脚本面板执行命令：确保终端可见并把命令送入 shell（追加回车执行）。
+  const handleRunScriptCommand = useCallback(
+    (command: string) => {
+      const cmd = command.endsWith("\n") ? command : `${command}\n`;
+      if (showShellTerminal && shellRef.current) {
+        shellRef.current.sendCommandToPath(project.path, cmd);
+      } else {
+        pendingCmdRef.current = cmd;
+        setShellProjectPath(project.path);
+        setShowShellTerminal(true);
+      }
+    },
+    [showShellTerminal, project.path],
+  );
+
   useEffect(() => {
     if (showShellTerminal) return;
     setShellProjectPath(project.path);
@@ -343,6 +359,17 @@ export function ProjectPage({
     setShowShellTerminal(false);
     setShellProjectPath(project.path);
   }, [project.path]);
+
+  // 点击终端中的文件路径链接：在右侧文件面板打开该文件。
+  // line 暂由 FileViewer 忽略（后续可扩展跳转到指定行）。
+  const handleOpenFileFromTerminal = useCallback(
+    (path: string, _line?: number) => {
+      const name = path.split(/[\\/]/).pop() || path;
+      handleFileSelect(path, name);
+      openRightPanel("files");
+    },
+    [handleFileSelect, openRightPanel],
+  );
 
   const handleNewTask = useCallback(() => {
     clearFileAndDiff();
@@ -622,6 +649,7 @@ export function ProjectPage({
             onReady={handleShellReady}
             height={terminalHeight}
             onResizeStart={handleTerminalResizeStart}
+            onOpenFile={handleOpenFileFromTerminal}
           />
         )}
       </div>
@@ -676,6 +704,16 @@ export function ProjectPage({
               <div style={{ width: rightPanelWidth, borderLeft: "1px solid var(--border-dim)" }}>
                 <HappySessionsPanel projectPath={project.path} />
               </div>
+            </ErrorBoundary>
+          )}
+          {rightPanel === "run-scripts" && (
+            <ErrorBoundary label="运行脚本">
+              <RunScriptsPanel
+                projectPath={project.path}
+                width={rightPanelWidth}
+                onRunCommand={handleRunScriptCommand}
+                onOpenSettings={() => setShowSettings(true)}
+              />
             </ErrorBoundary>
           )}
         </div>

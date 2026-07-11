@@ -5,31 +5,72 @@
 
 ---
 
-## 一、终端 URL 超链接
+## 一、终端链接（URL + 文件路径）
 
-### 目标
+### 1.1 URL 超链接
 
 在 `TerminalView`（任务终端）和 `ShellTerminalPanel`（嵌入式 Shell）中，自动识别输出内容里的 URL，渲染为可点击超链接，点击后调用系统默认浏览器打开。
 
-### 方案
+**方案**：使用官方插件 `@xterm/addon-web-links`，不修改 PTY 输出热路径。
 
-使用官方插件 `@xterm/addon-web-links`，不修改 PTY 输出热路径。
-
-### 改动范围
-
-| 文件 | 变更 |
-|------|------|
-| `package.json` | 新增 `@xterm/addon-web-links` 依赖 |
-| `src/components/TerminalView.tsx` | 初始化时加载 `WebLinksAddon`，handler 调 `invoke("open_url")` |
-| `src/components/ShellTerminalPanel.tsx` | 同上 |
-| `src-tauri/src/lib.rs` | 注册 `open_url` Tauri 命令 |
-| `src-tauri/src/fs.rs`（或新建 `shell.rs`） | 实现 `open_url`，调 `tauri::api::shell::open` |
-
-### 关键约束
-
+**关键约束**：
 - `WebLinksAddon` 加载方式与 `WebglAddon` 保持一致：`term.loadAddon(addon)`，外层包 `try/catch`，失败只 dev-log 不抛
 - 不在 PTY 输出回调里做任何正则操作
 - `open_url` 后端需校验 URL scheme 必须为 `http://` 或 `https://`，拒绝其他 scheme
+
+### 1.2 文件路径超链接
+
+识别终端输出中的本地文件路径，渲染为可点击链接，点击后在 Nezha 右侧 **FileViewer** 面板打开预览。
+
+#### 识别规则
+
+使用 xterm.js `registerLinkProvider` API（自定义 provider，不依赖额外 npm 包）。
+
+匹配正则（覆盖相对路径、绝对路径、`~/` 前缀，可选 `:行号`）：
+```
+((?:\.{0,2}\/|~\/)[^\s'"<>:]+\.(?:ts|tsx|js|jsx|rs|md|json|toml|yaml|yml|py|go|sh|css|html|txt|env)(?::\d+)?)
+```
+
+路径解析优先级：
+1. `~/` → 展开为 home 目录（后端解析）
+2. 绝对路径 → 直接使用
+3. 相对路径 → 拼接 `projectPath` 解析
+
+#### 执行链路
+
+```
+用户点击终端中的文件路径
+  → registerLinkProvider handler 触发
+  → 解析路径（绝对化 + 可选行号提取）
+  → 调 onOpenFile(absPath, line?) 回调（TerminalView 新增 prop）
+  → ProjectPage 收到 → 激活右侧 FileViewer，传入路径 + 行号
+  → FileViewer 滚动到对应行并高亮
+```
+
+#### 新增 Props
+
+```ts
+// TerminalView.tsx 和 ShellTerminalPanel.tsx 新增可选 prop
+onOpenFile?: (path: string, line?: number) => void;
+```
+
+#### 关键约束
+
+- `registerLinkProvider` 在 `initTerminal` 之后、`loadWebglAddon` 之前调用，避免渲染层竞争
+- 路径正则只匹配有明确后缀的路径，降低误匹配率
+- 点击时先 `invoke("resolve_path", { path, projectPath })` 验证文件存在，不存在则 toast 提示而非静默失败
+- 不在 PTY 写入热路径（`useTerminalManager` buffer/RAF 链路）里做任何处理
+
+### 改动范围（Feature 1 合并）
+
+| 文件 | 变更 |
+|------|------|
+| `package.json` | 新增 `@xterm/addon-web-links` |
+| `src/components/TerminalView.tsx` | 加载 WebLinksAddon；注册文件路径 LinkProvider；新增 `onOpenFile` prop |
+| `src/components/ShellTerminalPanel.tsx` | 同上 |
+| `src-tauri/src/lib.rs` | 注册 `open_url`、`resolve_path` 命令 |
+| `src-tauri/src/fs.rs` | 实现 `open_url`（scheme 校验 + shell::open）；实现 `resolve_path`（展开 ~ + 校验存在）|
+| `src/components/ProjectPage.tsx` | 接收 `onOpenFile`，联动右侧 FileViewer |
 
 ---
 

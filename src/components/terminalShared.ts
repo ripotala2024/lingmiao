@@ -858,3 +858,110 @@ export function applyTerminalFontFamily(
   });
   return { immediate, whenSettled };
 }
+
+// ── Link Handlers ─────────────────────────────────────────────────────────────
+
+export interface LinkHandlerOptions {
+  /** 项目根路径，用于将相对路径解析成绝对路径 */
+  projectPath?: string;
+  /** 识别到文件路径时的回调，line 从 1 开始 */
+  onOpenFile?: (absPath: string, line?: number) => void;
+}
+
+/**
+ * 为终端挂载两类链接处理器：
+ * 1. URL 超链接（WebLinksAddon）→ 系统默认浏览器打开
+ * 2. 文件路径（registerLinkProvider）→ 回调给调用方，在右侧面板打开
+ *
+ * 与 WebglAddon 加载保持同样风格：try/catch，失败只 dev-log 不抛。
+ * 返回 dispose 函数，组件卸载时调用。
+ */
+export function attachLinkHandlers(
+  term: Terminal,
+  opts: LinkHandlerOptions = {},
+): () => void {
+  const disposeCallbacks: (() => void)[] = [];
+
+  // ── 1. URL 超链接 ──────────────────────────────────────────────────────────
+  try {
+    // 动态 import 防止 tree-shaking 问题，同时保持与 WebglAddon 一致的加载风格
+    import("@xterm/addon-web-links").then(({ WebLinksAddon }) => {
+      try {
+        const webLinksAddon = new WebLinksAddon(async (_event, url) => {
+          try {
+            const { invoke } = await import("@tauri-apps/api/core");
+            await invoke("open_url", { url });
+          } catch (e) {
+            if (import.meta.env.DEV) console.warn("[linkHandler] open_url failed", e);
+          }
+        });
+        term.loadAddon(webLinksAddon);
+        disposeCallbacks.push(() => {
+          try { webLinksAddon.dispose(); } catch {}
+        });
+      } catch (e) {
+        if (import.meta.env.DEV) console.warn("[linkHandler] WebLinksAddon load failed", e);
+      }
+    }).catch((e) => {
+      if (import.meta.env.DEV) console.warn("[linkHandler] WebLinksAddon import failed", e);
+    });
+  } catch (e) {
+    if (import.meta.env.DEV) console.warn("[linkHandler] WebLinksAddon setup failed", e);
+  }
+
+  // ── 2. 文件路径链接 ────────────────────────────────────────────────────────
+  if (opts.onOpenFile) {
+    // 匹配常见文件路径：以 . / ~ 开头或绝对路径，含扩展名，可选 :行号
+    // 例：./src/App.tsx  /home/user/file.rs  ~/project/main.py:42
+    const FILE_PATH_RE =
+      /(?:^|[\s"'(])([.~/][^\s"'<>*?|]+\.(?:ts|tsx|js|jsx|mjs|cjs|rs|go|py|rb|java|kt|swift|c|cpp|h|hpp|cs|md|mdx|json|toml|yaml|yml|env|sh|bash|zsh|fish|css|scss|sass|less|html|htm|vue|svelte|sql|graphql|proto)(?::(\d+))?)/gm;
+
+    const provider = term.registerLinkProvider({
+      provideLinks(bufferLineY, callback) {
+        try {
+          const line = term.buffer.active.getLine(bufferLineY);
+          if (!line) { callback([]); return; }
+          const text = line.translateToString(true);
+          const links: import("@xterm/xterm").ILink[] = [];
+          let match: RegExpExecArray | null;
+          FILE_PATH_RE.lastIndex = 0;
+          while ((match = FILE_PATH_RE.exec(text)) !== null) {
+            const rawPath = match[1];
+            const lineNum = match[2] ? parseInt(match[2], 10) : undefined;
+            // 计算在行内的字符偏移（match.index + 前导空白/符号长度）
+            const prefixLen = match[0].length - rawPath.length - (match[2] ? match[2].length + 1 : 0);
+            const startX = match.index + prefixLen;
+            const endX = startX + rawPath.length + (lineNum !== undefined ? 1 + match[2]!.length : 0);
+            links.push({
+              range: {
+                start: { x: startX + 1, y: bufferLineY },
+                end: { x: endX, y: bufferLineY },
+              },
+              text: rawPath,
+              activate() {
+                let absPath = rawPath.replace(/:(\d+)$/, "");
+                if (absPath.startsWith("~")) {
+                  // ~ 展开交给后端，前端无法直接获取 home dir
+                  // 直接透传，onOpenFile 调用方可选处理
+                } else if (!absPath.startsWith("/") && opts.projectPath) {
+                  absPath = `${opts.projectPath}/${absPath}`;
+                }
+                opts.onOpenFile!(absPath, lineNum);
+              },
+            });
+          }
+          callback(links);
+        } catch {
+          callback([]);
+        }
+      },
+    });
+    disposeCallbacks.push(() => {
+      try { provider.dispose(); } catch {}
+    });
+  }
+
+  return () => {
+    for (const fn of disposeCallbacks) fn();
+  };
+}
