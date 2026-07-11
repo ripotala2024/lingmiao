@@ -68,17 +68,38 @@ fn wait_port(port: u16, attempts: u32) -> bool {
     false
 }
 
-/// 用最新版 cli 执行 stop→start，返回端口是否就绪。阻塞，须在 spawn_blocking 内调用。
+/// 停旧 worker，再直接 spawn worker-service.cjs --daemon 拉起最新版，返回端口是否就绪。
+/// 阻塞，须在 spawn_blocking 内调用。
+///
+/// 为什么不用 `worker-cli.js start`：aib 打包的 cli 里 `start` 把 workerScript 路径
+/// 写死为官版 `~/.claude/plugins/marketplaces/thedotmack/plugin/scripts/`，aib 环境下
+/// 该目录不存在 → start 立即失败。故绕过 cli，直接跑同目录下的 worker-service.cjs
+/// （这正是 worker 实际运行的进程形态）。`stop` 子命令无此问题，仍复用它停进程。
 fn stop_start_worker() -> Result<bool, String> {
     let cli = locate_claude_mem_cli()?;
-    let runner = if which_ok("bun") { "bun" } else { "node" };
-    // 先 stop 再 start，避免 restart 超时（照搬插件 claudeMemService.restartWorker）
-    let _ = run_shell_wait(&format!("{runner} \"{}\" stop", cli.display()), 10);
-    let start = run_shell_wait(&format!("{runner} \"{}\" start", cli.display()), 30);
-    if !start {
-        return Ok(false);
+    let svc = cli.with_file_name("worker-service.cjs");
+    if !svc.exists() {
+        return Err(format!("未找到记忆服务 worker-service.cjs: {}", svc.display()));
     }
+    let runner = if which_ok("bun") { "bun" } else { "node" };
+    // 先 stop 停掉旧进程（cli 的 stop 子命令可用）
+    let _ = run_shell_wait(&format!("{runner} \"{}\" stop", cli.display()), 10);
+    // 直接后台 spawn daemon（不等其退出），随后轮询端口确认就绪
+    spawn_worker_daemon(runner, &svc)?;
     Ok(wait_port(claude_mem_port(), 20))
+}
+
+/// 后台启动 worker-service.cjs --daemon，进程与父进程解耦（不等待、不继承 stdio）。
+fn spawn_worker_daemon(runner: &str, svc: &std::path::Path) -> Result<(), String> {
+    let mut cmd = Command::new(runner);
+    crate::subprocess::configure_background_command(&mut cmd);
+    cmd.arg(svc)
+        .arg("--daemon")
+        .env("PATH", crate::app_settings::get_login_shell_path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// 组装当前状态快照（运行态 + 版本信息），复用于各命令返回。
