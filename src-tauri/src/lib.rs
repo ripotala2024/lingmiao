@@ -463,6 +463,8 @@ pub fn run() {
             lingmiao_apply::apply_lingmiao_claude_config_auto,
             lingmiao_apply::apply_lingmiao_codex_config,
             dev_tools::ensure_claude_mem_running,
+            dev_tools::restart_claude_mem,
+            dev_tools::claude_mem_status,
             global_rules::sync_project_gitignore,
         ])
         .build(tauri::generate_context!())

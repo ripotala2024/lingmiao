@@ -751,9 +751,15 @@ pub async fn lingmiao_plugin_refresh(plugin: String, hard: bool) -> Result<CmdRe
             }
             upd
         };
+        let mut stdout = mask_token(&r.stdout, &token);
+        // 更新 aib 后，记忆服务(claude-mem)随 aib 自带，需重启指向最新版本，否则旧 worker 常驻会赖着不切
+        if r.ok && p == "aib" {
+            let restart = crate::dev_tools::restart_worker_blocking();
+            stdout.push_str(&format!("\n[claude-mem] {restart}"));
+        }
         CmdResult {
             ok: r.ok,
-            stdout: mask_token(&r.stdout, &token),
+            stdout,
             stderr: mask_token(&r.stderr, &token),
         }
     })

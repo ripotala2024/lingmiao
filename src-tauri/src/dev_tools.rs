@@ -44,11 +44,18 @@ fn port_in_use(port: u16) -> bool {
 use std::process::{Command, Stdio};
 
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ServiceStatus {
     pub running: bool,
     pub port: u16,
     pub url: String,
     pub message: String,
+    /// 当前监听端口的 worker 进程指向的 aib 版本（无法探测时为 None）
+    pub version: Option<String>,
+    /// 缓存里可用的最新 aib 版本（无 aib 缓存时为 None）
+    pub latest_version: Option<String>,
+    /// 运行版本落后于缓存最新版（版本任一未知时为 false）
+    pub stale: bool,
 }
 
 fn wait_port(port: u16, attempts: u32) -> bool {
@@ -61,47 +68,200 @@ fn wait_port(port: u16, attempts: u32) -> bool {
     false
 }
 
+/// 用最新版 cli 执行 stop→start，返回端口是否就绪。阻塞，须在 spawn_blocking 内调用。
+fn stop_start_worker() -> Result<bool, String> {
+    let cli = locate_claude_mem_cli()?;
+    let runner = if which_ok("bun") { "bun" } else { "node" };
+    // 先 stop 再 start，避免 restart 超时（照搬插件 claudeMemService.restartWorker）
+    let _ = run_shell_wait(&format!("{runner} \"{}\" stop", cli.display()), 10);
+    let start = run_shell_wait(&format!("{runner} \"{}\" start", cli.display()), 30);
+    if !start {
+        return Ok(false);
+    }
+    Ok(wait_port(claude_mem_port(), 20))
+}
+
+/// 组装当前状态快照（运行态 + 版本信息），复用于各命令返回。
+fn build_status(running: bool, message: String) -> ServiceStatus {
+    let port = claude_mem_port();
+    let version = if running { worker_running_version() } else { None };
+    let latest = latest_cache_version();
+    let stale = is_stale(version.as_deref(), latest.as_deref());
+    ServiceStatus {
+        running,
+        port,
+        url: format!("http://127.0.0.1:{port}"),
+        message,
+        version,
+        latest_version: latest,
+        stale,
+    }
+}
+
 #[tauri::command]
 pub async fn ensure_claude_mem_running() -> Result<ServiceStatus, String> {
     tokio::task::spawn_blocking(|| {
         let port = claude_mem_port();
-        let url = format!("http://127.0.0.1:{port}");
         if port_in_use(port) {
-            return Ok(ServiceStatus {
-                running: true,
-                port,
-                url,
-                message: "已在运行".into(),
-            });
+            // 端口占用不等于版本正确：校验运行版本，落后则强制重启到最新版
+            let running_ver = worker_running_version();
+            let latest_ver = latest_cache_version();
+            if is_stale(running_ver.as_deref(), latest_ver.as_deref()) {
+                let ok = stop_start_worker()?;
+                let msg = if ok {
+                    format!(
+                        "已从旧版 {} 重启到最新版 {}",
+                        running_ver.as_deref().unwrap_or("?"),
+                        latest_ver.as_deref().unwrap_or("?")
+                    )
+                } else {
+                    "版本落后，重启到最新版失败".into()
+                };
+                return Ok(build_status(ok || port_in_use(port), msg));
+            }
+            return Ok(build_status(true, "已在运行".into()));
         }
-        // 定位 aib 自带 claude-mem 的 worker-cli.js，用 bun(优先)/node 跑 stop+start
-        let cli = locate_claude_mem_cli()?;
-        let runner = if which_ok("bun") { "bun" } else { "node" };
-        // 先 stop 再 start，避免 restart 超时（照搬插件 claudeMemService.restartWorker）
-        let _ = run_shell_wait(&format!("{runner} \"{}\" stop", cli.display()), 10);
-        let start = run_shell_wait(&format!("{runner} \"{}\" start", cli.display()), 30);
-        if !start {
-            return Ok(ServiceStatus {
-                running: false,
-                port,
-                url,
-                message: "worker 启动失败".into(),
-            });
-        }
-        let running = wait_port(port, 20);
-        Ok(ServiceStatus {
-            running,
-            port,
-            url,
-            message: if running {
-                "启动成功".into()
-            } else {
-                "启动超时，请检查".into()
-            },
-        })
+        // 未运行：直接 stop+start 拉起最新版
+        let ok = stop_start_worker()?;
+        let msg = if ok {
+            "启动成功".into()
+        } else {
+            "启动超时，请检查".into()
+        };
+        Ok(build_status(ok, msg))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// 手动重启：无条件 stop→start 到最新缓存版本（记忆管理页"重启服务"按钮）。
+#[tauri::command]
+pub async fn restart_claude_mem() -> Result<ServiceStatus, String> {
+    tokio::task::spawn_blocking(|| {
+        let ok = stop_start_worker()?;
+        let msg = if ok {
+            "重启成功".into()
+        } else {
+            "重启失败或启动超时，请检查".into()
+        };
+        Ok(build_status(ok, msg))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 只读状态：查端口 + 版本，不触发启动（供页面显示当前版本 / 是否落后）。
+#[tauri::command]
+pub async fn claude_mem_status() -> Result<ServiceStatus, String> {
+    tokio::task::spawn_blocking(|| {
+        let running = port_in_use(claude_mem_port());
+        let msg = if running { "运行中".into() } else { "未运行".into() };
+        Ok::<ServiceStatus, String>(build_status(running, msg))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 供其它模块（如设置页更新 aib 后）联动调用的重启入口。返回人类可读结果串。
+pub fn restart_worker_blocking() -> String {
+    match stop_start_worker() {
+        Ok(true) => {
+            let ver = worker_running_version();
+            format!("记忆服务已重启到 {}", ver.as_deref().unwrap_or("最新版"))
+        }
+        Ok(false) => "记忆服务重启失败或启动超时".into(),
+        Err(e) => format!("记忆服务重启出错: {e}"),
+    }
+}
+
+/// 语义化版本排序键：把 "2.4.35" 解析成 [2,4,35] 供数值比较。
+/// 非数字段按 0 处理，保证 2.4.9 < 2.4.35（字典序会反过来，是历史 bug）。
+fn version_key(name: &str) -> Vec<u64> {
+    name.split('.')
+        .map(|seg| seg.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+/// 在给定 aib 缓存根目录下取最新版本目录名（语义化版本最大者）。无版本目录时返回 None。
+fn latest_version_in(aib_cache_root: &std::path::Path) -> Option<String> {
+    std::fs::read_dir(aib_cache_root)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().to_str().map(|s| s.to_string()))
+        .max_by(|a, b| version_key(a).cmp(&version_key(b)))
+}
+
+/// 缓存里 aib 的最新版本号（用于与运行中 worker 版本比对）。
+fn latest_cache_version() -> Option<String> {
+    latest_version_in(&aib_cache_root_path()?)
+}
+
+/// aib 缓存根目录 ~/.claude/plugins/cache/lingmiaoai/aib。
+fn aib_cache_root_path() -> Option<std::path::PathBuf> {
+    crate::platform::home_dir().map(|h| {
+        h.join(".claude")
+            .join("plugins")
+            .join("cache")
+            .join("lingmiaoai")
+            .join("aib")
+    })
+}
+
+/// 从 ~/.claude-mem/worker.pid 读取 worker 进程 pid。
+fn worker_pid() -> Option<u32> {
+    let home = crate::platform::home_dir()?;
+    let raw = std::fs::read_to_string(home.join(".claude-mem").join("worker.pid")).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    v.get("pid").and_then(|p| p.as_u64()).map(|n| n as u32)
+}
+
+/// 探测当前监听端口的 worker 进程指向的 aib 版本。
+/// 走 worker.pid → `ps` 反查命令行 → 正则提取 `aib/<version>` 段。
+/// 无 pid / 进程已死 / 非 aib 缓存路径时返回 None。
+fn worker_running_version() -> Option<String> {
+    let pid = worker_pid()?;
+    // 非 windows 用 ps 读命令行；windows 侧 claude-mem 场景暂不支持版本探测
+    if cfg!(windows) {
+        return None;
+    }
+    let out = Command::new("ps")
+        .arg("-o")
+        .arg("command=")
+        .arg("-p")
+        .arg(pid.to_string())
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let cmdline = String::from_utf8_lossy(&out.stdout);
+    extract_aib_version(&cmdline)
+}
+
+/// 从进程命令行里提取 `.../lingmiaoai/aib/<version>/...` 的版本段。
+fn extract_aib_version(cmdline: &str) -> Option<String> {
+    let marker = "lingmiaoai/aib/";
+    let idx = cmdline.find(marker)? + marker.len();
+    let rest = &cmdline[idx..];
+    let ver: String = rest
+        .chars()
+        .take_while(|c| *c != '/' && !c.is_whitespace())
+        .collect();
+    if ver.is_empty() {
+        None
+    } else {
+        Some(ver)
+    }
+}
+
+/// 运行版本落后于缓存最新版判定：两者都已知且不相等才算 stale。
+fn is_stale(running: Option<&str>, latest: Option<&str>) -> bool {
+    match (running, latest) {
+        (Some(r), Some(l)) => r != l,
+        _ => false,
+    }
 }
 
 /// 在给定 aib 缓存根目录下定位最新版本的 worker-cli.js。
@@ -110,14 +270,18 @@ fn locate_worker_cli_in(aib_cache_root: &std::path::Path) -> Result<std::path::P
     if !aib_cache_root.exists() {
         return Err("未检测到 aib 插件，记忆服务随 aib 自带，请确认 aib 已安装".into());
     }
-    let mut versions: Vec<_> = std::fs::read_dir(aib_cache_root)
+    // 语义化版本最大者 = 最新版本（字典序会误判 2.4.9 > 2.4.35，故按数值段比较）
+    let latest = std::fs::read_dir(aib_cache_root)
         .map_err(|e| e.to_string())?
         .filter_map(|e| e.ok())
         .filter(|e| e.path().is_dir())
         .map(|e| e.path())
-        .collect();
-    versions.sort(); // 字典序末位 = 最新版本（与原 thedotmack 逻辑一致）
-    let latest = versions.last().ok_or("aib 缓存无版本目录")?;
+        .max_by(|a, b| {
+            let ka = a.file_name().and_then(|n| n.to_str()).map(version_key).unwrap_or_default();
+            let kb = b.file_name().and_then(|n| n.to_str()).map(version_key).unwrap_or_default();
+            ka.cmp(&kb)
+        })
+        .ok_or("aib 缓存无版本目录")?;
     let cli = latest
         .join("mcp")
         .join("claude-mem")
@@ -212,7 +376,7 @@ mod tests {
         fs::write(v2417.join("worker-cli.js"), "// old").unwrap();
         fs::write(v2418.join("worker-cli.js"), "// new").unwrap();
 
-        // 取字典序末位（最新版本 2.4.18）
+        // 取语义化最大版本（2.4.18）
         let cli = locate_worker_cli_in(&root).unwrap();
         assert_eq!(cli, v2418.join("worker-cli.js"));
         let _ = fs::remove_dir_all(&root);
@@ -223,5 +387,42 @@ mod tests {
         let nope = std::env::temp_dir().join("lingmiao_no_aib_xyz_987");
         let _ = std::fs::remove_dir_all(&nope);
         assert!(locate_worker_cli_in(&nope).is_err());
+    }
+
+    #[test]
+    fn test_extract_aib_version() {
+        // 真实进程命令行形态
+        let line = "/Users/x/.bun/bin/bun /Users/x/.claude/plugins/cache/lingmiaoai/aib/2.4.29/mcp/claude-mem/scripts/worker-service.cjs --daemon";
+        assert_eq!(extract_aib_version(line).as_deref(), Some("2.4.29"));
+        // 末尾无斜杠（路径截断）也能取到
+        let line2 = "node /a/lingmiaoai/aib/2.4.35";
+        assert_eq!(extract_aib_version(line2).as_deref(), Some("2.4.35"));
+        // 不含 marker → None
+        assert_eq!(extract_aib_version("node /some/other/path"), None);
+    }
+
+    #[test]
+    fn test_is_stale() {
+        // 版本不同 → 落后
+        assert!(is_stale(Some("2.4.29"), Some("2.4.35")));
+        // 版本相同 → 不落后
+        assert!(!is_stale(Some("2.4.35"), Some("2.4.35")));
+        // 任一未知 → 不判定为落后（避免误重启）
+        assert!(!is_stale(None, Some("2.4.35")));
+        assert!(!is_stale(Some("2.4.35"), None));
+        assert!(!is_stale(None, None));
+    }
+
+    #[test]
+    fn test_latest_version_in() {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("lingmiao_latest_ver_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("2.4.9")).unwrap();
+        fs::create_dir_all(root.join("2.4.35")).unwrap();
+        fs::create_dir_all(root.join("2.4.29")).unwrap();
+        // 语义化最大：2.4.35 > 2.4.29 > 2.4.9（修复字典序误判 2.4.9 最大的历史 bug）
+        assert_eq!(latest_version_in(&root).as_deref(), Some("2.4.35"));
+        let _ = fs::remove_dir_all(&root);
     }
 }
