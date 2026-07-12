@@ -347,6 +347,16 @@ fn first_timestamp_raw(content: &str) -> Option<String> {
 /// - 文件变小，或无缓存 → 全量重新解析一次并重建缓存。
 ///
 /// 任一步 I/O 失败 → 返回 `SessionMetrics::default()`（与全量版本行为一致）。
+///
+/// 并发/锁：`METRICS_CACHE` 只在"取出上次状态"和"写回新状态"两处短暂加锁，
+/// 中间的文件 I/O 与逐行 parse 全部在无锁状态下进行——避免单个大 session 的
+/// 解析把其他 session 的并发查询（RunningView 同时轮询多个运行中任务）串行化。
+/// last-write-wins：不重新校验写回时缓存是否被并发覆盖，与旧实现语义一致。
+///
+/// 半行边界：读到的增量段可能恰好截在一行 JSON 写入中途（agent 分多次写）。
+/// 只消费到最后一个完整换行符为止，未完成的半行留给下一次读取，
+/// 避免半行的前后两段分别落入两次读取、两次都因非法 JSON 被静默丢弃、
+/// 该行数据（tool_use/usage）永久丢失。
 pub(crate) fn parse_session_metrics_cached(path: &std::path::Path) -> SessionMetrics {
     use std::io::{Read, Seek, SeekFrom};
 
@@ -354,8 +364,11 @@ pub(crate) fn parse_session_metrics_cached(path: &std::path::Path) -> SessionMet
     let Ok(meta) = std::fs::metadata(path) else { return SessionMetrics::default() };
     let cur_size = meta.len();
 
-    let mut cache = METRICS_CACHE.lock();
-    let prev = cache.get(&path_str).cloned();
+    // 短锁：只取出上次状态的 clone，立即释放锁；后面的 I/O 全部在无锁状态下进行。
+    let prev = {
+        let cache = METRICS_CACHE.lock();
+        cache.get(&path_str).cloned()
+    };
 
     // 判定：未变 / 增量 / 重写(全量)
     let (mut entry, start_offset, mut full_reparse) = match &prev {
@@ -402,28 +415,34 @@ pub(crate) fn parse_session_metrics_cached(path: &std::path::Path) -> SessionMet
         }
     }
 
-    let Some(mut buf) = read_segment(if full_reparse { 0 } else { start_offset }) else {
+    // full_reparse 时统一从 offset 0 读整文件，无需再读第二次。
+    let read_base_offset = if full_reparse { 0 } else { start_offset };
+    let Some(buf) = read_segment(read_base_offset) else {
         return SessionMetrics::default();
     };
 
     if full_reparse {
-        // 确保全量分支读的是整文件（若上面因重写检测才切换为 full_reparse，
-        // start_offset 可能非 0，需要重新从头读），并重建 entry。
-        match read_segment(0) {
-            Some(whole) => buf = whole,
-            None => return SessionMetrics::default(),
-        }
         entry = MetricsCacheEntry::default();
         entry.is_codex = is_codex_session(&buf);
         entry.first_ts_raw = first_timestamp_raw(&buf);
     }
 
-    accumulate_into(&mut entry, &buf);
+    // 只消费到最后一个完整换行符为止（含该换行符），未完成的半行留给下次读取。
+    // 没有任何完整换行符时（整段都是半行）本次不消费任何字节。
+    let consumed_len = buf.rfind('\n').map(|idx| idx + 1).unwrap_or(0);
+    let complete_part = &buf[..consumed_len];
+
+    accumulate_into(&mut entry, complete_part);
 
     entry.last_size = cur_size;
-    entry.last_offset = cur_size; // 已消费到文件末尾
+    entry.last_offset = read_base_offset + consumed_len as u64; // 已消费到的完整行边界
     let metrics = build_metrics(&entry, cur_size);
-    cache.insert(path_str, entry);
+
+    // 短锁：写回新状态。
+    {
+        let mut cache = METRICS_CACHE.lock();
+        cache.insert(path_str, entry);
+    }
     metrics
 }
 
@@ -456,6 +475,60 @@ mod incremental_tests {
         let m2 = parse_session_metrics_cached(f.path());
         assert_eq!(m2.tool_calls, 2, "增量追加应在旧值上累加 tool_calls");
         assert_eq!(m2.total_tokens, 100 + 10 + 200 + 20);
+    }
+
+    /// 半行截断：读取时恰好撞上一行 JSON 写入中途（无结尾换行符），
+    /// 该行不应被误计入（半行不是合法 JSON），也不应在补全后丢失或重复计入。
+    #[test]
+    fn incremental_partial_line_not_lost_or_duplicated() {
+        let mut f = NamedTempFile::new().unwrap();
+        writeln!(f, "{}", claude_assistant_line("2026-07-12T10:00:00.000Z", 100, 10, false)).unwrap();
+        writeln!(f, "{}", claude_assistant_line("2026-07-12T10:00:01.000Z", 50, 5, false)).unwrap();
+
+        // 第三行只写一半，且不带结尾换行——模拟读取撞上写入中途。
+        let full_third_line = claude_assistant_line("2026-07-12T10:00:02.000Z", 300, 30, true);
+        let half_len = full_third_line.len() / 2;
+        write!(f, "{}", &full_third_line[..half_len]).unwrap();
+        f.flush().unwrap();
+
+        let m1 = parse_session_metrics_cached(f.path());
+        assert_eq!(m1.tool_calls, 0, "半行不应被误计入 tool_calls");
+        assert_eq!(m1.total_tokens, 100 + 10 + 50 + 5, "半行的 token 不应被计入");
+
+        // 补全该半行并追加换行符，模拟 agent 完成本次写入。
+        write!(f, "{}", &full_third_line[half_len..]).unwrap();
+        writeln!(f).unwrap();
+        f.flush().unwrap();
+
+        let m2 = parse_session_metrics_cached(f.path());
+        assert_eq!(m2.tool_calls, 1, "补全后该行应被精确统计一次");
+        assert_eq!(
+            m2.total_tokens,
+            100 + 10 + 50 + 5 + 300 + 30,
+            "补全后 token 应恰好累加一次，不丢不重"
+        );
+    }
+
+    /// 增量读跨两次追加：验证第二次追加后不会重复计入第一次已统计过的行。
+    #[test]
+    fn incremental_append_does_not_duplicate_prior_lines() {
+        let mut f = NamedTempFile::new().unwrap();
+        writeln!(f, "{}", claude_assistant_line("2026-07-12T11:00:00.000Z", 100, 10, true)).unwrap();
+        writeln!(f, "{}", claude_assistant_line("2026-07-12T11:00:01.000Z", 200, 20, true)).unwrap();
+
+        let m1 = parse_session_metrics_cached(f.path());
+        assert_eq!(m1.tool_calls, 2);
+        assert_eq!(m1.total_tokens, 100 + 10 + 200 + 20);
+
+        // 追加第三行
+        writeln!(f, "{}", claude_assistant_line("2026-07-12T11:00:02.000Z", 300, 30, true)).unwrap();
+        let m2 = parse_session_metrics_cached(f.path());
+        assert_eq!(m2.tool_calls, 3, "追加第三行后应累加为 3，不重复计入前两行");
+        assert_eq!(
+            m2.total_tokens,
+            100 + 10 + 200 + 20 + 300 + 30,
+            "前两行不应被重复计入总 token"
+        );
     }
 }
 
