@@ -335,13 +335,14 @@ export function SessionView({ sessionPath }: { sessionPath: string }) {
   const [hasMore, setHasMore] = useState(false);
   const loadedCountRef = useRef(0);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // 记录“当前归属”的 sessionPath：sessionPath 快速切换时，旧会话的 in-flight
-  // 请求回调用它校验归属，避免用旧数据污染新会话的 state。
-  const currentSessionRef = useRef(sessionPath);
+  // 单调递增的加载世代号：每次首屏 effect 运行都会 +1 并被本次 effect 的所有回调
+  // （.then/.catch/rAF）捕获比对。generation 天然覆盖字符串比较的语义,且不受
+  // "A→B→A 快速回切导致 sessionPath 值碰撞"影响——回切到 A 时 effect 重跑,gen
+  // 已递增到新值,第一次 A 期间发出的旧回调（无论 loadMore 还是首屏）gen 都不匹配。
+  const loadGenRef = useRef(0);
 
   useEffect(() => {
-    let cancelled = false;
-    currentSessionRef.current = sessionPath;
+    const gen = ++loadGenRef.current;
     setLoading(true);
     setError(null);
     setMessages([]);
@@ -350,32 +351,29 @@ export function SessionView({ sessionPath }: { sessionPath: string }) {
     setLoadingMore(false);
     invoke<SessionPage>("read_session_messages", { sessionPath, offset: 0, limit: PAGE })
       .then((page) => {
-        if (cancelled) return;
+        if (loadGenRef.current !== gen) return;
         setMessages(page.messages);
         loadedCountRef.current = page.messages.length;
         setHasMore(page.has_more);
         setLoading(false);
         // 滚动到底部（最新消息可见）
         requestAnimationFrame(() => {
-          if (cancelled) return;
+          if (loadGenRef.current !== gen) return;
           const el = scrollRef.current;
           if (el) el.scrollTop = el.scrollHeight;
         });
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (loadGenRef.current !== gen) return;
         setError(String(err));
         setLoading(false);
       });
-    return () => {
-      cancelled = true;
-    };
   }, [sessionPath]);
 
   const loadMore = () => {
     if (loadingMore || !hasMore) return;
-    // 捕获发起请求时刻的归属 session，回调里与 currentSessionRef 比对。
-    const requestSessionPath = sessionPath;
+    // 捕获发起请求时刻的 generation（loadMore 本身不递增 gen，它属于当前世代的一部分）。
+    const gen = loadGenRef.current;
     const el = scrollRef.current;
     const prevHeight = el?.scrollHeight ?? 0;
     setLoadingMore(true);
@@ -385,20 +383,20 @@ export function SessionView({ sessionPath }: { sessionPath: string }) {
       limit: PAGE,
     })
       .then((page) => {
-        if (currentSessionRef.current !== requestSessionPath) return;
+        if (loadGenRef.current !== gen) return;
         // prepend：保留 prev 中已有 message 对象的原引用，仅新对象拼在前面，维持 memo(MessageBlock) 生效
         setMessages((prev) => [...page.messages, ...prev]);
         loadedCountRef.current += page.messages.length;
         setHasMore(page.has_more);
         setLoadingMore(false);
         requestAnimationFrame(() => {
-          if (currentSessionRef.current !== requestSessionPath) return;
+          if (loadGenRef.current !== gen) return;
           const node = scrollRef.current;
           if (node) node.scrollTop = node.scrollHeight - prevHeight;
         });
       })
       .catch(() => {
-        if (currentSessionRef.current !== requestSessionPath) return;
+        if (loadGenRef.current !== gen) return;
         setLoadingMore(false);
       });
   };

@@ -92,4 +92,54 @@ describe("SessionView race guard", () => {
     expect(await screen.findByText("hello from B")).toBeInTheDocument();
     expect(screen.queryByText("stale from A")).toBeNull();
   });
+
+  it("ignores a stale loadMore response after sessionPath switches away and back", async () => {
+    const { rerender, container } = renderSession("/session/a.jsonl");
+
+    // A's initial load resolves with has_more:true so loadMore() is eligible to fire.
+    const aInitial = pending.get("/session/a.jsonl");
+    expect(aInitial?.length).toBe(1);
+    aInitial![0].resolve({
+      messages: [msg("a page1")],
+      total: 2,
+      has_more: true,
+    });
+    expect(await screen.findByText("a page1")).toBeInTheDocument();
+
+    // Trigger loadMore by scrolling the container near the top (scrollTop < 120,
+    // trivially satisfied by jsdom's default scrollTop of 0).
+    const scrollEl = container.querySelector("div[style*='overflow-y']") as HTMLDivElement;
+    scrollEl.dispatchEvent(new Event("scroll", { bubbles: true }));
+
+    // A's loadMore request is now in-flight (2nd deferred for session A).
+    const aEntries = pending.get("/session/a.jsonl");
+    expect(aEntries?.length).toBe(2);
+    const aLoadMore = aEntries![1];
+
+    // Switch to session B before A's stale loadMore response resolves.
+    rerender(
+      <I18nProvider>
+        <SessionView sessionPath="/session/b.jsonl" />
+      </I18nProvider>,
+    );
+    const bEntry = pending.get("/session/b.jsonl");
+    expect(bEntry?.length).toBe(1);
+    bEntry![0].resolve({ messages: [msg("b page1")], total: 1, has_more: false });
+    expect(await screen.findByText("b page1")).toBeInTheDocument();
+
+    // Now resolve A's stale loadMore response after the switch to B.
+    aLoadMore.resolve({
+      messages: [msg("a stale page0")],
+      total: 2,
+      has_more: false,
+    });
+
+    // Wait a real macrotask so the resolved promise's .then() has every chance to run
+    // and re-render (if the guard were absent, this data would show up).
+    await new Promise((r) => setTimeout(r, 20));
+
+    // B's message list must not be polluted by A's stale loadMore data.
+    expect(screen.queryByText("a stale page0")).toBeNull();
+    expect(screen.getByText("b page1")).toBeInTheDocument();
+  });
 });
