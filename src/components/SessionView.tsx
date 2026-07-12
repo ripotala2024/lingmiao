@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type ReactNode } from "react";
+import { useState, useEffect, useRef, memo, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, ChevronRight, Wrench, Copy, Check } from "lucide-react";
 import { marked } from "marked";
@@ -16,6 +16,16 @@ interface SessionContent {
 interface SessionMessage {
   role: "user" | "assistant";
   content: SessionContent[];
+}
+
+// 同一段 markdown 只解析一次：切换会话 / 补拉分页时避免重复 marked() 阻塞主线程。
+const markdownCache = new Map<string, string>();
+function renderMarkdown(text: string): string {
+  const cached = markdownCache.get(text);
+  if (cached !== undefined) return cached;
+  const html = marked(text, { async: false }) as string;
+  markdownCache.set(text, html);
+  return html;
 }
 
 // 折叠态固定高度（约 3 行）与触发折叠的内容高度阈值。
@@ -270,7 +280,7 @@ function UserMessageBubble({ text }: { text: string }) {
   );
 }
 
-function MessageBlock({ message }: { message: SessionMessage }) {
+const MessageBlock = memo(function MessageBlock({ message }: { message: SessionMessage }) {
   const isUser = message.role === "user";
 
   if (isUser) {
@@ -297,7 +307,7 @@ function MessageBlock({ message }: { message: SessionMessage }) {
         <CollapsibleContent key={i} fadeColor="var(--bg-root)">
           <div
             className="session-prose"
-            dangerouslySetInnerHTML={{ __html: marked(t.text ?? "", { async: false }) as string }}
+            dangerouslySetInnerHTML={{ __html: renderMarkdown(t.text ?? "") }}
           />
         </CollapsibleContent>
       ))}
@@ -306,7 +316,7 @@ function MessageBlock({ message }: { message: SessionMessage }) {
       ))}
     </div>
   );
-}
+});
 
 export function SessionView({ sessionPath }: { sessionPath: string }) {
   const { t } = useI18n();
