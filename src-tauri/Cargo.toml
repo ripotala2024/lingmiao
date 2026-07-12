@@ -62,3 +62,6 @@ debug = 0
 [[bin]]
 name = "config_upload"
 path = "src/bin/config_upload.rs"
+
+[dev-dependencies]
+tempfile = "3.27.0"
