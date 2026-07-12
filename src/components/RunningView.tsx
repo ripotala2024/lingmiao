@@ -670,7 +670,11 @@ export function RunningView({
             </div>
           </div>
           {sessionPath ? (
-            <SessionView sessionPath={sessionPath} />
+            visible ? (
+              <SessionView sessionPath={sessionPath} />
+            ) : (
+              <div style={s.interruptedNoSessionPane} />
+            )
           ) : (
             <div style={s.interruptedNoSessionPane}>
               {t(isDetached ? "running.detachedNoSession" : "running.interruptedNoSession")}
@@ -698,8 +702,10 @@ export function RunningView({
             pathSeparator={projectPath.includes("\\") ? "\\" : "/"}
           />
         </div>
-      ) : (
+      ) : visible ? (
         <SessionView sessionPath={sessionPath} />
+      ) : (
+        <div style={s.interruptedNoSessionPane} />
       )}
 
       {/* Status bar when task is done and no session path (terminal fallback) */}
