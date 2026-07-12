@@ -335,32 +335,47 @@ export function SessionView({ sessionPath }: { sessionPath: string }) {
   const [hasMore, setHasMore] = useState(false);
   const loadedCountRef = useRef(0);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // 记录“当前归属”的 sessionPath：sessionPath 快速切换时，旧会话的 in-flight
+  // 请求回调用它校验归属，避免用旧数据污染新会话的 state。
+  const currentSessionRef = useRef(sessionPath);
 
   useEffect(() => {
+    let cancelled = false;
+    currentSessionRef.current = sessionPath;
     setLoading(true);
     setError(null);
     setMessages([]);
     loadedCountRef.current = 0;
+    setHasMore(false);
+    setLoadingMore(false);
     invoke<SessionPage>("read_session_messages", { sessionPath, offset: 0, limit: PAGE })
       .then((page) => {
+        if (cancelled) return;
         setMessages(page.messages);
         loadedCountRef.current = page.messages.length;
         setHasMore(page.has_more);
         setLoading(false);
         // 滚动到底部（最新消息可见）
         requestAnimationFrame(() => {
+          if (cancelled) return;
           const el = scrollRef.current;
           if (el) el.scrollTop = el.scrollHeight;
         });
       })
       .catch((err) => {
+        if (cancelled) return;
         setError(String(err));
         setLoading(false);
       });
+    return () => {
+      cancelled = true;
+    };
   }, [sessionPath]);
 
   const loadMore = () => {
     if (loadingMore || !hasMore) return;
+    // 捕获发起请求时刻的归属 session，回调里与 currentSessionRef 比对。
+    const requestSessionPath = sessionPath;
     const el = scrollRef.current;
     const prevHeight = el?.scrollHeight ?? 0;
     setLoadingMore(true);
@@ -370,17 +385,22 @@ export function SessionView({ sessionPath }: { sessionPath: string }) {
       limit: PAGE,
     })
       .then((page) => {
+        if (currentSessionRef.current !== requestSessionPath) return;
         // prepend：保留 prev 中已有 message 对象的原引用，仅新对象拼在前面，维持 memo(MessageBlock) 生效
         setMessages((prev) => [...page.messages, ...prev]);
         loadedCountRef.current += page.messages.length;
         setHasMore(page.has_more);
         setLoadingMore(false);
         requestAnimationFrame(() => {
+          if (currentSessionRef.current !== requestSessionPath) return;
           const node = scrollRef.current;
           if (node) node.scrollTop = node.scrollHeight - prevHeight;
         });
       })
-      .catch(() => setLoadingMore(false));
+      .catch(() => {
+        if (currentSessionRef.current !== requestSessionPath) return;
+        setLoadingMore(false);
+      });
   };
 
   const handleScroll = () => {
