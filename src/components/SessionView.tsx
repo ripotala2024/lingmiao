@@ -18,6 +18,14 @@ interface SessionMessage {
   content: SessionContent[];
 }
 
+interface SessionPage {
+  messages: SessionMessage[];
+  total: number;
+  has_more: boolean;
+}
+const PAGE = 50;
+const TOP_THRESHOLD = 120;
+
 // 同一段 markdown 只解析一次：切换会话 / 补拉分页时避免重复 marked() 阻塞主线程。
 const markdownCache = new Map<string, string>();
 function renderMarkdown(text: string): string {
@@ -322,16 +330,28 @@ export function SessionView({ sessionPath }: { sessionPath: string }) {
   const { t } = useI18n();
   const [messages, setMessages] = useState<SessionMessage[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const loadedCountRef = useRef(0);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setLoading(true);
     setError(null);
-    invoke<SessionMessage[]>("read_session_messages", { sessionPath })
-      .then((msgs) => {
-        setMessages(msgs);
+    setMessages([]);
+    loadedCountRef.current = 0;
+    invoke<SessionPage>("read_session_messages", { sessionPath, offset: 0, limit: PAGE })
+      .then((page) => {
+        setMessages(page.messages);
+        loadedCountRef.current = page.messages.length;
+        setHasMore(page.has_more);
         setLoading(false);
+        // 滚动到底部（最新消息可见）
+        requestAnimationFrame(() => {
+          const el = scrollRef.current;
+          if (el) el.scrollTop = el.scrollHeight;
+        });
       })
       .catch((err) => {
         setError(String(err));
@@ -339,9 +359,39 @@ export function SessionView({ sessionPath }: { sessionPath: string }) {
       });
   }, [sessionPath]);
 
+  const loadMore = () => {
+    if (loadingMore || !hasMore) return;
+    const el = scrollRef.current;
+    const prevHeight = el?.scrollHeight ?? 0;
+    setLoadingMore(true);
+    invoke<SessionPage>("read_session_messages", {
+      sessionPath,
+      offset: loadedCountRef.current,
+      limit: PAGE,
+    })
+      .then((page) => {
+        // prepend：保留 prev 中已有 message 对象的原引用，仅新对象拼在前面，维持 memo(MessageBlock) 生效
+        setMessages((prev) => [...page.messages, ...prev]);
+        loadedCountRef.current += page.messages.length;
+        setHasMore(page.has_more);
+        setLoadingMore(false);
+        requestAnimationFrame(() => {
+          const node = scrollRef.current;
+          if (node) node.scrollTop = node.scrollHeight - prevHeight;
+        });
+      })
+      .catch(() => setLoadingMore(false));
+  };
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (el && el.scrollTop < TOP_THRESHOLD) loadMore();
+  };
+
   return (
     <div
       ref={scrollRef}
+      onScroll={handleScroll}
       style={{
         flex: 1,
         overflowY: "auto",
