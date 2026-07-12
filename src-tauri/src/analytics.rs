@@ -530,6 +530,34 @@ mod incremental_tests {
             "前两行不应被重复计入总 token"
         );
     }
+
+    /// 文件变小（模拟 compact 重写）：应触发全量重解析，计数从零重建，不沿用旧的累加值。
+    #[test]
+    fn shrink_triggers_full_reparse() {
+        let mut f = NamedTempFile::new().unwrap();
+        writeln!(f, "{}", claude_assistant_line("2026-07-12T10:00:00.000Z", 100, 10, true)).unwrap();
+        writeln!(f, "{}", claude_assistant_line("2026-07-12T10:00:05.000Z", 200, 20, true)).unwrap();
+        let m1 = parse_session_metrics_cached(f.path());
+        assert_eq!(m1.tool_calls, 2);
+
+        // 模拟 compact：截断为更短内容（单行、新首行时间戳）
+        let p = f.path().to_path_buf();
+        std::fs::write(&p, format!("{}\n", claude_assistant_line("2026-07-12T11:00:00.000Z", 50, 5, false))).unwrap();
+        let m2 = parse_session_metrics_cached(&p);
+        assert_eq!(m2.tool_calls, 0, "重写后应重置计数，不能沿用旧的累加值");
+        assert_eq!(m2.total_tokens, 55);
+    }
+
+    /// 文件大小未变：应直接返回缓存折算结果，两次读取结果一致。
+    #[test]
+    fn unchanged_size_returns_cache_without_reparse() {
+        let mut f = NamedTempFile::new().unwrap();
+        writeln!(f, "{}", claude_assistant_line("2026-07-12T10:00:00.000Z", 100, 10, false)).unwrap();
+        let m1 = parse_session_metrics_cached(f.path());
+        let m2 = parse_session_metrics_cached(f.path());
+        assert_eq!(m1.total_tokens, m2.total_tokens);
+        assert_eq!(m1.tool_calls, m2.tool_calls);
+    }
 }
 
 #[tauri::command]
