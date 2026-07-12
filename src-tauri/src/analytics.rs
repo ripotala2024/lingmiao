@@ -548,15 +548,44 @@ mod incremental_tests {
         assert_eq!(m2.total_tokens, 55);
     }
 
-    /// 文件大小未变：应直接返回缓存折算结果，两次读取结果一致。
+    /// 文件大小未变：应直接返回缓存折算结果，且**不重读文件内容**。
+    ///
+    /// 手法：先写入内容 A（token=100+10=110），记录 m1；再用与 A **字节长度
+    /// 严格相等但数值不同**的内容 B（100→200、10→20 均为等位数替换，整行字节数
+    /// 不变）覆盖同一文件——只改数字不改行长，制造"size 不变、内容已变"的场景。
+    /// `parse_session_metrics_cached` 的 cache-hit 判定只比较 `last_size ==
+    /// cur_size`（无 mtime 校验，已读代码确认），所以覆盖后 size 仍等于缓存记录
+    /// 的 last_size，第二次调用应命中 cache-hit 分支直接返回旧 entry 折算值
+    /// （110），而不会读到 B 的新内容（220）。
+    ///
+    /// 反证：若把该分支（`Some(e) if e.last_size == cur_size => return
+    /// build_metrics(e, cur_size)`）整个删掉改成总是重解析，本测试会因为读到
+    /// B 的新内容返回 220 而失败，从而真正验证到"零读盘"这个语义，而不是像
+    /// 原版那样读同一份未变内容两次、无论走不走缓存都会得到相同结果的退化断言。
     #[test]
     fn unchanged_size_returns_cache_without_reparse() {
         let mut f = NamedTempFile::new().unwrap();
-        writeln!(f, "{}", claude_assistant_line("2026-07-12T10:00:00.000Z", 100, 10, false)).unwrap();
+        let content_a = claude_assistant_line("2026-07-12T10:00:00.000Z", 100, 10, false);
+        writeln!(f, "{}", content_a).unwrap();
         let m1 = parse_session_metrics_cached(f.path());
+        assert_eq!(m1.total_tokens, 110, "初始内容 token 应为 100+10=110");
+
+        let content_b = claude_assistant_line("2026-07-12T10:00:00.000Z", 200, 20, false);
+        assert_eq!(
+            content_a.len(),
+            content_b.len(),
+            "覆盖内容必须与原内容严格等长，否则会落入 grow/shrink 分支而非 cache-hit 分支"
+        );
+        // 用 std::fs::write 整体覆盖（等价于 writeln! 的"内容+换行"字节布局），
+        // 保证覆盖前后文件总字节数严格相等，只让内容变化、size 不变。
+        std::fs::write(f.path(), format!("{}\n", content_b)).unwrap();
+
         let m2 = parse_session_metrics_cached(f.path());
-        assert_eq!(m1.total_tokens, m2.total_tokens);
-        assert_eq!(m1.tool_calls, m2.tool_calls);
+        assert_eq!(
+            m2.total_tokens, 110,
+            "size 未变应命中缓存分支直接返回旧值 110，而不是重新解析出新内容的 220"
+        );
+        assert_eq!(m2.tool_calls, m1.tool_calls);
     }
 }
 
