@@ -673,13 +673,13 @@ fn process_claude_session_line(
 
 // ── Session messages (for conversation view) ──────────────────────────────────
 
-#[derive(serde::Serialize, Clone)]
+#[derive(serde::Serialize, Clone, Debug)]
 pub(crate) struct SessionMessage {
     role: String,
     content: Vec<SessionContent>,
 }
 
-#[derive(serde::Serialize, Clone)]
+#[derive(serde::Serialize, Clone, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum SessionContent {
     Text {
@@ -695,15 +695,50 @@ pub(crate) enum SessionContent {
     },
 }
 
+#[derive(serde::Serialize, Debug)]
+pub struct SessionPage {
+    pub messages: Vec<SessionMessage>,
+    pub total: usize,
+    pub has_more: bool,
+}
+
 #[tauri::command]
-pub async fn read_session_messages(session_path: String) -> Result<Vec<SessionMessage>, String> {
-    let content = std::fs::read_to_string(&session_path).map_err(|e| e.to_string())?;
-    let lines: Vec<&str> = content.lines().filter(|l| !l.trim().is_empty()).collect();
-    if is_codex_format(&lines) {
-        Ok(parse_codex_session(&lines))
-    } else {
-        Ok(parse_claude_session(&lines))
-    }
+pub async fn read_session_messages(
+    session_path: String,
+    offset: usize,
+    limit: usize,
+) -> Result<SessionPage, String> {
+    // 会话文件可能已被外部 agent（如 Claude Code 默认 30 天）清理，
+    // 此时返回哨兵串让前端展示友好提示，而非裸 `os error 2`。
+    // 全部文件 I/O + parse 都在阻塞线程池执行，避免占用 tokio 异步 runtime。
+    tokio::task::spawn_blocking(move || {
+        let content = std::fs::read_to_string(&session_path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                "SESSION_FILE_MISSING".to_string()
+            } else {
+                e.to_string()
+            }
+        })?;
+        let lines: Vec<&str> = content.lines().filter(|l| !l.trim().is_empty()).collect();
+        let all = if is_codex_format(&lines) {
+            parse_codex_session(&lines)
+        } else {
+            parse_claude_session(&lines)
+        };
+        // offset 从文件末尾往前计：offset=0 取最后一页。
+        let total = all.len();
+        let end = total.saturating_sub(offset);
+        let start = end.saturating_sub(limit);
+        let messages = all.get(start..end).unwrap_or(&[]).to_vec();
+        let has_more = start > 0;
+        Ok(SessionPage {
+            messages,
+            total,
+            has_more,
+        })
+    })
+    .await
+    .map_err(|e| format!("read_session_messages join error: {}", e))?
 }
 
 fn is_codex_format(lines: &[&str]) -> bool {
@@ -2592,5 +2627,73 @@ mod happy_log_tests {
         let content = r#"[1] [hookServer] Received session hook: {"session_id":"x","transcript_path":"/p/x.jsonl","cwd":"/other","hook_event_name":"SessionStart","source":"startup"}"#;
         let parse = parse_happy_log_content(content, "/cwd");
         assert!(parse.hooks.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod pagination_tests {
+    use super::*;
+    use std::io::Write;
+    use tempfile::NamedTempFile;
+
+    fn write_claude_msgs(n: usize) -> NamedTempFile {
+        let mut f = NamedTempFile::new().unwrap();
+        for i in 0..n {
+            writeln!(f, r#"{{"type":"user","message":{{"content":"m{i}"}}}}"#).unwrap();
+        }
+        f
+    }
+
+    /// 取消息里的第一段 Text 内容，用于断言分页方向。
+    fn first_text(msg: &SessionMessage) -> &str {
+        match msg.content.first() {
+            Some(SessionContent::Text { text }) => text.as_str(),
+            _ => panic!("expected Text content, got: {:?}", msg.content.first()),
+        }
+    }
+
+    #[tokio::test]
+    async fn last_page_returns_tail() {
+        let f = write_claude_msgs(120);
+        let page = read_session_messages(f.path().to_string_lossy().into(), 0, 50)
+            .await
+            .unwrap();
+        assert_eq!(page.total, 120);
+        assert_eq!(page.messages.len(), 50);
+        assert!(page.has_more, "还有 70 条更早的，应 has_more");
+        // 区间应为 [70, 120)：首条 m70，末条 m119，防止 offset 方向写反。
+        assert_eq!(first_text(page.messages.first().unwrap()), "m70");
+        assert_eq!(first_text(page.messages.last().unwrap()), "m119");
+    }
+
+    #[tokio::test]
+    async fn earliest_page_no_more() {
+        let f = write_claude_msgs(30);
+        let page = read_session_messages(f.path().to_string_lossy().into(), 0, 50)
+            .await
+            .unwrap();
+        assert_eq!(page.total, 30);
+        assert_eq!(page.messages.len(), 30);
+        assert!(!page.has_more);
+        assert_eq!(first_text(page.messages.first().unwrap()), "m0");
+        assert_eq!(first_text(page.messages.last().unwrap()), "m29");
+    }
+
+    #[tokio::test]
+    async fn missing_file_returns_sentinel() {
+        let result = read_session_messages("/nonexistent/path/session.jsonl".to_string(), 0, 50)
+            .await;
+        assert_eq!(result.unwrap_err(), "SESSION_FILE_MISSING");
+    }
+
+    #[tokio::test]
+    async fn empty_session_has_zero_total() {
+        let f = NamedTempFile::new().unwrap();
+        let page = read_session_messages(f.path().to_string_lossy().into(), 0, 50)
+            .await
+            .unwrap();
+        assert_eq!(page.total, 0);
+        assert!(page.messages.is_empty());
+        assert!(!page.has_more);
     }
 }

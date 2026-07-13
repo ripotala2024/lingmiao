@@ -1,6 +1,6 @@
 [package]
 name = "lingmiao"
-version = "0.4.4-1"
+version = "0.4.5-3"
 default-run = "lingmiao"
 description = "An agent-first vibe coding application"
 authors = ["hanshuaikang"]
@@ -25,7 +25,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset"] }
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
@@ -36,6 +36,7 @@ portable-pty = "0.8"
 chrono = "0.4"
 base64 = "0.22"
 notify = "6"
+ignore = "0.4"
 toml = "0.8"
 libc = "0.2"
 parking_lot = "0.12"
@@ -50,9 +51,17 @@ sha2 = "0.10"
 hmac = "0.12"
 rand = "0.8"
 
+# 仅 Windows:关闭到托盘后进程常驻,需单实例守卫防止再次打开图标时启动重复后端
+# (两套 watcher/hook 抢写同一批 ~/.nezha 文件)。
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-single-instance = "2"
+
 [profile.dev]
 debug = 0
 
 [[bin]]
 name = "config_upload"
 path = "src/bin/config_upload.rs"
+
+[dev-dependencies]
+tempfile = "3.27.0"

@@ -172,7 +172,12 @@ function displayLabel(name) {
 }
 function localFiles(v) {
   if (!existsSync(DIST)) return [];
-  return readdirSync(DIST).filter((n) => /\.(dmg|exe|msi)$/i.test(n));
+  // 必须按版本号过滤：dist-release 会残留历次发版的产物，若不过滤，
+  // 旧版文件（如 _0.4.4-1_x64.dmg）会和本版同平台文件映射到相同 label/OSS key，
+  // 导致上传件数翻倍、下载表/钉钉通知每个平台重复出现。文件名形如 _{v}_xxx.ext。
+  return readdirSync(DIST).filter(
+    (n) => /\.(dmg|exe|msi)$/i.test(n) && n.includes(`_${v}_`)
+  );
 }
 function ossKey(v, name) {
   const ext = name.split(".").pop();

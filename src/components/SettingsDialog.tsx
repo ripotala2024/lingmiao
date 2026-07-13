@@ -1,10 +1,16 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import * as RadixSelect from "@radix-ui/react-select";
-import { X, FolderOpen, ChevronDown, Check } from "lucide-react";
+import { X, FolderOpen, ChevronDown, Check, Plus, Trash2, Sparkles } from "lucide-react";
 import { permissionModeLabel, type PermissionMode, type AgentType } from "../types";
 import { useI18n } from "../i18n";
 import s from "../styles";
+
+interface ScriptConfig {
+  name: string;
+  mac_command: string;
+  win_command: string;
+}
 
 interface ProjectConfig {
   agent: {
@@ -16,6 +22,7 @@ interface ProjectConfig {
     commit_prompt: string;
     commit_message_timeout_secs?: number;
   };
+  scripts?: ScriptConfig[];
 }
 
 const PERMISSION_MODES: PermissionMode[] = ["ask", "auto_edit", "full_access"];
@@ -86,6 +93,9 @@ function ProjectSettings({ projectPath, onClose }: { projectPath: string; onClos
   const [commitMessageTimeoutSecs, setCommitMessageTimeoutSecs] = useState(
     String(DEFAULT_COMMIT_MESSAGE_TIMEOUT_SECS),
   );
+  const [scripts, setScripts] = useState<ScriptConfig[]>([]);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestError, setSuggestError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -109,6 +119,7 @@ function ProjectSettings({ projectPath, onClose }: { projectPath: string; onClos
             ),
           ),
         );
+        setScripts(Array.isArray(c.scripts) ? c.scripts : []);
       })
       .catch((e) => setError(String(e)));
   }, [projectPath]);
@@ -140,6 +151,42 @@ function ProjectSettings({ projectPath, onClose }: { projectPath: string; onClos
     }
   }
 
+  function handleAddScript() {
+    setScripts((prev) => [...prev, { name: "", mac_command: "", win_command: "" }]);
+  }
+
+  function handleRemoveScript(index: number) {
+    setScripts((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  function handleScriptChange(index: number, field: keyof ScriptConfig, value: string) {
+    setScripts((prev) => prev.map((s, i) => (i === index ? { ...s, [field]: value } : s)));
+  }
+
+  async function handleSuggestScripts() {
+    setSuggesting(true);
+    setSuggestError(null);
+    try {
+      const suggested = await invoke<ScriptConfig[]>("suggest_scripts", { projectPath });
+      if (Array.isArray(suggested) && suggested.length > 0) {
+        // 按 name 去重合并：已存在的名字不覆盖，仅追加新条目
+        setScripts((prev) => {
+          const existing = new Set(prev.map((s) => s.name.trim().toLowerCase()));
+          const additions = suggested.filter(
+            (s) => s.name.trim() && !existing.has(s.name.trim().toLowerCase()),
+          );
+          return [...prev, ...additions];
+        });
+      } else {
+        setSuggestError(t("settings.scriptsSuggestEmpty"));
+      }
+    } catch (e) {
+      setSuggestError(String(e));
+    } finally {
+      setSuggesting(false);
+    }
+  }
+
   async function handleSave() {
     setSaving(true);
     setError(null);
@@ -154,6 +201,15 @@ function ProjectSettings({ projectPath, onClose }: { projectPath: string; onClos
         return;
       }
 
+      // 过滤掉名字为空的脚本条目；名字去空白
+      const cleanScripts = scripts
+        .map((sc) => ({
+          name: sc.name.trim(),
+          mac_command: sc.mac_command,
+          win_command: sc.win_command,
+        }))
+        .filter((sc) => sc.name);
+
       await invoke("write_project_config", {
         projectPath,
         config: {
@@ -166,6 +222,7 @@ function ProjectSettings({ projectPath, onClose }: { projectPath: string; onClos
             commit_prompt: commitPrompt,
             commit_message_timeout_secs: timeoutSecs,
           },
+          scripts: cleanScripts,
         },
       });
       onClose();
@@ -271,6 +328,99 @@ function ProjectSettings({ projectPath, onClose }: { projectPath: string; onClos
                   rows={8}
                   spellCheck={false}
                 />
+              </div>
+            </div>
+
+            <div style={s.modalSection}>
+              <div style={s.modalSectionTitle}>{t("settings.scripts")}</div>
+              <div style={{ fontSize: 12, color: "var(--text-hint)", marginBottom: 10 }}>
+                {t("settings.scriptsHint")}
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {scripts.map((script, index) => (
+                  <div
+                    key={index}
+                    style={{
+                      border: "1px solid var(--border-dim)",
+                      borderRadius: 8,
+                      padding: 10,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                      <input
+                        style={{ ...s.modalInput, flex: 1 }}
+                        type="text"
+                        value={script.name}
+                        onChange={(e) => handleScriptChange(index, "name", e.target.value)}
+                        placeholder={t("settings.scriptNamePlaceholder")}
+                        spellCheck={false}
+                      />
+                      <button
+                        style={{
+                          ...s.modalCloseBtn,
+                          flexShrink: 0,
+                          color: "var(--danger)",
+                        }}
+                        onClick={() => handleRemoveScript(index)}
+                        title={t("settings.scriptRemove")}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                    <input
+                      style={{ ...s.modalInput, fontFamily: "var(--font-mono)" }}
+                      type="text"
+                      value={script.mac_command}
+                      onChange={(e) => handleScriptChange(index, "mac_command", e.target.value)}
+                      placeholder={t("settings.scriptMacCommandPlaceholder")}
+                      spellCheck={false}
+                    />
+                    <input
+                      style={{ ...s.modalInput, fontFamily: "var(--font-mono)" }}
+                      type="text"
+                      value={script.win_command}
+                      onChange={(e) => handleScriptChange(index, "win_command", e.target.value)}
+                      placeholder={t("settings.scriptWinCommandPlaceholder")}
+                      spellCheck={false}
+                    />
+                  </div>
+                ))}
+              </div>
+              {suggestError && (
+                <div style={{ color: "var(--danger)", fontSize: 12, marginTop: 8 }}>
+                  {suggestError}
+                </div>
+              )}
+              <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                <button
+                  style={{
+                    ...s.modalCancelBtn,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                  onClick={handleAddScript}
+                >
+                  <Plus size={14} />
+                  {t("settings.scriptAdd")}
+                </button>
+                <button
+                  style={{
+                    ...s.modalCancelBtn,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    opacity: suggesting ? 0.6 : 1,
+                  }}
+                  onClick={handleSuggestScripts}
+                  disabled={suggesting}
+                >
+                  <Sparkles size={14} />
+                  {suggesting ? t("settings.scriptsSuggesting") : t("settings.scriptsSuggest")}
+                </button>
               </div>
             </div>
           </>
