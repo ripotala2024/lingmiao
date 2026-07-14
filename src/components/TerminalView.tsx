@@ -56,6 +56,12 @@ function isImageFile(file: File): boolean {
   return file.type.startsWith("image/") || !!imageMimeFromName(file.name);
 }
 
+// 用 bracketed paste 转义序列包裹一段文本，模拟终端“粘贴”而非逐字输入。
+// Claude Code 据此把图片路径识别为 inline 附件；结尾附一个空格分隔多个附件。
+function wrapBracketedPaste(text: string): string {
+  return `\x1b[200~${text}\x1b[201~ `;
+}
+
 function normalizeImageDataUrl(dataUrl: string, file: File): string {
   const mime = file.type.startsWith("image/") ? file.type : imageMimeFromName(file.name);
   if (!mime) return dataUrl;
@@ -148,9 +154,12 @@ export function TerminalView({
         images: dataUrls,
       });
       if (paths.length === 0) return;
-      const text = paths
-        .map((path) => formatTerminalRef(toProjectRelative(path, projectPath, pathSeparator)))
-        .join("");
+      // Claude Code 仅在图片路径以 bracketed paste(ESC[200~ … ESC[201~)送入时，
+      // 才把它转成 inline [Image] 附件(走 base64 视觉通道)；否则会当普通 @路径
+      // 引用，触发 Read 工具——而 Read 读图对自定义 ANTHROPIC_BASE_URL 端点只发
+      // 文件名、不发图片数据，导致模型看到空白。故此处用绝对路径 + bracketed
+      // paste 包裹，逐个附件注入，复刻终端拖拽/粘贴图片的行为。
+      const text = paths.map((path) => wrapBracketedPaste(path)).join("");
       onInputRef.current(text);
       terminalRef.current?.focus();
     } catch (e) {
