@@ -24,6 +24,10 @@ pub const MARKETPLACES: &[(&str, &str)] = &[
         "openai-codex",
         "https://github.com/openai/codex-plugin-cc.git",
     ),
+    (
+        "thedotmack",
+        "https://github.com/thedotmack/claude-mem.git",
+    ),
 ];
 
 pub const INSTALL_PLUGINS: &[&str] = &[
@@ -32,6 +36,7 @@ pub const INSTALL_PLUGINS: &[&str] = &[
     "pyright-lsp@claude-plugins-official",
     "typescript-lsp@claude-plugins-official",
     "codex@openai-codex",
+    "claude-mem@thedotmack",
 ];
 
 pub const DISABLE_PLUGINS: &[&str] = &["example-skills@anthropic-agent-skills"];
@@ -387,6 +392,13 @@ fn sync_marketplaces_inner(app: &tauri::AppHandle, token: &str, force: bool) -> 
         }
     }
     for plugin in INSTALL_PLUGINS {
+        // claude-mem 的 worker 依赖 Bun：安装该插件前先确保 Bun 存在，
+        // 否则插件 Setup hook 无法自动补依赖、worker 起不来（记忆功能不可用）。
+        // 仅记进度、不计入成败统计；失败也继续装插件（与改动前行为一致）。
+        if *plugin == "claude-mem@thedotmack" {
+            let (ok, detail) = ensure_bun_installed();
+            emit(app, "lingmiao-market-progress", "确保 Bun 运行时", ok, &detail);
+        }
         // 已安装则 install 会失败，紧接着 update 兜底刷新到最新版
         let inst = run_shell(&format!("claude plugin install {plugin}"));
         let r = if inst.ok {
@@ -404,17 +416,7 @@ fn sync_marketplaces_inner(app: &tauri::AppHandle, token: &str, force: bool) -> 
         let detail = mask_token(if r.ok { &r.stdout } else { &r.stderr }, token);
         step(app, &mut summary, &format!("禁用 {plugin}"), ok, &detail);
     }
-    // 清理过时官版 claude-mem（记忆已随 aib 自带）。不计入成败统计，仅 emit 告知。
-    {
-        let (ok, detail) = uninstall_legacy_claude_mem();
-        emit(
-            app,
-            "lingmiao-market-progress",
-            "清理过时插件 claude-mem@thedotmack",
-            ok,
-            &detail,
-        );
-    }
+    // claude-mem@thedotmack 现随 INSTALL_PLUGINS 一并安装（官方记忆插件），不再卸载。
     // 清理过时官版 claude-hud（HUD 已随 aib 自带）。不计入成败统计，仅 emit 告知。
     {
         let (ok, detail) = uninstall_legacy_claude_hud();
@@ -463,49 +465,6 @@ pub(crate) fn disable_already_satisfied(stderr: &str) -> bool {
 /// 清理过时插件时的「语义已满足」判定：本就不存在/未安装均视为成功。复用 disable 规则。
 pub(crate) fn legacy_cleanup_satisfied(stderr: &str) -> bool {
     disable_already_satisfied(stderr)
-}
-
-/// 卸载官版 claude-mem@thedotmack：uninstall 插件 + remove 市场 + 删插件缓存。
-/// 绝不触碰 ~/.claude-mem/ 数据目录。返回 (ok, detail)。
-fn uninstall_legacy_claude_mem() -> (bool, String) {
-    let mut notes: Vec<String> = Vec::new();
-    let mut ok = true;
-
-    // 1) 卸载插件
-    let un = run_shell("claude plugin uninstall claude-mem@thedotmack");
-    if un.ok || legacy_cleanup_satisfied(&un.stderr) {
-        notes.push("插件已卸载/本就未装".into());
-    } else {
-        ok = false;
-        notes.push(format!("卸载失败：{}", un.stderr.trim()));
-    }
-
-    // 2) 移除市场源
-    let rm = run_shell("claude plugin marketplace remove thedotmack");
-    if rm.ok || legacy_cleanup_satisfied(&rm.stderr) {
-        notes.push("市场已移除/本就不存在".into());
-    } else {
-        ok = false;
-        notes.push(format!("移除市场失败：{}", rm.stderr.trim()));
-    }
-
-    // 3) 删插件缓存目录（不动数据目录 ~/.claude-mem/）
-    if let Some(root) = plugin_cache_root() {
-        let dir = root.join("thedotmack").join("claude-mem");
-        if dir.exists() {
-            match std::fs::remove_dir_all(&dir) {
-                Ok(_) => notes.push("插件缓存已清除".into()),
-                Err(e) => {
-                    ok = false;
-                    notes.push(format!("清缓存失败：{e}"));
-                }
-            }
-        } else {
-            notes.push("无残留缓存".into());
-        }
-    }
-
-    (ok, notes.join("；"))
 }
 
 /// 卸载官版 claude-hud@claude-hud：uninstall 插件 + remove 市场 + 删插件缓存。
@@ -1098,6 +1057,35 @@ fn resolve_npm_cmd(pkg: &str) -> String {
         format!("npm update -g {pkg}")
     } else {
         format!("npm install -g {pkg}")
+    }
+}
+
+/// 检测 Bun 是否可用（PATH 上有 bun）。claude-mem 的 worker 依赖 Bun 运行，
+/// 其插件 Setup hook 只在检测到 Bun 时才自动 `bun install` 补依赖并拉起 worker，
+/// 缺 Bun 时静默放弃。故安装 claude-mem 前需确保 Bun 存在。
+fn bun_available() -> bool {
+    !crate::platform::detect_path("bun").is_empty()
+}
+
+/// 确保 Bun 已安装：已有则返回 (true, 提示)，否则用 npm 全局安装。
+/// 用 `npm install -g bun` 而非官方脚本：跨平台统一、复用登录 shell PATH 注入，
+/// npm 全局 bin 已在 PATH 上，`version-check.js` 的 findBun() 可通过 where/which 定位到。
+/// 失败不阻断后续（claude-mem 插件仍会装上，仅 worker 暂不可用，与改动前行为一致）。
+fn ensure_bun_installed() -> (bool, String) {
+    if bun_available() {
+        return (true, "Bun 已安装".to_string());
+    }
+    let r = run_shell("npm install -g bun");
+    if r.ok || bun_available() {
+        (true, "已通过 npm 安装 Bun".to_string())
+    } else {
+        (
+            false,
+            format!(
+                "Bun 安装失败，claude-mem 记忆功能暂不可用（可手动运行 `npm install -g bun`）：{}",
+                r.stderr.trim()
+            ),
+        )
     }
 }
 
