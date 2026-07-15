@@ -1145,7 +1145,19 @@ pub async fn resume_task(
         }
         c
     };
-    cmd.cwd(&project_path);
+    // Claude 会话若中途进入 worktree,jsonl 已随 cwd 搬到 worktree 编码目录;
+    // `--resume` 只查「当前 cwd 对应的编码目录」,必须用会话真实 cwd 启动才能找到。
+    let resume_cwd = if !is_codex && !is_happy {
+        let sid = session_id.clone();
+        let pp = project_path.clone();
+        tokio::task::spawn_blocking(move || crate::session::resolve_claude_resume_cwd(&sid, &pp))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    cmd.cwd(resume_cwd.as_deref().unwrap_or(&project_path));
     setup_env(&mut cmd);
     if use_hooks {
         setup_nezha_env(&mut cmd, &task_id, &agent);

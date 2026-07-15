@@ -155,6 +155,11 @@ fn dispatch(app: &AppHandle, ev: &HookEvent) {
     if ev.task_id.is_empty() {
         return;
     }
+    // 任何携带 transcript_path 的事件都先做路径漂移检测:Claude Code 的 jsonl
+    // 位置跟随 agent cwd(进入 .claude/worktrees/<name> 时整个文件被搬到
+    // worktree 编码目录),codex rollout 同理。只信 SessionStart 一次性注册的
+    // 路径会导致会话文件显示 0B、任务结束后 resume 找不到会话。
+    handle_transcript_drift(app, ev);
     match ev.event.as_str() {
         "SessionStart" => handle_session_start(app, ev),
         // Claude 的 Notification 包含多种类型:permission_prompt / elicitation_dialog
@@ -186,8 +191,7 @@ fn dispatch(app: &AppHandle, ev: &HookEvent) {
     }
 }
 
-fn notification_requires_attention(ev: &HookEvent) -> bool {
-    match ev.notification_type.as_str() {
+fn notification_requires_attention(ev: &HookEvent) -> bool {    match ev.notification_type.as_str() {
         // 旧版 bridge 未记录 notification_type;保留旧行为,避免升级过程中漏掉审批。
         "" => true,
         "permission_prompt" | "elicitation_dialog" => true,
@@ -195,6 +199,84 @@ fn notification_requires_attention(ev: &HookEvent) -> bool {
         // 未知新类型宁可保守标记为需要关注,后续再按实测收敛。
         _ => true,
     }
+}
+
+/// 纯逻辑判定:已注册会话 (session_id, session_path) 相对事件携带的
+/// (session_id, transcript_path) 是否发生了路径漂移。session_id 必须一致
+/// 才视为漂移——不同 id 属于新会话注册,交给 SessionStart 流程。
+fn transcript_drifted(
+    registered: Option<(&str, &str)>,
+    ev_session_id: &str,
+    ev_transcript_path: &str,
+) -> bool {
+    if ev_session_id.is_empty() || ev_transcript_path.is_empty() {
+        return false;
+    }
+    match registered {
+        Some((sid, path)) => sid == ev_session_id && path != ev_transcript_path,
+        None => false,
+    }
+}
+
+/// 检测并处理 transcript_path 漂移:更新 TaskManager 注册信息、迁移 claimed
+/// 路径、重发 `task-session` 让前端拿到新路径(字节数、导出、resume 全部依赖它)。
+fn handle_transcript_drift(app: &AppHandle, ev: &HookEvent) {
+    if ev.session_id.is_empty() || ev.transcript_path.is_empty() {
+        return;
+    }
+    let tm = app.state::<TaskManager>();
+    let old_path: Option<String> = if ev.agent == "codex" {
+        let mut sessions = tm.codex_sessions.lock();
+        let Some(info) = sessions.get_mut(&ev.task_id) else {
+            return;
+        };
+        if !transcript_drifted(
+            Some((&info.session_id, &info.session_path)),
+            &ev.session_id,
+            &ev.transcript_path,
+        ) {
+            return;
+        }
+        let old = info.session_path.clone();
+        info.session_path = ev.transcript_path.clone();
+        Some(old)
+    } else {
+        let mut sessions = tm.claude_sessions.lock();
+        let Some(info) = sessions.get_mut(&ev.task_id) else {
+            return;
+        };
+        if info.is_placeholder
+            || !transcript_drifted(
+                Some((&info.session_id, &info.session_path)),
+                &ev.session_id,
+                &ev.transcript_path,
+            )
+        {
+            return;
+        }
+        let old = info.session_path.clone();
+        info.session_path = ev.transcript_path.clone();
+        Some(old)
+    };
+
+    {
+        let mut claimed = tm.claimed_session_paths.lock();
+        if let Some(old) = &old_path {
+            if !old.is_empty() {
+                claimed.remove(old);
+            }
+        }
+        claimed.insert(ev.transcript_path.clone());
+    }
+
+    let _ = app.emit(
+        "task-session",
+        serde_json::json!({
+            "task_id": ev.task_id,
+            "session_id": ev.session_id,
+            "session_path": ev.transcript_path,
+        }),
+    );
 }
 
 fn handle_session_start(app: &AppHandle, ev: &HookEvent) {
@@ -325,5 +407,52 @@ mod tests {
     fn legacy_notification_without_type_keeps_old_attention_behavior() {
         let ev = hook_event("Notification");
         assert!(notification_requires_attention(&ev));
+    }
+
+    // ── transcript_path 漂移检测 ─────────────────────────────────────────────
+    // Claude Code 的 jsonl 路径跟随 agent 进程 cwd:会话中途进入
+    // .claude/worktrees/<name> 后,整个文件被搬到 worktree 编码目录,
+    // 后续 hook 事件携带的 transcript_path 随之变化。必须跟踪,否则
+    // 会话文件显示 0B 且 resume 找不到会话。
+
+    #[test]
+    fn drift_detected_when_same_session_moves_to_new_path() {
+        assert!(transcript_drifted(
+            Some(("sess-1", "/projects/-old/sess-1.jsonl")),
+            "sess-1",
+            "/projects/-old--claude-worktrees-feat/sess-1.jsonl",
+        ));
+    }
+
+    #[test]
+    fn no_drift_when_path_unchanged() {
+        assert!(!transcript_drifted(
+            Some(("sess-1", "/p/sess-1.jsonl")),
+            "sess-1",
+            "/p/sess-1.jsonl",
+        ));
+    }
+
+    #[test]
+    fn no_drift_for_different_session_or_empty_fields() {
+        // session_id 不同:交给 SessionStart 注册流程,不在此覆盖
+        assert!(!transcript_drifted(
+            Some(("sess-1", "/p/sess-1.jsonl")),
+            "sess-2",
+            "/p/sess-2.jsonl",
+        ));
+        // 未注册任务
+        assert!(!transcript_drifted(None, "sess-1", "/p/sess-1.jsonl"));
+        // 事件缺 transcript_path 或 session_id
+        assert!(!transcript_drifted(
+            Some(("sess-1", "/p/sess-1.jsonl")),
+            "sess-1",
+            "",
+        ));
+        assert!(!transcript_drifted(
+            Some(("sess-1", "/p/sess-1.jsonl")),
+            "",
+            "/p/sess-1.jsonl",
+        ));
     }
 }
