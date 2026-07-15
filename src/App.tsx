@@ -976,7 +976,7 @@ function App() {
   function handleResumeTask(taskId: string) {
     const task = tasks.find((t) => t.id === taskId);
     if (!task) return;
-    // happy 完成后以 claude 身份 resume；agent 与 sessionId 由 resolveResumeTarget 统一决定。
+    // agent 与 sessionId 由 resolveResumeTarget 统一决定（happy 走 happy resume）。
     const { agent, sessionId } = resolveResumeTarget(task);
     if (!sessionId) {
       showToast(t("running.resumeUnavailable"), "warning");
