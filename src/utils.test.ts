@@ -16,14 +16,14 @@ function makeTask(partial: Partial<Task>): Task {
 }
 
 describe("resolveResumeTarget", () => {
-  it("happy 任务有 claudeSessionId → 以 claude 身份 resume", () => {
+  it("happy 任务有 happySessionId → 以 happy 身份 resume", () => {
     const task = makeTask({ agent: "happy", claudeSessionId: "claude-uuid", happySessionId: "cuid" });
-    expect(resolveResumeTarget(task)).toEqual({ agent: "claude", sessionId: "claude-uuid" });
+    expect(resolveResumeTarget(task)).toEqual({ agent: "happy", sessionId: "cuid" });
   });
 
-  it("happy 任务无 claudeSessionId → sessionId undefined（UI 置灰）", () => {
-    const task = makeTask({ agent: "happy", happySessionId: "cuid" });
-    expect(resolveResumeTarget(task)).toEqual({ agent: "claude", sessionId: undefined });
+  it("happy 任务无 happySessionId → sessionId undefined（UI 置灰）", () => {
+    const task = makeTask({ agent: "happy", claudeSessionId: "claude-uuid" });
+    expect(resolveResumeTarget(task)).toEqual({ agent: "happy", sessionId: undefined });
   });
 
   it("codex 任务 → 用 codexSessionId", () => {
