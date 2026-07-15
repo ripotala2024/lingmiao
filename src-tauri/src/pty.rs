@@ -245,6 +245,135 @@ fn register_pty_handles(
     Ok(())
 }
 
+// bracketed paste 起止序列。终端据此把中间内容当作“粘贴”而非逐字键入,
+// Claude Code 仅在图片路径以此方式送入时才转成 inline [Image] 附件(走视觉通道)。
+const BRACKETED_PASTE_START: &str = "\x1b[200~";
+const BRACKETED_PASTE_END: &str = "\x1b[201~";
+// Claude Code TUI 的软换行(插入换行但不提交),与前端 TERMINAL_NEWLINE_SEQUENCE 一致。
+const TERMINAL_SOFT_NEWLINE: &str = "\x1b\r";
+// 就绪检测轮询间隔与最长等待。检测不到 ❯(极端情况)时到点兜底注入,不致永久卡住。
+const INJECT_READY_POLL: Duration = Duration::from_millis(50);
+const INJECT_READY_MAX_WAIT: Duration = Duration::from_secs(30);
+// 见到 ❯ 后还需等输出静默这么久才注入。SessionStart hook(如 claude-mem)会在提示符
+// 出现后继续刷屏,过早注入的文字会被重绘吃掉(实测真实环境文字丢失即因此)。静默期
+// 到达即认为 TUI 稳定。若一直不静默,由 INJECT_READY_MAX_WAIT 兜底。
+const INJECT_QUIET_PERIOD: Duration = Duration::from_millis(700);
+// 文字与图片分两段写,中间留间隔让 TUI 处理完前一段粘贴,避免粘连丢失。
+const INJECT_SEGMENT_GAP: Duration = Duration::from_millis(600);
+// 最后一段写完到回车提交的间隔,确保图片附件已被 TUI 收录。
+const INJECT_SUBMIT_DELAY: Duration = Duration::from_millis(800);
+
+// 首次注入的就绪状态。由 pty reader 更新,注入线程读取:
+// - seen_prompt: 是否已出现 REPL 输入框提示符(❯)
+// - last_output_ms: 最后一次收到 pty 输出距 base 的毫秒数(用于静默检测)
+pub(crate) struct InjectReadyState {
+    base: Instant,
+    seen_prompt: std::sync::atomic::AtomicBool,
+    last_output_ms: std::sync::atomic::AtomicU64,
+}
+
+impl InjectReadyState {
+    fn new() -> Self {
+        Self {
+            base: Instant::now(),
+            seen_prompt: std::sync::atomic::AtomicBool::new(false),
+            last_output_ms: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+    fn note_output(&self, data: &str) {
+        use std::sync::atomic::Ordering;
+        self.last_output_ms
+            .store(self.base.elapsed().as_millis() as u64, Ordering::Release);
+        if data.contains('❯') {
+            self.seen_prompt.store(true, Ordering::Release);
+        }
+    }
+    fn seen(&self) -> bool {
+        self.seen_prompt.load(std::sync::atomic::Ordering::Acquire)
+    }
+    /// 距最后一次输出的时长
+    fn quiet_for(&self) -> Duration {
+        let last = self
+            .last_output_ms
+            .load(std::sync::atomic::Ordering::Acquire);
+        self.base.elapsed().saturating_sub(Duration::from_millis(last))
+    }
+}
+
+// 首次带图任务:命令行未带 prompt,Claude 进入 REPL。等 TUI 就绪后往 pty 注入首条
+// 消息,复刻会话中"用户键入文字 + 粘贴图片"的行为:文字明文逐字写入,图片路径用
+// bracketed paste 包裹(Claude 据此识别为 inline 附件走视觉通道,绕过 Read 工具对
+// 自定义端点丢图的问题),最后回车提交。ready_signal 由 reader 更新以判断 TUI 就绪。
+fn spawn_first_message_injection(
+    app: AppHandle,
+    task_id: String,
+    prompt: String,
+    image_paths: Vec<String>,
+    ready_signal: Arc<InjectReadyState>,
+) {
+    tokio::task::spawn_blocking(move || {
+        // 等待 TUI 就绪:既要见过 ❯,又要 pty 输出静默 INJECT_QUIET_PERIOD——后者确保
+        // SessionStart hook(claude-mem 等)的刷屏已结束,否则注入的文字会被重绘吃掉。
+        // 一直不满足则由 INJECT_READY_MAX_WAIT 兜底,不致永久卡住。
+        let start = Instant::now();
+        loop {
+            if start.elapsed() >= INJECT_READY_MAX_WAIT {
+                break;
+            }
+            if ready_signal.seen() && ready_signal.quiet_for() >= INJECT_QUIET_PERIOD {
+                break;
+            }
+            std::thread::sleep(INJECT_READY_POLL);
+        }
+
+        let write_seg = |payload: &str| -> bool {
+            let task_manager = app.state::<TaskManager>();
+            let mut writers = task_manager.pty_writers.lock();
+            match writers.get_mut(&task_id) {
+                Some(writer) => match writer
+                    .write_all(payload.as_bytes())
+                    .and_then(|_| writer.flush())
+                {
+                    Ok(()) => true,
+                    Err(e) => {
+                        eprintln!("[first-message-inject] task {task_id} 写入失败: {e}");
+                        false
+                    }
+                },
+                None => false,
+            }
+        };
+
+        // 第一段:文字——明文写入,复刻会话中用户逐字键入的行为。不能用 bracketed
+        // paste 包裹:实测 Claude Code 对纯文字的 bracketed paste 会静默处理、不入
+        // 输入框,导致文字丢失(这正是先前带图任务只有图、没文字的根因)。多行 prompt
+        // 的内部换行转成 TUI 软换行 ESC+CR(不提交),避免被当作 Enter 提前提交。
+        if !prompt.is_empty() {
+            let seg = format!("{} ", prompt.replace('\n', TERMINAL_SOFT_NEWLINE));
+            if !write_seg(&seg) {
+                return;
+            }
+            std::thread::sleep(INJECT_SEGMENT_GAP);
+        }
+
+        // 第二段:逐个图片路径(各自 bracketed paste)。Claude Code 仅在图片路径以
+        // bracketed paste 送入时才转成 inline 附件走视觉通道,这与会话中粘贴图片一致。
+        for (i, path) in image_paths.iter().enumerate() {
+            let seg = format!("{BRACKETED_PASTE_START}{path}{BRACKETED_PASTE_END} ");
+            if !write_seg(&seg) {
+                return;
+            }
+            if i + 1 < image_paths.len() {
+                std::thread::sleep(INJECT_SEGMENT_GAP);
+            }
+        }
+
+        // 提交首条消息
+        std::thread::sleep(INJECT_SUBMIT_DELAY);
+        write_seg("\r");
+    });
+}
+
 #[derive(Clone, Copy)]
 enum PtyEmitMode {
     Immediate,
@@ -299,6 +428,8 @@ fn spawn_pty_reader(
     reader: Box<dyn Read + Send>,
     session_tx: Option<std::sync::mpsc::Sender<String>>,
     on_finish: Option<Box<dyn FnOnce() + Send>>,
+    // 首次带图任务:reader 把每段输出喂给它,用于检测 ❯ 与输出静默,通知注入线程就绪。
+    ready_signal: Option<Arc<InjectReadyState>>,
 ) {
     tokio::task::spawn_blocking(move || {
         let mut reader = reader;
@@ -370,6 +501,10 @@ fn spawn_pty_reader(
                         let data = unsafe {
                             std::str::from_utf8_unchecked(&combined[..valid_len]).to_owned()
                         };
+                        // 把输出喂给就绪检测:记录最后输出时间(静默检测)并识别 ❯。
+                        if let Some(ref rs) = ready_signal {
+                            rs.note_output(&data);
+                        }
                         // session_tx 需要独立副本；data 本身留给 emit 路径 move，避免多余堆分配
                         if let Some(ref tx) = session_tx {
                             let _ = tx.send(data.clone());
@@ -585,18 +720,25 @@ pub async fn run_task(
         format!("{}\n{}", config.agent.prompt_prefix, prompt)
     };
 
-    // 将图片路径追加到提示词，供 Claude Code 通过文件工具读取
-    let prompt_with_images = if image_paths.is_empty() {
-        base_prompt
+    // 图片不再拼进命令行 prompt。命令行 positional prompt 会触发 Claude 用 Read
+    // 工具读图,而 Read 读图对自定义 ANTHROPIC_BASE_URL 端点只发文件名、不发图片
+    // 数据,模型看到空白。改为启动后经 pty 用 bracketed paste 注入图片路径(见下方
+    // inject_first_message_images),Claude 据此识别为 inline [Image] 附件走视觉通道。
+    // 文本附件仍走命令行(纯文本 Read 不受该问题影响)。
+    let final_prompt = if text_paths.is_empty() {
+        base_prompt.clone()
     } else {
-        format!("{}\n\n[Attached images]\n{}", base_prompt, image_paths.join("\n"))
+        format!("{}\n\n[Attached text files — read these for full context]\n{}", base_prompt, text_paths.join("\n"))
     };
 
-    // 将文本附件路径追加到提示词
-    let final_prompt = if text_paths.is_empty() {
-        prompt_with_images
+    // 有图片时:命令行不带 prompt(让 Claude 进 REPL),首条消息(文字+图片)全部启动
+    // 后经 pty 注入,保证文字与图片在同一条消息、且图片走 bracketed paste 附件通道。
+    // 无图片时:保持原样(命令行 positional prompt),不改动会话发现时序。
+    let inject_first_message = !image_paths.is_empty();
+    let cmdline_prompt = if inject_first_message {
+        String::new()
     } else {
-        format!("{}\n\n[Attached text files — read these for full context]\n{}", prompt_with_images, text_paths.join("\n"))
+        final_prompt.clone()
     };
 
     let launch = crate::app_settings::get_agent_launch_spec(&agent);
@@ -661,8 +803,8 @@ pub async fn run_task(
         // happy 不加子命令即包装 claude。不注入 --session-id（happy 自分配 cuid）、
         // 不注入 --settings（happy 会吞掉），会话发现走专属日志 watcher。
         let mut c = build_happy_cmd(&agent_bin, &permission_mode);
-        if !final_prompt.is_empty() {
-            c.arg(&final_prompt);
+        if !cmdline_prompt.is_empty() {
+            c.arg(&cmdline_prompt);
         }
         c
     } else if is_codex {
@@ -673,9 +815,9 @@ pub async fn run_task(
             c.arg("--dangerously-bypass-hook-trust");
         }
         // 空 prompt 时不传 positional arg，让 CLI 进入交互式 REPL
-        if !final_prompt.is_empty() {
+        if !cmdline_prompt.is_empty() {
             c.arg("--");
-            c.arg(&final_prompt);
+            c.arg(&cmdline_prompt);
         }
         c
     } else {
@@ -699,8 +841,8 @@ pub async fn run_task(
             }
         }
         // 空 prompt 时不传 positional arg，让 Claude 进入交互式 REPL
-        if !final_prompt.is_empty() {
-            c.arg(&final_prompt);
+        if !cmdline_prompt.is_empty() {
+            c.arg(&cmdline_prompt);
         }
         c
     };
@@ -718,6 +860,23 @@ pub async fn run_task(
     let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
     register_pty_handles(&task_manager, &task_id, pair.master, writer, child)?;
+
+    // 有图片时:命令行未带 prompt,Claude 进入 REPL。等 TUI 就绪(reader 检测到 ❯
+    // 时置位 ready_signal)后经 pty 注入首条消息(文字 + bracketed paste 图片 + 提交),
+    // 让图片走 inline 附件视觉通道。ready_signal 同时传给下方 spawn_pty_reader。
+    let inject_ready_signal = if inject_first_message {
+        let flag = Arc::new(InjectReadyState::new());
+        spawn_first_message_injection(
+            app.clone(),
+            task_id.clone(),
+            final_prompt.clone(),
+            image_paths.clone(),
+            flag.clone(),
+        );
+        Some(flag)
+    } else {
+        None
+    };
 
     let _ = app.emit(
         "task-status",
@@ -744,7 +903,7 @@ pub async fn run_task(
             is_codex,
             session_rx,
             pre_session_id,
-            final_prompt.is_empty(),
+            cmdline_prompt.is_empty(),
         );
         Some(session_tx)
     };
@@ -759,6 +918,7 @@ pub async fn run_task(
         reader,
         session_tx,
         None,
+        inject_ready_signal,
     );
     spawn_exit_monitor(app, task_id, project_path, is_codex);
 
@@ -1025,6 +1185,7 @@ pub async fn resume_task(
         reader,
         None,
         None,
+        None,
     );
     spawn_exit_monitor(app, task_id, project_path, is_codex);
 
@@ -1131,6 +1292,7 @@ pub async fn open_shell(
         reader,
         None,
         Some(on_finish),
+        None,
     );
 
     Ok(())
