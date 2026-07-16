@@ -533,10 +533,15 @@ export function RunningView({
       >
         <div style={s.runMetaRow}>
           <span style={s.runMetaFixed}>
-            {task.agent === "claude" ? "✦ Claude Code" : "⬡ Codex"} ·{" "}
+            {task.agent === "codex"
+              ? "⬡ Codex"
+              : task.agent === "happy"
+                ? "❤ Happy"
+                : "✦ Claude Code"}{" "}
+            ·{" "}
             {permissionModeLabel(task.permissionMode, task.agent)}
           </span>
-          {ENABLE_AGENT_USAGE_INSIGHTS && usageSnapshot && (task.agent === "claude"
+          {ENABLE_AGENT_USAGE_INSIGHTS && usageSnapshot && (task.agent !== "codex"
             ? usageSnapshot.claude.status === "available" && (
                 <>
                   {usageSnapshot.claude.data.fiveHour && (

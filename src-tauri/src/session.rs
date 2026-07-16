@@ -1498,15 +1498,22 @@ pub(crate) fn spawn_happy_session_watcher(app: AppHandle, task_id: String, proje
         // happy 可能在启动后 1-2 分钟才把 claude session 从临时 id 切到落盘 id，
         // 故放宽到 120s（原 30s 等不到换 id 场景）。
         let deadline = Instant::now() + Duration::from_secs(120);
+        let mut cuid_sent = false;
         loop {
-            if let Some((hook, happy_id)) = scan_happy_logs(&logs_dir, &want_cwd, started) {
-                if let Some(id) = happy_id {
+            // happy resume 只需 cuid，与 claude transcript 落盘无关：一旦扫到就立即
+            // emit（仅一次），不等 transcript 落盘。否则 transcript 迟迟不落盘时
+            // happySessionId 永远为空，resume 按钮不显示。
+            if !cuid_sent {
+                if let Some(id) = scan_happy_cuid(&logs_dir, &want_cwd, started) {
                     let _ = app.emit(
                         "task-happy-session",
                         serde_json::json!({ "task_id": task_id, "happy_session_id": id }),
                     );
+                    cuid_sent = true;
                 }
-                // claude uuid + 权威 transcript_path 走标准回放注册。
+            }
+            if let Some((hook, _)) = scan_happy_logs(&logs_dir, &want_cwd, started) {
+                // claude uuid + 权威 transcript_path 走标准回放注册（保持落盘门槛）。
                 // 用 hook 的 transcript_path 而非路径推导——happy 的 jsonl 目录基于
                 // cwd realpath 编码，按 project_path 推导会落到错误目录。
                 register_claude_session_at_path(
@@ -1583,6 +1590,18 @@ fn pick_landed_hook(parse: &HappyLogParse, exists: &dyn Fn(&str) -> bool) -> Opt
         .cloned()
 }
 
+/// 从解析结果中取 happy cuid，用于 `happy resume <cuid>`。
+///
+/// 与 `pick_landed_hook` 的落盘门槛解耦：happy resume 只依赖 cuid，
+/// 跟 claude transcript 是否落盘无关。仅要求日志里存在 cwd 匹配的 hook
+/// （证明该日志属于本任务），避免误认其它任务日志里的 cuid。
+fn pick_happy_cuid(parse: &HappyLogParse) -> Option<String> {
+    if parse.hooks.is_empty() {
+        return None;
+    }
+    parse.happy_id.clone()
+}
+
 /// canonicalize 失败（路径暂不存在等）时回退原值，避免发现彻底失败。
 fn canonical_or_self(path: &str) -> String {
     fs::canonicalize(path)
@@ -1626,6 +1645,34 @@ fn scan_happy_logs(
         }
     }
     newest.map(|(_, hook, id)| (hook, id))
+}
+
+/// 扫描 logs 目录只为取 happy cuid（不要求 transcript 落盘）。
+/// 跨文件取 mtime 最新、且含 cwd 匹配 hook 的文件的 cuid。
+fn scan_happy_cuid(logs_dir: &Path, want_cwd: &str, started: SystemTime) -> Option<String> {
+    let entries = fs::read_dir(logs_dir).ok()?;
+    let mut newest: Option<(SystemTime, String)> = None;
+    for e in entries.flatten() {
+        let Ok(meta) = e.metadata() else { continue };
+        let Ok(mtime) = meta.modified() else { continue };
+        if mtime < started {
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(e.path()) else {
+            continue;
+        };
+        let parse = parse_happy_log_content(&content, want_cwd);
+        if let Some(cuid) = pick_happy_cuid(&parse) {
+            let take = match &newest {
+                Some((t, _)) => mtime > *t,
+                None => true,
+            };
+            if take {
+                newest = Some((mtime, cuid));
+            }
+        }
+    }
+    newest.map(|(_, cuid)| cuid)
 }
 
 /// 监听 PTY 输出流，通过 `/status` 响应获取 Session ID。
@@ -2720,6 +2767,43 @@ mod happy_log_tests {
         let content = r#"[1] [hookServer] Received session hook: {"session_id":"x","transcript_path":"/p/x.jsonl","cwd":"/other","hook_event_name":"SessionStart","source":"startup"}"#;
         let parse = parse_happy_log_content(content, "/cwd");
         assert!(parse.hooks.is_empty());
+    }
+
+    #[test]
+    fn cuid_returned_even_when_transcript_unlanded() {
+        // 核心回归：cwd 匹配的 hook 存在、cuid 已解析，但 transcript 从不落盘。
+        // happy resume 只需 cuid，不应被 transcript 落盘门槛卡住。
+        let parse = HappyLogParse {
+            hooks: vec![hook("ccb", "/cwd")],
+            latest_changed_id: Some("ccb".to_string()),
+            happy_id: Some("cmqvshfac0littp0uw2zqhycz".to_string()),
+        };
+        assert_eq!(
+            pick_happy_cuid(&parse).as_deref(),
+            Some("cmqvshfac0littp0uw2zqhycz")
+        );
+    }
+
+    #[test]
+    fn cuid_none_when_no_matching_hook() {
+        // 无 cwd 匹配 hook（日志不属于本任务）→ 不认领其 cuid。
+        let parse = HappyLogParse {
+            hooks: vec![],
+            latest_changed_id: None,
+            happy_id: Some("cmqvshfac0littp0uw2zqhycz".to_string()),
+        };
+        assert!(pick_happy_cuid(&parse).is_none());
+    }
+
+    #[test]
+    fn cuid_none_when_no_cuid_parsed() {
+        // 有匹配 hook 但日志尚未出现 Session created 行 → 无 cuid 可发。
+        let parse = HappyLogParse {
+            hooks: vec![hook("ccb", "/cwd")],
+            latest_changed_id: None,
+            happy_id: None,
+        };
+        assert!(pick_happy_cuid(&parse).is_none());
     }
 }
 

@@ -1,4 +1,4 @@
-import type { AgentType, ClaudeSkillInfo, Task, TaskStatus } from "./types";
+import type { AgentType, ClaudeSkillInfo, Task } from "./types";
 
 export const AVATAR_COLORS: [string, string][] = [
   ["#2563D6", "#1E4FA8"],
@@ -178,45 +178,17 @@ export const CODE_EXTS = new Set([
  * 决定任务 resume 时使用的 agent 与 sessionId（二者必须一起决定：
  * 后端 resume_task 按 agent 选择启动命令）。
  *
- * happy 跑的就是 claude，claude transcript 在任务运行时已存入 claudeSessionId
- * （App.tsx updateTaskSession）。故 happy 任务完成后一律以 claude 身份 resume：
- * `claude --resume <claudeSessionId>`，不再走不可控的 `happy resume <cuid>`。
- * 未发现 claude transcript 时 sessionId 为 undefined → UI 置灰、不可 resume。
+ * happy 是独立 agent：resume 走 `happy resume <happySessionId>`（happy 自己的 cuid）。
+ * happySessionId 由 task-happy-session 事件异步写入；未发现时 sessionId 为
+ * undefined → UI 置灰、不可 resume。回放/导出仍用 claudeSessionPath（底层 claude jsonl）。
  */
 export function resolveResumeTarget(task: Task): {
   agent: AgentType;
   sessionId: string | undefined;
 } {
   if (task.agent === "codex") return { agent: "codex", sessionId: task.codexSessionId };
-  if (task.agent === "happy") return { agent: "claude", sessionId: task.claudeSessionId };
+  if (task.agent === "happy") return { agent: "happy", sessionId: task.happySessionId };
   return { agent: "claude", sessionId: task.claudeSessionId };
-}
-
-/**
- * happy 任务进入终态时降级为 claude 任务。
- *
- * happy 跑的就是 claude，transcript 已存入 claudeSessionId（updateTaskSession）。
- * 任务结束后 happy daemon 不再持有它，继续以 happy 身份显示会导致 UI 各处
- * claude/codex 二分判断把它误当 Codex（图标、标题、会话回放分支全错）。
- * 故终态时把 agent 改成 claude，后续显示/resume/回放统一走 claude 分支。
- *
- * 守门条件（缺一不转，保持 happy 不变）：
- * - 仅终态（done/failed/cancelled）转；interrupted 可恢复、活跃态运行中均不转。
- * - 必须已发现 claudeSessionId；否则转了会丢 happy 身份又无 claude session 可 resume。
- *
- * happySessionId 保留不动（仅作历史痕迹，resume 已不依赖它）。
- * 返回需要合并进 task 的增量字段；无需转换时返回 null。
- */
-export function downgradeHappyOnTerminal(
-  task: Pick<Task, "agent" | "claudeSessionId">,
-  nextStatus: TaskStatus,
-): { agent: AgentType } | null {
-  if (task.agent !== "happy") return null;
-  const isTerminal =
-    nextStatus === "done" || nextStatus === "failed" || nextStatus === "cancelled";
-  if (!isTerminal) return null;
-  if (!task.claudeSessionId) return null;
-  return { agent: "claude" };
 }
 
 /** handleGenerateTaskName await 完成后的并发校验快照。 */

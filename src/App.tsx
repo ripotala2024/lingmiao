@@ -43,7 +43,7 @@ import { APP_PLATFORM } from "./platform";
 import { useTerminalManager } from "./hooks/useTerminalManager";
 import { useWorktreeDiffStats } from "./hooks/useWorktreeDiffStats";
 import { useI18n } from "./i18n";
-import { downgradeHappyOnTerminal, resolveResumeTarget, shouldApplyGeneratedName } from "./utils";
+import { resolveResumeTarget, shouldApplyGeneratedName } from "./utils";
 import {
   DARK_THEME_STORAGE_KEY,
   getNextThemeMode,
@@ -976,7 +976,7 @@ function App() {
   function handleResumeTask(taskId: string) {
     const task = tasks.find((t) => t.id === taskId);
     if (!task) return;
-    // happy 完成后以 claude 身份 resume；agent 与 sessionId 由 resolveResumeTarget 统一决定。
+    // agent 与 sessionId 由 resolveResumeTarget 统一决定（happy 走 happy resume）。
     const { agent, sessionId } = resolveResumeTarget(task);
     if (!sessionId) {
       showToast(t("running.resumeUnavailable"), "warning");
@@ -1332,9 +1332,6 @@ function App() {
         changed = true;
         const updated: Task = { ...task, status, attentionRequestedAt, updatedAt: Date.now() };
         if (status === "failed" && failureReason) updated.failureReason = failureReason;
-        // happy 终态降级为 claude，避免完成后被 UI 二分判断误当 Codex。
-        const downgrade = downgradeHappyOnTerminal(updated, status);
-        if (downgrade) updated.agent = downgrade.agent;
         return updated;
       });
 
