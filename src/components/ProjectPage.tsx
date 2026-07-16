@@ -32,7 +32,11 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { useToast } from "./Toast";
 import { useProjectPanels } from "../hooks/useProjectPanels";
 import { useI18n } from "../i18n";
-import { OPEN_HAPPY_LOGIN_EVENT } from "./app-settings/types";
+import {
+  OPEN_AGENT_UPGRADE_EVENT,
+  OPEN_HAPPY_LOGIN_EVENT,
+  type AgentUpgradeDetail,
+} from "./app-settings/types";
 import s from "../styles";
 
 export function ProjectPage({
@@ -353,6 +357,23 @@ export function ProjectPage({
     };
     window.addEventListener(OPEN_HAPPY_LOGIN_EVENT, onLogin);
     return () => window.removeEventListener(OPEN_HAPPY_LOGIN_EVENT, onLogin);
+  }, [showShellTerminal]);
+
+  // 收到 agent 升级事件：把升级命令送进内嵌 shell（复用 pending 机制）。
+  useEffect(() => {
+    const onUpgrade = (e: Event) => {
+      const command = (e as CustomEvent<AgentUpgradeDetail>).detail?.command;
+      if (!command) return;
+      const cmd = `${command}\n`;
+      if (showShellTerminal && shellRef.current) {
+        shellRef.current.sendCommand(cmd);
+      } else {
+        pendingCmdRef.current = cmd;
+        setShowShellTerminal(true);
+      }
+    };
+    window.addEventListener(OPEN_AGENT_UPGRADE_EVENT, onUpgrade);
+    return () => window.removeEventListener(OPEN_AGENT_UPGRADE_EVENT, onUpgrade);
   }, [showShellTerminal]);
 
   const handleShellClose = useCallback(() => {

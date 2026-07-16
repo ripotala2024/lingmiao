@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { CheckCircle2, XCircle, RefreshCw } from "lucide-react";
+import { ArrowUpCircle, Check, CheckCircle2, XCircle, RefreshCw } from "lucide-react";
 import { useI18n } from "../../i18n";
 import s from "../../styles";
 import type { AppSettings, HappyAuthStatus, HappyEffectiveUrls } from "./types";
 import { OPEN_HAPPY_LOGIN_EVENT } from "./types";
+import { useAgentLatestVersion } from "./useAgentLatestVersion";
 
 function StatusIcon({ ok }: { ok: boolean }) {
   return ok ? (
@@ -18,6 +19,7 @@ export function HappyPanel() {
   const { t } = useI18n();
   const [available, setAvailable] = useState(true);
   const [path, setPath] = useState("");
+  const [version, setVersion] = useState("");
   const [auth, setAuth] = useState<HappyAuthStatus | null>(null);
   const [daemonPort, setDaemonPort] = useState<number | null>(null);
   const [serverUrl, setServerUrl] = useState("");
@@ -29,17 +31,19 @@ export function HappyPanel() {
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const refresh = useCallback(async () => {
-    const [avail, status, port, settings, urls] = await Promise.allSettled([
+    const [avail, status, port, settings, urls, ver] = await Promise.allSettled([
       invoke<boolean | string>("happy_available"),
       invoke<HappyAuthStatus>("happy_auth_status"),
       invoke<number | null>("happy_daemon_status"),
       invoke<AppSettings>("load_app_settings"),
       invoke<HappyEffectiveUrls>("happy_effective_urls"),
+      invoke<string>("happy_version"),
     ]);
     if (avail.status === "fulfilled") {
       setAvailable(!!avail.value);
       setPath(typeof avail.value === "string" ? avail.value : "");
     }
+    setVersion(ver.status === "fulfilled" ? ver.value : "");
     if (status.status === "fulfilled") setAuth(status.value);
     setDaemonPort(port.status === "fulfilled" ? port.value : null);
     if (settings.status === "fulfilled") {
@@ -59,6 +63,13 @@ export function HappyPanel() {
     },
     [],
   );
+
+  const {
+    latest: latestVersion,
+    checking: checkingVersion,
+    hasUpdate: hasVersionUpdate,
+    triggerUpgrade,
+  } = useAgentLatestVersion("happy", version);
 
   const triggerLogin = (force: boolean) => {
     window.dispatchEvent(new CustomEvent(OPEN_HAPPY_LOGIN_EVENT, { detail: { force } }));
@@ -155,6 +166,53 @@ export function HappyPanel() {
               : t("appSettings.happy.notInstalled")}
           </span>
         </div>
+        {available && version && (
+          <div style={s.hooksPanelSubRow}>
+            <span style={s.hooksPanelRowSpacer} />
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>{t("appSettings.installedVersions")}: {version}</span>
+              {checkingVersion && (
+                <span style={{ fontSize: 11, color: "var(--text-hint)" }}>
+                  {t("appSettings.checkingLatest")}
+                </span>
+              )}
+              {!checkingVersion && latestVersion && hasVersionUpdate && (
+                <button
+                  type="button"
+                  onClick={triggerUpgrade}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                    padding: "3px 9px",
+                    fontSize: 11.5,
+                    border: "1px solid var(--accent)",
+                    borderRadius: 6,
+                    background: "transparent",
+                    color: "var(--accent)",
+                    cursor: "pointer",
+                  }}
+                >
+                  <ArrowUpCircle size={13} />
+                  {t("appSettings.upgradeToVersion", { version: latestVersion })}
+                </button>
+              )}
+              {!checkingVersion && latestVersion && !hasVersionUpdate && (
+                <span
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 4,
+                    fontSize: 11,
+                    color: "var(--success)",
+                  }}
+                >
+                  <Check size={12} /> {t("appSettings.upToDate")}
+                </span>
+              )}
+            </span>
+          </div>
+        )}
       </div>
 
       <div style={s.hooksPanelCard}>
