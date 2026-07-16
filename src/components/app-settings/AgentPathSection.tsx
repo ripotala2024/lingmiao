@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Check, RefreshCw } from "lucide-react";
+import { ArrowUpCircle, Check, RefreshCw } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { normalizeSendShortcut } from "../../shortcuts";
 import s from "../../styles";
+import { useAgentLatestVersion } from "./useAgentLatestVersion";
 import {
   APP_SETTINGS_CHANGED_EVENT,
   DEFAULT_APP_SETTINGS,
@@ -47,6 +48,39 @@ const hintStyle: React.CSSProperties = {
   fontSize: 11,
   color: "var(--text-hint)",
   marginTop: 3,
+};
+
+const latestRowStyle: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+  marginTop: 4,
+};
+
+const checkingStyle: React.CSSProperties = {
+  fontSize: 11,
+  color: "var(--text-hint)",
+};
+
+const upToDateStyle: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 4,
+  fontSize: 11,
+  color: "var(--success)",
+};
+
+const upgradeBtnStyle: React.CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 4,
+  padding: "3px 9px",
+  fontSize: 11.5,
+  border: "1px solid var(--accent)",
+  borderRadius: 6,
+  background: "transparent",
+  color: "var(--accent)",
+  cursor: "pointer",
 };
 
 const actionButtonStyle: React.CSSProperties = {
@@ -217,6 +251,12 @@ export function AgentPathSection({ agentKey }: { agentKey: AgentKey }) {
   const versionValue = versions[versionField];
   const forceTuiEnabled = settings.claude_force_default_tui;
 
+  const { latest, checking, hasUpdate, triggerUpgrade } = useAgentLatestVersion(
+    agentKey,
+    versionValue,
+    { getSettings: () => settings },
+  );
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 18, flexShrink: 0 }}>
       {error && <div style={{ color: "var(--danger)", fontSize: 12.5 }}>{error}</div>}
@@ -292,6 +332,22 @@ export function AgentPathSection({ agentKey }: { agentKey: AgentKey }) {
           spellCheck={false}
         />
         <span style={hintStyle}>{t("appSettings.versionsHint")}</span>
+        {versionValue && (
+          <div style={latestRowStyle}>
+            {checking && <span style={checkingStyle}>{t("appSettings.checkingLatest")}</span>}
+            {!checking && latest && hasUpdate && (
+              <button type="button" style={upgradeBtnStyle} onClick={triggerUpgrade}>
+                <ArrowUpCircle size={13} />
+                {t("appSettings.upgradeToVersion", { version: latest })}
+              </button>
+            )}
+            {!checking && latest && !hasUpdate && (
+              <span style={upToDateStyle}>
+                <Check size={12} /> {t("appSettings.upToDate")}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {agentKey === "claude" && (
