@@ -440,6 +440,7 @@ pub fn run() {
             app_settings::save_open_file_panel_on_project_open,
             app_settings::detect_agent_paths,
             app_settings::detect_agent_versions_for_settings,
+            app_settings::fetch_latest_agent_version,
             app_settings::get_system_fonts,
             notification::get_notifications,
             notification::mark_notification_read,

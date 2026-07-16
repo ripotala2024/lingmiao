@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 use std::path::Path;
@@ -702,6 +704,45 @@ fn agent_npm_package(agent: &str) -> Option<&'static str> {
 fn parse_npm_latest_version(json: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     value.get("version")?.as_str().map(|s| s.to_string())
+}
+
+static LATEST_VERSION_CACHE: OnceLock<Mutex<HashMap<String, (String, Instant)>>> = OnceLock::new();
+const LATEST_VERSION_TTL: Duration = Duration::from_secs(15 * 60);
+
+/// 查 agent 对应 npm 包的最新版本（走 npmmirror 镜像，15min 内存缓存，8s 超时）。
+#[tauri::command]
+pub async fn fetch_latest_agent_version(agent: String) -> Result<String, String> {
+    let pkg = agent_npm_package(&agent).ok_or_else(|| format!("unknown agent: {agent}"))?;
+
+    {
+        let cache = LATEST_VERSION_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let guard = cache.lock();
+        if let Some((v, at)) = guard.get(&agent) {
+            if at.elapsed() < LATEST_VERSION_TTL {
+                return Ok(v.clone());
+            }
+        }
+    }
+
+    let url = format!("https://registry.npmmirror.com/{pkg}/latest");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let body = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let version =
+        parse_npm_latest_version(&body).ok_or_else(|| "failed to parse latest version".to_string())?;
+
+    let cache = LATEST_VERSION_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    cache.lock().insert(agent, (version.clone(), Instant::now()));
+    Ok(version)
 }
 
 pub fn detect_claude_version() -> Option<String> {
