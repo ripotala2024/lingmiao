@@ -173,7 +173,7 @@ fn sanitize_url(url: &Option<String>) -> Option<String> {
 }
 
 /// Simple semver comparison (major.minor.patch).
-fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     let parse = |s: &str| -> Vec<u64> {
         s.split('.')
             .map(|part| part.parse::<u64>().unwrap_or(0))

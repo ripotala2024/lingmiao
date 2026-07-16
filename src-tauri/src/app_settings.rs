@@ -688,6 +688,22 @@ fn parse_semver(v: &str) -> (u32, u32, u32) {
     )
 }
 
+/// agent 名 → npm 包名映射。用于查最新版与拼升级命令。
+fn agent_npm_package(agent: &str) -> Option<&'static str> {
+    match agent {
+        "claude" => Some("@anthropic-ai/claude-code"),
+        "codex" => Some("@openai/codex"),
+        "happy" => Some("happy-coder"),
+        _ => None,
+    }
+}
+
+/// 从 npm registry `<pkg>/latest` 响应 JSON 解析 version 字段。
+fn parse_npm_latest_version(json: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    value.get("version")?.as_str().map(|s| s.to_string())
+}
+
 pub fn detect_claude_version() -> Option<String> {
     let cache = CACHED_CLAUDE_VERSION.get_or_init(|| Mutex::new(None));
     let mut guard = cache.lock();
@@ -770,6 +786,26 @@ pub async fn get_system_fonts() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_agent_npm_package_maps_known_agents() {
+        assert_eq!(agent_npm_package("claude"), Some("@anthropic-ai/claude-code"));
+        assert_eq!(agent_npm_package("codex"), Some("@openai/codex"));
+        assert_eq!(agent_npm_package("happy"), Some("happy-coder"));
+        assert_eq!(agent_npm_package("unknown"), None);
+    }
+
+    #[test]
+    fn test_parse_npm_latest_version_extracts_version() {
+        let json = r#"{"name":"@openai/codex","version":"0.144.4","dist":{}}"#;
+        assert_eq!(parse_npm_latest_version(json).as_deref(), Some("0.144.4"));
+    }
+
+    #[test]
+    fn test_parse_npm_latest_version_rejects_missing_field() {
+        assert_eq!(parse_npm_latest_version(r#"{"name":"x"}"#), None);
+        assert_eq!(parse_npm_latest_version("not json"), None);
+    }
 
     #[test]
     fn normalize_keeps_happy_urls_trimmed() {
