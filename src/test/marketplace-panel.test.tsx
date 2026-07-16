@@ -34,6 +34,23 @@ describe("LingmiaoMarketplacePanel 状态", () => {
     expect(screen.getByText("安装")).toBeTruthy();
   });
 
+  it("claude-mem@thedotmack 已内置，市场列表中不展示", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "lingmiao_plugin_status")
+        return Promise.resolve({
+          marketplaces: [{ name: "lingmiaoai", url: "https://cnb.cool/x.git" }],
+          plugins: [
+            { name: "aib@lingmiaoai", installed: true, enabled: true, version: "2.4.16", lastUpdated: "", isDefault: true },
+            { name: "claude-mem@thedotmack", installed: false, enabled: false, version: "", lastUpdated: "", isDefault: true },
+          ],
+        });
+      return Promise.resolve(null);
+    });
+    render(<LingmiaoMarketplacePanel />);
+    await waitFor(() => expect(screen.getByText("aib@lingmiaoai")).toBeTruthy());
+    expect(screen.queryByText("claude-mem@thedotmack")).toBeNull();
+  });
+
   it("市场行更新调 lingmiao_marketplace_refresh hard=false", async () => {
     const { default: userEvent } = await import("@testing-library/user-event");
     render(<LingmiaoMarketplacePanel />);

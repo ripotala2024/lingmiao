@@ -13,6 +13,9 @@ interface SyncSummary {
   failures: string[];
 }
 
+// claude-mem 能力已内置到 aib 插件，市场里不再单独展示，避免用户误装重复组件
+const HIDDEN_PLUGINS = new Set(["claude-mem@thedotmack"]);
+
 export function LingmiaoMarketplacePanel() {
   const [data, setData] = useState<MarketplaceStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -214,9 +217,11 @@ export function LingmiaoMarketplacePanel() {
       ))}
 
       <div style={s.lingmiaoSectionTitle}>插件</div>
-      {data?.plugins.map((p) => (
-        <PluginRow key={p.name} plugin={p} busy={busy} onAction={onAction} onRefresh={pluginRefresh} />
-      ))}
+      {data?.plugins
+        .filter((p) => !HIDDEN_PLUGINS.has(p.name))
+        .map((p) => (
+          <PluginRow key={p.name} plugin={p} busy={busy} onAction={onAction} onRefresh={pluginRefresh} />
+        ))}
 
       {logs.length > 0 ? (
         <pre ref={logBoxRef} style={s.initLogBox}>
