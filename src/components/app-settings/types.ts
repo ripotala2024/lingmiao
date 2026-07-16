@@ -131,3 +131,10 @@ export interface HappyEffectiveUrls {
 /** HappyPanel 请求开 shell 跑 happy 登录；detail.force 决定是否带 --force。 */
 export const OPEN_HAPPY_LOGIN_EVENT = "lingmiao:open-happy-login";
 
+/** 请求把 agent 升级命令送进内嵌 shell 执行。 */
+export const OPEN_AGENT_UPGRADE_EVENT = "lingmiao:open-agent-upgrade";
+
+export interface AgentUpgradeDetail {
+  command: string;
+}
+
