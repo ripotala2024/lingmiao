@@ -592,11 +592,11 @@ mod incremental_tests {
 #[tauri::command]
 pub async fn read_session_metrics(session_path: String) -> Result<SessionMetrics, String> {
     tokio::task::spawn_blocking(move || {
-        let path = std::path::Path::new(&session_path);
-        if !path.exists() {
-            return Err(format!("Session file not found: {}", session_path));
-        }
-        Ok(parse_session_metrics_cached(path))
+        // 存量 sessionPath 可能指向不存在的主仓编码目录，真实文件在 worktree 兄弟
+        // 目录里。解析真实落点后再 stat/parse，避免误报 0B / 文件未找到。
+        let real_path = crate::session::resolve_existing_session_path(&session_path)
+            .ok_or_else(|| format!("Session file not found: {}", session_path))?;
+        Ok(parse_session_metrics_cached(&real_path))
     })
     .await
     .map_err(|e| format!("read_session_metrics join error: {}", e))?

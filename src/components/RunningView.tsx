@@ -32,6 +32,7 @@ import {
   CheckCircle2,
   Download,
   Terminal as TerminalIcon,
+  Wrench,
 } from "lucide-react";
 
 interface SessionMetrics {
@@ -104,6 +105,7 @@ export function RunningView({
   getRestoreState,
   onRename,
   onGenerateName,
+  onRepairSession,
   themeVariant,
   terminalFontSize,
   terminalScrollback,
@@ -129,6 +131,7 @@ export function RunningView({
   getRestoreState?: () => { initialData?: string; initialSnapshot?: string };
   onRename: (name: string) => void;
   onGenerateName: () => Promise<void>;
+  onRepairSession?: (realPath: string) => void;
   themeVariant: ThemeVariant;
   terminalFontSize: TerminalFontSize;
   terminalScrollback: TerminalScrollback;
@@ -239,6 +242,25 @@ export function RunningView({
     } catch (err) {
       showToast(t("running.sessionFilePathCopyFailed", { error: String(err) }), "error");
       return false;
+    }
+  };
+
+  const [repairing, setRepairing] = useState(false);
+  const handleRepairSession = async () => {
+    if (!sessionPath || repairing) return;
+    setRepairing(true);
+    try {
+      const realPath = await invoke<string | null>("repair_session_path", { sessionPath });
+      if (realPath) {
+        onRepairSession?.(realPath);
+        showToast(t("running.repairSuccess"), "success");
+      } else {
+        showToast(t("running.repairNotFound"), "error");
+      }
+    } catch {
+      showToast(t("running.repairNotFound"), "error");
+    } finally {
+      setRepairing(false);
     }
   };
 
@@ -425,6 +447,31 @@ export function RunningView({
               />
             </button>
           )}
+          {!editingTitle &&
+            sessionPath &&
+            (currentMetricsState?.status === "failed" ||
+              (currentMetricsState?.status === "ready" &&
+                metrics?.session_file_bytes === 0)) && (
+              <button
+                type="button"
+                data-testid="repair-session"
+                title={t("running.repairSession")}
+                disabled={repairing}
+                style={{
+                  ...s.taskRenameBtn,
+                  flexShrink: 0,
+                  color: "var(--text-secondary)",
+                  opacity: repairing ? 1 : hoverHeader ? 1 : 0.65,
+                  background:
+                    hoverHeader && !repairing ? "var(--bg-input)" : "transparent",
+                  cursor: repairing ? "not-allowed" : "pointer",
+                  transition: "opacity 0.15s ease, background 0.15s ease, color 0.15s ease",
+                }}
+                onClick={handleRepairSession}
+              >
+                <Wrench size={13} strokeWidth={2.25} className={repairing ? "spin" : ""} />
+              </button>
+            )}
         </div>
         {isActive && (
           <>

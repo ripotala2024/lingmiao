@@ -56,6 +56,7 @@ export function ProjectPage({
   onToggleTaskStar,
   onRenameTask,
   onGenerateTaskName,
+  onRepairSessionPath,
   onSubmitTask,
   onRunTodoTask,
   onUpdateTodo,
@@ -113,6 +114,7 @@ export function ProjectPage({
   onToggleTaskStar: (id: string) => void;
   onRenameTask: (id: string, name: string) => void;
   onGenerateTaskName: (id: string) => Promise<void>;
+  onRepairSessionPath: (id: string, realPath: string) => void;
   onSubmitTask: (t: {
     prompt: string;
     agent: AgentType;
@@ -626,6 +628,7 @@ export function ProjectPage({
                   getRestoreState={() => getTaskRestoreState(task.id)}
                   onRename={(name) => onRenameTask(task.id, name)}
                   onGenerateName={() => onGenerateTaskName(task.id)}
+                  onRepairSession={(realPath) => onRepairSessionPath(task.id, realPath)}
                   themeVariant={themeVariant}
                   terminalFontSize={terminalFontSize}
                   terminalScrollback={terminalScrollback}

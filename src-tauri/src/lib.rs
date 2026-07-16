@@ -419,6 +419,7 @@ pub fn run() {
             happy::happy_auth_logout,
             analytics::read_session_metrics,
             session::read_session_messages,
+            session::repair_session_path,
             session::export_session_markdown,
             config::init_project_config,
             config::read_project_config,

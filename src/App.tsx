@@ -1372,6 +1372,29 @@ function App() {
     });
   }
 
+  // 修复存量任务里指向不存在主仓目录的会话路径：只回填 *SessionPath（sessionId 不变），
+  // 让读取链路命中真实 worktree 兄弟目录文件。
+  function handleRepairSessionPath(taskId: string, realPath: string) {
+    setTasks((prev) => {
+      let changed = false;
+      const next = prev.map((task) => {
+        if (task.id !== taskId) return task;
+        const isClaude = task.agent === "claude" || task.agent === "happy";
+        const current = isClaude ? task.claudeSessionPath : task.codexSessionPath;
+        if (current === realPath) return task;
+        changed = true;
+        return isClaude
+          ? { ...task, claudeSessionPath: realPath }
+          : { ...task, codexSessionPath: realPath };
+      });
+      if (changed) {
+        const task = next.find((t) => t.id === taskId);
+        if (task) persistProjectTasks(task.projectId, next, showToast, formatSaveTasksError);
+      }
+      return changed ? next : prev;
+    });
+  }
+
   // happy 自分配的 cuid，供 `happy resume <id>`。与 claude transcript（claudeSession*）分开存。
   function updateTaskHappySession(taskId: string, happySessionId: string) {
     setTasks((prev) => {
@@ -1508,6 +1531,7 @@ function App() {
               onToggleTaskStar={handleToggleTaskStar}
               onRenameTask={handleRenameTask}
               onGenerateTaskName={handleGenerateTaskName}
+              onRepairSessionPath={handleRepairSessionPath}
               onSubmitTask={(taskInput) => handleSubmitTask(project, taskInput)}
               onRunTodoTask={handleRunTodoTask}
               onUpdateTodo={handleUpdateTodo}

@@ -712,7 +712,11 @@ pub async fn read_session_messages(
     // 此时返回哨兵串让前端展示友好提示，而非裸 `os error 2`。
     // 全部文件 I/O + parse 都在阻塞线程池执行，避免占用 tokio 异步 runtime。
     tokio::task::spawn_blocking(move || {
-        let content = std::fs::read_to_string(&session_path).map_err(|e| {
+        // 存量 sessionPath 可能指向不存在的主仓编码目录，真实文件在 worktree 兄弟
+        // 目录里。先解析真实落点；解析不到才当作已清理返回哨兵。
+        let real_path = resolve_existing_session_path(&session_path)
+            .ok_or_else(|| "SESSION_FILE_MISSING".to_string())?;
+        let content = std::fs::read_to_string(&real_path).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 "SESSION_FILE_MISSING".to_string()
             } else {
@@ -739,6 +743,18 @@ pub async fn read_session_messages(
     })
     .await
     .map_err(|e| format!("read_session_messages join error: {}", e))?
+}
+
+/// 修复存量任务里指向不存在主仓目录的 `claudeSessionPath`：扫 worktree 兄弟目录
+/// 找到真实 jsonl，返回其绝对路径供前端回填。找不到（真已清理）返回 None。
+#[tauri::command]
+pub async fn repair_session_path(session_path: String) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        Ok(resolve_existing_session_path(&session_path)
+            .map(|p| p.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| format!("repair_session_path join error: {}", e))?
 }
 
 fn is_codex_format(lines: &[&str]) -> bool {
@@ -1294,6 +1310,26 @@ fn find_claude_session_in_sibling_dirs(main_dir: &Path, session_id: &str) -> Opt
         }
     }
     best
+}
+
+/// 解析存量 `claudeSessionPath` 的真实落点。历史上任务在 worktree 里跑时，Claude
+/// 按进程 cwd 把 jsonl 写进 `<主仓编码>--claude-worktrees-<name>` 兄弟目录，但 nezha
+/// 却把 sessionPath 记成主仓编码目录下的路径（从不存在）。原路径存在则直接返回；
+/// 否则取文件名 uuid，按 sibling 目录扫描回退到真实文件。
+///
+/// 仅处理 Claude 路径（文件名为 uuid 且父目录在 `.claude/projects` 形态下）；Codex
+/// 会话不落 worktree 兄弟目录，原路径缺失即视为已清理，返回 None。
+pub(crate) fn resolve_existing_session_path(session_path: &str) -> Option<PathBuf> {
+    let path = Path::new(session_path);
+    if path.exists() {
+        return Some(path.to_path_buf());
+    }
+    let session_id = path.file_stem().and_then(|s| s.to_str())?;
+    if !is_uuid_like(session_id) {
+        return None;
+    }
+    let main_dir = path.parent()?;
+    find_claude_session_in_sibling_dirs(main_dir, session_id)
 }
 
 /// Returns true if `path` is a Claude session JSONL that contains a
@@ -2927,5 +2963,45 @@ mod worktree_drift_tests {
             last_cwd_in_session_file(f.path()),
             Some("/proj/.claude/worktrees/feat-x".to_string())
         );
+    }
+
+    #[test]
+    fn resolve_existing_session_path_returns_self_when_exists() {
+        let (_root, main_dir, _wt) = setup_projects();
+        let target = main_dir.join(format!("{SID}.jsonl"));
+        fs::write(&target, "{}\n").unwrap();
+
+        let got = resolve_existing_session_path(target.to_str().unwrap());
+        assert_eq!(got, Some(target));
+    }
+
+    #[test]
+    fn resolve_existing_session_path_falls_back_to_sibling() {
+        let (_root, main_dir, wt_dir) = setup_projects();
+        // 存储路径指向主仓目录（不存在），真实文件在 worktree 兄弟目录。
+        let stored = main_dir.join(format!("{SID}.jsonl"));
+        let real = wt_dir.join(format!("{SID}.jsonl"));
+        fs::write(&real, "{}\n").unwrap();
+
+        let got = resolve_existing_session_path(stored.to_str().unwrap());
+        assert_eq!(got, Some(real));
+    }
+
+    #[test]
+    fn resolve_existing_session_path_none_when_absent_everywhere() {
+        let (_root, main_dir, _wt) = setup_projects();
+        let stored = main_dir.join(format!("{SID}.jsonl"));
+
+        assert_eq!(resolve_existing_session_path(stored.to_str().unwrap()), None);
+    }
+
+    #[test]
+    fn resolve_existing_session_path_ignores_non_uuid_stem() {
+        let (_root, main_dir, wt_dir) = setup_projects();
+        // 文件名非 uuid：即便兄弟目录有同名文件也不应扫描回退。
+        let stored = main_dir.join("not-a-uuid.jsonl");
+        fs::write(wt_dir.join("not-a-uuid.jsonl"), "{}\n").unwrap();
+
+        assert_eq!(resolve_existing_session_path(stored.to_str().unwrap()), None);
     }
 }
