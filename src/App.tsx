@@ -1034,7 +1034,19 @@ function App() {
     if (isLiveTerminalTaskStatus(task.status)) {
       const project = projects.find((p) => p.id === task.projectId);
       const projectPath = task.worktreePath ?? project?.path ?? "";
-      invoke("complete_task", { taskId, projectPath })
+      // happy 任务：标记完成 = 归档 happy 会话（等价 web "Archive" 按钮）。
+      // best-effort：归档失败不阻断本地完成，仅提示；服务端归档后 happy CLI
+      // 会自行优雅退出，避免 SIGKILL 留下 running 僵尸会话。
+      const archiveFirst =
+        task.agent === "happy" && task.happySessionId
+          ? invoke("happy_archive_session", { sessionId: task.happySessionId }).catch(
+              (e: unknown) => {
+                showToast(t("toast.happyArchiveFailed", { error: String(e) }));
+              }
+            )
+          : Promise.resolve();
+      archiveFirst
+        .then(() => invoke("complete_task", { taskId, projectPath }))
         .then(() => {
           tm.removeTaskBuffers([taskId]);
           scheduleForDoneTask(taskId);

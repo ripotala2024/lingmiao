@@ -433,6 +433,52 @@ pub fn resolve_webapp_url() -> String {
     pick_url(&settings_url, &shell_env_value("HAPPY_WEBAPP_URL"), HAPPY_DEFAULT_WEBAPP_URL)
 }
 
+/// 构造归档端点 URL：`{server_url}/v1/sessions/{cuid}/archive`。
+/// 与 happy web "Archive" 按钮打的端点一致。
+fn build_archive_url(server_url: &str, cuid: &str) -> String {
+    format!(
+        "{}/v1/sessions/{}/archive",
+        server_url.trim_end_matches('/'),
+        cuid
+    )
+}
+
+/// 归档一个 happy 会话（等价于 web/mobile 的 "Archive" 按钮）。
+///
+/// nezha 里"标记完成"映射到 happy 的归档：把服务端 session 的 lifecycleState
+/// 置为 archived，happy CLI 收到信号后会自行优雅退出。这样避免 SIGKILL 杀进程
+/// 留下服务端仍为 running 的僵尸会话。认证方式复用 happy_list_local_sessions：
+/// 从 ~/.happy/access.key 读 token，serverUrl 走 resolve_server_url。
+#[tauri::command]
+pub async fn happy_archive_session(session_id: String) -> Result<(), String> {
+    let token = tokio::task::spawn_blocking(|| {
+        let home = happy_home().ok_or_else(|| "HAPPY_NOT_LOGGED_IN".to_string())?;
+        std::fs::read_to_string(home.join("access.key"))
+            .ok()
+            .and_then(|c| parse_access_token(&c))
+            .ok_or_else(|| "HAPPY_NOT_LOGGED_IN".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let url = build_archive_url(&resolve_server_url(), &session_id);
+    let resp = reqwest::Client::new()
+        .post(&url)
+        .header("Authorization", format!("Bearer {}", token))
+        .header("X-Happy-Client", "cli-coding-session/nezha")
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err("HAPPY_AUTH_EXPIRED".to_string());
+    }
+    if !resp.status().is_success() {
+        return Err(format!("HAPPY_ARCHIVE_FAILED status={}", resp.status()));
+    }
+    Ok(())
+}
+
 /// 当前生效的 happy server / webapp URL（优先级：settings > env > 默认值）。
 #[derive(Debug, Serialize, PartialEq)]
 pub struct HappyEffectiveUrls {
@@ -659,6 +705,24 @@ mod tests {
     fn parses_token() {
         let s = r#"{"encryption":"abc","token":"tok123"}"#;
         assert_eq!(parse_access_token(s).as_deref(), Some("tok123"));
+    }
+
+    #[test]
+    fn archive_url_built_from_server_and_cuid() {
+        // 归档端点 = web "Archive" 按钮打的 /v1/sessions/{cuid}/archive。
+        assert_eq!(
+            build_archive_url("https://happy-api.nexus.lingmiaoai.com", "cmqvshfac0littp0uw2zqhycz"),
+            "https://happy-api.nexus.lingmiaoai.com/v1/sessions/cmqvshfac0littp0uw2zqhycz/archive"
+        );
+    }
+
+    #[test]
+    fn archive_url_trims_trailing_slash() {
+        // server_url 带尾斜杠时不应产生双斜杠。
+        assert_eq!(
+            build_archive_url("https://x.com/", "abc"),
+            "https://x.com/v1/sessions/abc/archive"
+        );
     }
 
     #[test]
