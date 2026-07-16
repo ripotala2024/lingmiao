@@ -452,6 +452,7 @@ pub fn run() {
             lingmiao_init::lingmiao_plugin_refresh,
             lingmiao_init::lingmiao_init_cleanup_git,
             lingmiao_init::lingmiao_init_claude,
+            lingmiao_init::lingmiao_init_bun,
             lingmiao_init::lingmiao_init_npm_packages,
             lingmiao_init::lingmiao_init_agent_browser,
             lingmiao_init::lingmiao_init_rtk,
