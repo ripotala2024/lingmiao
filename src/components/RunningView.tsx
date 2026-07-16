@@ -33,7 +33,9 @@ import {
   Download,
   Terminal as TerminalIcon,
   Wrench,
+  ExternalLink,
 } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 interface SessionMetrics {
   duration_secs: number;
@@ -165,6 +167,7 @@ export function RunningView({
   const [generatingName, setGeneratingName] = useState(false);
   const [worktreeBusy, setWorktreeBusy] = useState<"merge" | "discard" | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [openingHappyWeb, setOpeningHappyWeb] = useState(false);
   const [bannerCompact, setBannerCompact] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const interruptedBannerRef = useRef<HTMLDivElement>(null);
@@ -246,6 +249,22 @@ export function RunningView({
   };
 
   const [repairing, setRepairing] = useState(false);
+  const handleOpenHappyWeb = async () => {
+    if (openingHappyWeb || !task.happySessionId) return;
+    setOpeningHappyWeb(true);
+    try {
+      const urls = await invoke<{ server_url: string; webapp_url: string }>(
+        "happy_effective_urls"
+      );
+      const base = urls.webapp_url.trim().replace(/\/+$/, "");
+      await openUrl(`${base}/session/${task.happySessionId}`);
+    } catch (e) {
+      showToast(t("toast.happyOpenWebFailed", { error: String(e) }), "error");
+    } finally {
+      setOpeningHappyWeb(false);
+    }
+  };
+
   const handleRepairSession = async () => {
     if (!sessionPath || repairing) return;
     setRepairing(true);
@@ -472,6 +491,27 @@ export function RunningView({
                 <Wrench size={13} strokeWidth={2.25} className={repairing ? "spin" : ""} />
               </button>
             )}
+          {!editingTitle && task.agent === "happy" && task.happySessionId && (
+            <button
+              type="button"
+              data-testid="open-happy-web"
+              title={t("running.openHappyWeb")}
+              disabled={openingHappyWeb}
+              style={{
+                ...s.taskRenameBtn,
+                flexShrink: 0,
+                color: "var(--text-secondary)",
+                opacity: openingHappyWeb ? 1 : hoverHeader ? 1 : 0.65,
+                background:
+                  hoverHeader && !openingHappyWeb ? "var(--bg-input)" : "transparent",
+                cursor: openingHappyWeb ? "not-allowed" : "pointer",
+                transition: "opacity 0.15s ease, background 0.15s ease, color 0.15s ease",
+              }}
+              onClick={handleOpenHappyWeb}
+            >
+              <ExternalLink size={13} strokeWidth={2.25} />
+            </button>
+          )}
         </div>
         {isActive && (
           <>
