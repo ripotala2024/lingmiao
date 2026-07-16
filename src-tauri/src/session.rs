@@ -1234,7 +1234,14 @@ fn find_claude_session_file(session_id: &str, project_path: &str) -> Option<Path
     // Fast path: UUID session IDs map directly to filenames.
     if is_uuid_like(session_id) {
         let file = sessions_dir.join(format!("{}.jsonl", session_id));
-        return if file.exists() { Some(file) } else { None };
+        if file.exists() {
+            return Some(file);
+        }
+        // 兜底:Claude Code 的 jsonl 跟随 agent cwd 编码目录。会话中途进入
+        // .claude/worktrees/<name> 时整个文件被搬到
+        // `<encoded-main>--claude-worktrees-<name>` 这样的兄弟目录,任务结束后
+        // 停在那里。按主目录编码前缀扫描兄弟目录找同名 uuid。
+        return find_claude_session_in_sibling_dirs(&sessions_dir, session_id);
     }
 
     // Slow path: human-readable slug — scan file contents for a matching
@@ -1250,6 +1257,43 @@ fn find_claude_session_file(session_id: &str, project_path: &str) -> Option<Path
         }
     }
     None
+}
+
+/// 在 `~/.claude/projects/` 下按 `<encoded-main>-` 前缀扫描兄弟编码目录,
+/// 查找同名 `<session_id>.jsonl`。覆盖 worktree(`--claude-worktrees-<name>`)
+/// 及其他 cwd 子路径编码目录。命中多个时取最近修改的(同 uuid 理论上只有一份,
+/// 防御历史残留)。
+fn find_claude_session_in_sibling_dirs(main_dir: &Path, session_id: &str) -> Option<PathBuf> {
+    let projects_root = main_dir.parent()?;
+    let main_name = main_dir.file_name()?.to_str()?;
+    let prefix = format!("{}-", main_name);
+    let file_name = format!("{}.jsonl", session_id);
+
+    let mut best: Option<PathBuf> = None;
+    for entry in std::fs::read_dir(projects_root).ok()?.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let Some(name) = dir.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.starts_with(&prefix) {
+            continue;
+        }
+        let candidate = dir.join(&file_name);
+        if !candidate.is_file() {
+            continue;
+        }
+        let newer = match &best {
+            Some(cur) => session_modified_at(&candidate) > session_modified_at(cur),
+            None => true,
+        };
+        if newer {
+            best = Some(candidate);
+        }
+    }
+    best
 }
 
 /// Returns true if `path` is a Claude session JSONL that contains a
@@ -1897,7 +1941,7 @@ fn run_status_session_watcher(
         }
 }
 
-/// 供 `resume_task` 使用：根据已知的 session_id 查找会话文件并开始监视。
+/// 供 `resume_task` 使用:根据已知的 session_id 查找会话文件并开始监视。
 pub(crate) fn spawn_resume_session_watcher(
     app: AppHandle,
     task_id: String,
@@ -1910,8 +1954,57 @@ pub(crate) fn spawn_resume_session_watcher(
     });
 }
 
-// ── Markdown export ──────────────────────────────────────────────────────────
+/// resume 前解析真实工作目录:Claude Code 的 `--resume <uuid>` 只在
+/// 「当前 cwd 对应的编码目录」里找会话。若会话中途进入 worktree,jsonl 已被
+/// 搬到 worktree 编码目录,必须用会话内最后一条记录的 cwd 作为 resume 的
+/// 工作目录才能找到会话。文件仍在主目录编码路径时返回 None(按 project_path 恢复)。
+pub(crate) fn resolve_claude_resume_cwd(session_id: &str, project_path: &str) -> Option<String> {
+    let main_dir = claude_sessions_dir_for_project(project_path)?;
+    if !is_uuid_like(session_id) {
+        return None;
+    }
+    // 主目录已有该会话:无需改 cwd。
+    if main_dir.join(format!("{}.jsonl", session_id)).exists() {
+        return None;
+    }
+    let path = find_claude_session_in_sibling_dirs(&main_dir, session_id)?;
+    let cwd = last_cwd_in_session_file(&path)?;
+    // 只接受 project_path 内部的目录(worktree 是其子目录),避免把任务
+    // cwd 切到项目外;目录不存在(worktree 已删)时回退主目录。
+    if cwd != project_path
+        && Path::new(&cwd).is_dir()
+        && Path::new(&cwd).starts_with(project_path)
+    {
+        Some(cwd)
+    } else {
+        None
+    }
+}
 
+/// 读取会话 jsonl 中最后一条带 `cwd` 字段的记录。文件按 64KB 尾部窗口读取,
+/// 避免大会话全量载入。
+fn last_cwd_in_session_file(path: &Path) -> Option<String> {
+    const TAIL_WINDOW: u64 = 64 * 1024;
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(TAIL_WINDOW);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = String::new();
+    file.read_to_string(&mut buf).ok()?;
+    for line in buf.lines().rev() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if let Some(cwd) = v.get("cwd").and_then(serde_json::Value::as_str) {
+            if !cwd.is_empty() {
+                return Some(cwd.to_string());
+            }
+        }
+    }
+    None
+}
+
+// ── Markdown export ──────────────────────────────────────────────────────────
 /// 导出允许处理的会话文件最大尺寸（200MB）。超过则拒绝，避免一次性 read_to_string
 /// 把进程拉爆。此限制比 summary 的 50MB 更宽松，因为导出是用户主动触发、单次操作。
 const MAX_SESSION_BYTES_FOR_EXPORT: u64 = 200 * 1024 * 1024;
@@ -2695,5 +2788,60 @@ mod pagination_tests {
         assert_eq!(page.total, 0);
         assert!(page.messages.is_empty());
         assert!(!page.has_more);
+    }
+}
+
+#[cfg(test)]
+mod worktree_drift_tests {
+    use super::*;
+    use std::io::Write;
+
+    /// 模拟 ~/.claude/projects/ 布局:主编码目录 + worktree 兄弟编码目录。
+    fn setup_projects() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let root = tempfile::tempdir().unwrap();
+        let main_dir = root.path().join("-Volumes-code-proj");
+        let wt_dir = root
+            .path()
+            .join("-Volumes-code-proj--claude-worktrees-feat-x");
+        fs::create_dir_all(&main_dir).unwrap();
+        fs::create_dir_all(&wt_dir).unwrap();
+        (root, main_dir, wt_dir)
+    }
+
+    const SID: &str = "fccd60a7-e47b-4094-938e-991ff332fc65";
+
+    #[test]
+    fn sibling_dir_lookup_finds_relocated_session() {
+        let (_root, main_dir, wt_dir) = setup_projects();
+        let target = wt_dir.join(format!("{SID}.jsonl"));
+        fs::write(&target, "{}\n").unwrap();
+
+        let found = find_claude_session_in_sibling_dirs(&main_dir, SID);
+        assert_eq!(found, Some(target));
+    }
+
+    #[test]
+    fn sibling_dir_lookup_misses_unrelated_prefix_and_absent_file() {
+        let (_root, main_dir, _wt) = setup_projects();
+        // 前缀不匹配的目录不应命中
+        let other = main_dir.parent().unwrap().join("-Volumes-code-other");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join(format!("{SID}.jsonl")), "{}\n").unwrap();
+
+        assert_eq!(find_claude_session_in_sibling_dirs(&main_dir, SID), None);
+    }
+
+    #[test]
+    fn last_cwd_reads_final_cwd_record() {
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        writeln!(f, r#"{{"type":"user","cwd":"/proj"}}"#).unwrap();
+        writeln!(f, r#"{{"type":"assistant"}}"#).unwrap();
+        writeln!(f, r#"{{"type":"user","cwd":"/proj/.claude/worktrees/feat-x"}}"#).unwrap();
+        writeln!(f, r#"not-json"#).unwrap();
+
+        assert_eq!(
+            last_cwd_in_session_file(f.path()),
+            Some("/proj/.claude/worktrees/feat-x".to_string())
+        );
     }
 }
