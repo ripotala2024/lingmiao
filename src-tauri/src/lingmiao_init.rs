@@ -24,10 +24,6 @@ pub const MARKETPLACES: &[(&str, &str)] = &[
         "openai-codex",
         "https://github.com/openai/codex-plugin-cc.git",
     ),
-    (
-        "thedotmack",
-        "https://github.com/thedotmack/claude-mem.git",
-    ),
 ];
 
 pub const INSTALL_PLUGINS: &[&str] = &[
@@ -36,7 +32,6 @@ pub const INSTALL_PLUGINS: &[&str] = &[
     "pyright-lsp@claude-plugins-official",
     "typescript-lsp@claude-plugins-official",
     "codex@openai-codex",
-    "claude-mem@thedotmack",
 ];
 
 pub const DISABLE_PLUGINS: &[&str] = &["example-skills@anthropic-agent-skills"];
@@ -113,6 +108,32 @@ fn run_shell_with(cmd_line: &str, kind: ShellKind) -> CmdResult {
 /// 默认 shell（sh -c / cmd /C）执行。
 fn run_shell(cmd_line: &str) -> CmdResult {
     run_shell_with(cmd_line, ShellKind::Default)
+}
+
+/// 在指定工作目录下执行（用于 `bun install` 必须在 worker 的 package.json 目录里跑）。
+fn run_shell_in(cmd_line: &str, cwd: &std::path::Path) -> CmdResult {
+    let (program, pre_args) = shell_program_args(ShellKind::Default);
+    let mut cmd = Command::new(program);
+    crate::subprocess::configure_background_command(&mut cmd);
+    for arg in pre_args {
+        cmd.arg(arg);
+    }
+    cmd.arg(cmd_line)
+        .current_dir(cwd)
+        .env("PATH", crate::app_settings::get_login_shell_path())
+        .stdin(Stdio::null());
+    match cmd.output() {
+        Ok(out) => CmdResult {
+            ok: out.status.success(),
+            stdout: String::from_utf8_lossy(&out.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+        },
+        Err(e) => CmdResult {
+            ok: false,
+            stdout: String::new(),
+            stderr: e.to_string(),
+        },
+    }
 }
 
 // ─── 平台/命令决策纯函数（无副作用，便于单测两平台分支）─────────────────────────
@@ -392,10 +413,10 @@ fn sync_marketplaces_inner(app: &tauri::AppHandle, token: &str, force: bool) -> 
         }
     }
     for plugin in INSTALL_PLUGINS {
-        // claude-mem 的 worker 依赖 Bun：安装该插件前先确保 Bun 存在，
-        // 否则插件 Setup hook 无法自动补依赖、worker 起不来（记忆功能不可用）。
-        // 仅记进度、不计入成败统计；失败也继续装插件（与改动前行为一致）。
-        if *plugin == "claude-mem@thedotmack" {
+        // aib 自带 claude-mem 记忆服务，其 worker 依赖 Bun：安装 aib 前先确保
+        // Bun 存在，否则插件 Setup hook 无法自动补依赖、worker 起不来（记忆功能
+        // 不可用）。仅记进度、不计入成败统计；失败也继续装插件。
+        if *plugin == "aib@lingmiaoai" {
             let (ok, detail) = ensure_bun_installed();
             emit(app, "lingmiao-market-progress", "确保 Bun 运行时", ok, &detail);
         }
@@ -416,7 +437,19 @@ fn sync_marketplaces_inner(app: &tauri::AppHandle, token: &str, force: bool) -> 
         let detail = mask_token(if r.ok { &r.stdout } else { &r.stderr }, token);
         step(app, &mut summary, &format!("禁用 {plugin}"), ok, &detail);
     }
-    // claude-mem@thedotmack 现随 INSTALL_PLUGINS 一并安装（官方记忆插件），不再卸载。
+    // 清退官版 claude-mem@thedotmack（记忆服务已随 aib 自带，worker 由 dev_tools
+    // 指向 aib 缓存内的 worker-cli.js；官版常驻 worker 会赖着旧路径且其子进程不带
+    // windowsHide 导致弹窗）。不计入成败统计，仅 emit 告知。
+    {
+        let (ok, detail) = uninstall_legacy_claude_mem();
+        emit(
+            app,
+            "lingmiao-market-progress",
+            "清退 claude-mem@thedotmack",
+            ok,
+            &detail,
+        );
+    }
     // 清理过时官版 claude-hud（HUD 已随 aib 自带）。不计入成败统计，仅 emit 告知。
     {
         let (ok, detail) = uninstall_legacy_claude_hud();
@@ -504,6 +537,54 @@ fn uninstall_legacy_claude_hud() -> (bool, String) {
             }
         } else {
             notes.push("无残留缓存".into());
+        }
+    }
+
+    (ok, notes.join("；"))
+}
+
+/// 清退官版 claude-mem@thedotmack：卸载插件 + 移除市场 + 删缓存和市场副本。
+/// 记忆服务已由 aib 自带；保留官版会让常驻 worker 赖着 thedotmack 路径，
+/// aib 更新后继续运行旧代码，并在 Windows 上反复弹 conhost 黑窗。
+fn uninstall_legacy_claude_mem() -> (bool, String) {
+    let mut notes: Vec<String> = Vec::new();
+    let mut ok = true;
+
+    for (label, cmd) in [
+        (
+            "插件",
+            "claude plugin uninstall claude-mem@thedotmack",
+        ),
+        ("市场", "claude plugin marketplace remove thedotmack"),
+    ] {
+        let r = run_shell(cmd);
+        if r.ok || legacy_cleanup_satisfied(&r.stderr) {
+            notes.push(format!("{label}已清退/本就不存在"));
+        } else {
+            ok = false;
+            notes.push(format!("{label}清退失败：{}", r.stderr.trim()));
+        }
+    }
+
+    if let Some(home) = crate::platform::home_dir() {
+        for (label, dir) in [
+            (
+                "插件缓存",
+                home.join(".claude/plugins/cache/thedotmack/claude-mem"),
+            ),
+            (
+                "市场副本",
+                home.join(".claude/plugins/marketplaces/thedotmack"),
+            ),
+        ] {
+            if !dir.exists() {
+                notes.push(format!("无残留{label}"));
+            } else if let Err(e) = std::fs::remove_dir_all(&dir) {
+                ok = false;
+                notes.push(format!("清理{label}失败：{e}"));
+            } else {
+                notes.push(format!("{label}已清除"));
+            }
         }
     }
 
@@ -869,6 +950,22 @@ pub(crate) fn build_step_detail(key: &str) -> Option<StepDetail> {
                 .map(|p| item((*p).to_string(), format!("npm install/update -g {p}")))
                 .collect(),
         }),
+        "bun" => Some(StepDetail {
+            key: "bun".into(),
+            label: "Bun 运行时（记忆服务依赖）".into(),
+            description: "aib 自带的 claude-mem 记忆服务 worker 依赖 Bun 及其缓存中的 zod。已装则跳过 Bun 安装；随后强制重建 worker 依赖，修复 zod 缓存损坏导致的会话启动 ENOENT / 记忆管理 program not found。"
+                .into(),
+            items: vec![
+                item(
+                    "安装 Bun".into(),
+                    "已装则跳过，否则 npm install -g bun".into(),
+                ),
+                item(
+                    "修复 worker 依赖".into(),
+                    "在 claude-mem 目录执行 bun install --force（失败回退 --no-cache）".into(),
+                ),
+            ],
+        }),
         "market" => Some(StepDetail {
             key: "market".into(),
             label: "插件市场 + 默认插件".into(),
@@ -1084,6 +1181,101 @@ fn ensure_bun_installed() -> (bool, String) {
             format!(
                 "Bun 安装失败，claude-mem 记忆功能暂不可用（可手动运行 `npm install -g bun`）：{}",
                 r.stderr.trim()
+            ),
+        )
+    }
+}
+
+/// 定位最新 aib 的 claude-mem 目录（含 package.json，用于 bun install）。
+/// 与 dev_tools::locate_worker_cli_in 同一套「按版本号数值段取最新」策略，
+/// 但这里只需目录、不校验 worker-cli.js，故独立实现避免耦合。
+fn locate_claude_mem_dir() -> Option<std::path::PathBuf> {
+    let home = crate::platform::home_dir()?;
+    let root = home
+        .join(".claude")
+        .join("plugins")
+        .join("cache")
+        .join("lingmiaoai")
+        .join("aib");
+    if !root.exists() {
+        return None;
+    }
+    // 版本号按数值段比较，避免字典序把 2.4.9 误判为大于 2.4.38
+    let ver_key = |name: &str| -> Vec<u64> {
+        name.split(|c: char| !c.is_ascii_digit())
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| s.parse::<u64>().ok())
+            .collect()
+    };
+    let latest = std::fs::read_dir(&root)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .max_by(|a, b| {
+            let ka = a.file_name().and_then(|n| n.to_str()).map(ver_key).unwrap_or_default();
+            let kb = b.file_name().and_then(|n| n.to_str()).map(ver_key).unwrap_or_default();
+            ka.cmp(&kb)
+        })?;
+    let dir = latest.join("mcp").join("claude-mem");
+    if dir.join("package.json").exists() {
+        Some(dir)
+    } else {
+        None
+    }
+}
+
+/// 修复/重建 claude-mem worker 的依赖。
+///
+/// 背景：worker-service.cjs 运行时 `require("zod/v3")` 等子路径，依赖解析到
+/// Bun 全局缓存 `~/.bun/install/cache/zod@x@@@1/`。若该缓存条目损坏或不完整
+/// （部分下载、跨机拷贝、旧版残留），worker 首次会话即报
+/// `ENOENT reading ...\.bun\install\cache\zod@4.4.3@@@1\v3\index.cjs`，
+/// 侧边记忆管理随之 "program not found"。而 version-check.js 的既有重试只在
+/// `bun install` 本身非零退出时触发，对「缓存损坏但 install 成功」无能为力。
+///
+/// 修复策略：在 worker 目录用 `bun install --force` 强制从 registry 重拉全部
+/// 依赖、覆盖损坏缓存条目。比手删缓存目录更稳（缓存名带 registry 变体后缀，
+/// 手删易漏）。--force 后仍失败则回退 --no-cache 完全绕开缓存。
+/// 返回 (是否执行了修复动作, 面向用户的说明)。幂等：可反复运行。
+fn repair_worker_deps() -> (bool, String) {
+    let Some(dir) = locate_claude_mem_dir() else {
+        return (false, "未找到 aib 自带记忆服务目录，跳过依赖修复".into());
+    };
+    if !bun_available() {
+        return (false, "Bun 不可用，跳过 worker 依赖修复".into());
+    }
+    // 先杀掉占用文件的 worker，否则 Windows 上 --force 重写 node_modules 会被锁
+    let _ = crate::dev_tools::restart_worker_blocking();
+
+    // worker 真正运行时需要的核心依赖：zod 及其 v3 子路径。判定成败以「zod/v3
+    // 是否就位」为准，而非 bun 退出码。
+    let zod_ok = || dir.join("node_modules").join("zod").join("v3").join("index.cjs").exists();
+
+    // 主路径：--ignore-scripts 跳过所有 postinstall。tree-sitter-* 这些包的
+    // postinstall 会连 GitHub 编译/下载原生二进制，国内网络必超时（实测
+    // ETIMEDOUT），且它们的纯 JS 部分仍会装上、原生二进制缺失只影响代码结构
+    // 解析增强、不影响记忆核心（存取观察依赖的是 zod）。跳过后 7s 装完、稳定退出。
+    let ignore = run_shell_in("bun install --force --ignore-scripts", &dir);
+    if ignore.ok || zod_ok() {
+        return (true, "已通过 `bun install --force --ignore-scripts` 重建 worker 依赖（记忆核心就绪）".into());
+    }
+    // 回退一：完全绕开缓存重拉（仍跳过脚本）
+    let nocache = run_shell_in("bun install --no-cache --force --ignore-scripts", &dir);
+    if nocache.ok || zod_ok() {
+        return (true, "已通过 `bun install --no-cache --ignore-scripts` 重建 worker 依赖".into());
+    }
+    // 回退二：不跳脚本硬装一次（网络好时能把 tree-sitter 二进制也装上）
+    let full = run_shell_in("bun install --force", &dir);
+    if full.ok || zod_ok() {
+        (true, "已通过 `bun install --force` 重建 worker 依赖".into())
+    } else {
+        (
+            true,
+            format!(
+                "worker 依赖修复未成功（可在 {} 手动运行 `bun install --force --ignore-scripts`）：{}",
+                dir.display(),
+                full.stderr.trim()
             ),
         )
     }
@@ -1310,6 +1502,34 @@ pub async fn lingmiao_init_claude() -> Result<CmdResult, String> {
     .map_err(|e| e.to_string())
 }
 
+/// 步骤：Bun 运行时。aib 自带的 claude-mem 记忆服务 worker 依赖 Bun，缺失时
+/// worker 起不来、记忆功能不可用。作为独立步骤单列，便于用户单独触发/排查。
+/// 复用 ensure_bun_installed：已装跳过，否则 npm 全局安装；幂等。
+#[tauri::command]
+pub async fn lingmiao_init_bun() -> Result<CmdResult, String> {
+    tokio::task::spawn_blocking(|| {
+        let (bun_ok, bun_detail) = ensure_bun_installed();
+        if !bun_ok {
+            // Bun 没装成功，后续依赖修复无从谈起，直接返回失败
+            return CmdResult {
+                ok: false,
+                stdout: String::new(),
+                stderr: bun_detail,
+            };
+        }
+        // Bun 就绪后，主动重建/修复 worker 依赖缓存，
+        // 解决 zod 缓存损坏导致的会话启动 ENOENT / 记忆管理 program not found
+        let (_repaired, repair_detail) = repair_worker_deps();
+        CmdResult {
+            ok: true,
+            stdout: format!("{bun_detail}\n{repair_detail}"),
+            stderr: String::new(),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// 步骤：LSP 环境（TypeScript LSP via npm + Python LSP via pipx/pip）
 #[tauri::command]
 pub async fn lingmiao_init_lsp(app: tauri::AppHandle) -> Result<(), String> {
@@ -1449,6 +1669,19 @@ mod tests {
             .iter()
             .any(|i| i.name == "@anthropic-ai/claude-code"));
         assert_eq!(d.items.len(), super::NPM_PACKAGES.len());
+    }
+
+    #[test]
+    fn test_step_detail_bun() {
+        let d = super::build_step_detail("bun").unwrap();
+        assert_eq!(d.key, "bun");
+        assert!(!d.items.is_empty());
+        // market 步骤已不再把 claude-mem@thedotmack 列入安装项（记忆服务随 aib 自带）
+        let m = super::build_step_detail("market").unwrap();
+        assert!(!m
+            .items
+            .iter()
+            .any(|i| i.command.contains("claude-mem@thedotmack")));
     }
 
     #[test]

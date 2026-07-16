@@ -115,8 +115,11 @@ fn read_aib_base_rules() -> Result<String, String> {
 }
 
 /// 去掉开头的 YAML frontmatter（`---\n...\n---`），返回 trim 后的正文。
+// Reason: SKILL.md 在 Windows 下常为 CRLF，先归一化 CRLF→LF 再剥离，
+// 否则 `---\r\n` 匹配不上 `---\n`，frontmatter 会残留在全局提示词里。
 fn strip_frontmatter(raw: &str) -> String {
-    let trimmed = raw.trim_start_matches('\u{feff}');
+    let normalized = raw.replace("\r\n", "\n");
+    let trimmed = normalized.trim_start_matches('\u{feff}');
     if let Some(rest) = trimmed.strip_prefix("---\n") {
         if let Some(end) = rest.find("\n---") {
             // 跳过结束分隔线那一行后的换行
@@ -255,6 +258,16 @@ mod tests {
     fn strip_frontmatter_noop_without_block() {
         let raw = "# Title\n\nbody";
         assert_eq!(strip_frontmatter(raw), "# Title\n\nbody");
+    }
+
+    #[test]
+    fn strip_frontmatter_handles_crlf() {
+        // Reason: 复现 Windows CRLF 导致 frontmatter 残留的 bug。
+        let raw = "---\r\nname: aib\r\ndesc: x\r\n---\r\n\r\n# Title\r\n\r\nbody";
+        let out = strip_frontmatter(raw);
+        assert!(out.starts_with("# Title"), "应剥掉 frontmatter，实际: {out:?}");
+        assert!(!out.contains("name: aib"), "frontmatter 不应残留");
+        assert!(!out.contains('\r'), "CRLF 应归一化为 LF");
     }
 
     #[test]
