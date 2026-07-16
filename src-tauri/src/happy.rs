@@ -67,6 +67,33 @@ pub async fn happy_available() -> Result<bool, String> {
         .map_err(|e| e.to_string())
 }
 
+/// 探测 happy 本地版本（跑 `happy --version`，取首个数字开头 token）。
+/// 未安装/失败返回 Err，前端据此静默不显示版本行。
+#[tauri::command]
+pub async fn happy_version() -> Result<String, String> {
+    tokio::task::spawn_blocking(|| {
+        let mut cmd = std::process::Command::new("happy");
+        crate::subprocess::configure_background_command(&mut cmd);
+        let output = cmd
+            .arg("--version")
+            .env("PATH", crate::app_settings::get_login_shell_path())
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err("happy --version failed".to_string());
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        text.split_whitespace()
+            .find(|s| s.chars().next().is_some_and(|c| c.is_ascii_digit()))
+            .map(|s| s.to_string())
+            .ok_or_else(|| "no version in happy output".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// daemon 运行中则返回其 httpPort，否则 None。
 #[tauri::command]
 pub async fn happy_daemon_status() -> Result<Option<u16>, String> {
