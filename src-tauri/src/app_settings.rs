@@ -745,6 +745,62 @@ pub async fn fetch_latest_agent_version(agent: String) -> Result<String, String>
     Ok(version)
 }
 
+/// 依据 claude 可执行真实路径判定安装方式："native" | "npm"。
+fn classify_claude_install(resolved_path: &str) -> &'static str {
+    let p = resolved_path.replace('\\', "/");
+    // node_modules 出现 → npm（优先级最高，避免 ~/.local 误判）
+    if p.contains("/node_modules/") {
+        return "npm";
+    }
+    if p.contains("/.claude/local/") || p.contains("/.local/bin/") {
+        return "native";
+    }
+    // 兜底 npm：重装命令幂等、安全
+    "npm"
+}
+
+/// 解析可执行文件真实路径（跟随 symlink）。绝对路径直接 canonicalize；
+/// 否则用登录 shell PATH 里的 `command -v` 定位后再 canonicalize。
+fn which_resolve(program: &str) -> Option<String> {
+    let candidate = std::path::Path::new(program);
+    if candidate.is_absolute() {
+        return std::fs::canonicalize(candidate)
+            .ok()
+            .map(|p| p.to_string_lossy().to_string());
+    }
+    let mut cmd = Command::new("sh");
+    let out = cmd
+        .arg("-c")
+        .arg(format!("command -v {program}"))
+        .env("PATH", get_login_shell_path())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if path.is_empty() {
+        return None;
+    }
+    std::fs::canonicalize(&path)
+        .ok()
+        .map(|p| p.to_string_lossy().to_string())
+        .or(Some(path))
+}
+
+/// 判定 claude 是 native 还是 npm 安装，供前端选择升级命令。
+#[tauri::command]
+pub async fn detect_claude_install_method(settings: AppSettings) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let configured = get_agent_configured_path(&settings, "claude");
+        let resolved = which_resolve(&configured).unwrap_or(configured);
+        classify_claude_install(&resolved).to_string()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 pub fn detect_claude_version() -> Option<String> {
     let cache = CACHED_CLAUDE_VERSION.get_or_init(|| Mutex::new(None));
     let mut guard = cache.lock();
@@ -846,6 +902,26 @@ mod tests {
     fn test_parse_npm_latest_version_rejects_missing_field() {
         assert_eq!(parse_npm_latest_version(r#"{"name":"x"}"#), None);
         assert_eq!(parse_npm_latest_version("not json"), None);
+    }
+
+    #[test]
+    fn test_classify_claude_install_native_paths() {
+        assert_eq!(classify_claude_install("/Users/u/.claude/local/claude"), "native");
+        assert_eq!(classify_claude_install("/Users/u/.local/bin/claude"), "native");
+    }
+
+    #[test]
+    fn test_classify_claude_install_npm_paths() {
+        assert_eq!(classify_claude_install("/usr/local/lib/node_modules/.bin/claude"), "npm");
+        assert_eq!(
+            classify_claude_install("/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js"),
+            "npm"
+        );
+    }
+
+    #[test]
+    fn test_classify_claude_install_defaults_npm() {
+        assert_eq!(classify_claude_install("/some/unknown/path/claude"), "npm");
     }
 
     #[test]
