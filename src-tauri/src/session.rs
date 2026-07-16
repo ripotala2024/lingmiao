@@ -2052,15 +2052,39 @@ pub(crate) fn resolve_claude_resume_cwd(session_id: &str, project_path: &str) ->
     }
     let path = find_claude_session_in_sibling_dirs(&main_dir, session_id)?;
     let cwd = last_cwd_in_session_file(&path)?;
-    // 只接受 project_path 内部的目录(worktree 是其子目录),避免把任务
-    // cwd 切到项目外;目录不存在(worktree 已删)时回退主目录。
+    // worktree 仍在:用会话真实 cwd(worktree 子目录)启动,claude 在该编码目录能找到。
     if cwd != project_path
         && Path::new(&cwd).is_dir()
         && Path::new(&cwd).starts_with(project_path)
     {
-        Some(cwd)
-    } else {
-        None
+        return Some(cwd);
+    }
+    // worktree 已删(或会话末尾 cwd 已切回主仓):jsonl 滞留在 worktree 编码目录,
+    // claude `--resume` 在主仓编码目录查不到 → "No conversation found"。把文件归位
+    // 到主仓编码目录,用 project_path 启动即可命中。归位失败则回退原逻辑。
+    let dest = main_dir.join(format!("{}.jsonl", session_id));
+    if let Err(e) = relocate_session_into_main_dir(&path, &dest) {
+        eprintln!("[resume] relocate session {} into main dir failed: {}", session_id, e);
+    }
+    None
+}
+
+/// 把滞留在 worktree 编码目录的会话 jsonl 归位到主仓编码目录,让 claude `--resume`
+/// 在 project_path cwd 下能原生找到。优先 rename(同盘原子),跨盘失败回退 copy。
+/// 目标已存在则视为已归位,直接成功。
+fn relocate_session_into_main_dir(src: &Path, dest: &Path) -> std::io::Result<()> {
+    if dest.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    match fs::rename(src, dest) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            fs::copy(src, dest)?;
+            Ok(())
+        }
     }
 }
 
@@ -2949,6 +2973,48 @@ mod worktree_drift_tests {
         fs::write(other.join(format!("{SID}.jsonl")), "{}\n").unwrap();
 
         assert_eq!(find_claude_session_in_sibling_dirs(&main_dir, SID), None);
+    }
+
+    #[test]
+    fn relocate_moves_session_from_sibling_to_main_dir() {
+        let (_root, main_dir, wt_dir) = setup_projects();
+        let src = wt_dir.join(format!("{SID}.jsonl"));
+        fs::write(&src, "{\"cwd\":\"/x\"}\n").unwrap();
+        let dest = main_dir.join(format!("{SID}.jsonl"));
+
+        relocate_session_into_main_dir(&src, &dest).unwrap();
+        assert!(dest.is_file(), "文件应归位到主仓编码目录");
+        assert!(!src.exists(), "同盘 rename 后源文件应消失");
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "{\"cwd\":\"/x\"}\n");
+    }
+
+    #[test]
+    fn relocate_is_idempotent_when_dest_exists() {
+        let (_root, main_dir, wt_dir) = setup_projects();
+        let src = wt_dir.join(format!("{SID}.jsonl"));
+        fs::write(&src, "new\n").unwrap();
+        let dest = main_dir.join(format!("{SID}.jsonl"));
+        fs::write(&dest, "existing\n").unwrap();
+
+        // 目标已存在:视为已归位,不覆盖、不报错,源文件保留。
+        relocate_session_into_main_dir(&src, &dest).unwrap();
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "existing\n");
+        assert!(src.exists());
+    }
+
+    #[test]
+    fn relocate_creates_missing_main_dir() {
+        let (root, _main_dir, wt_dir) = setup_projects();
+        let src = wt_dir.join(format!("{SID}.jsonl"));
+        fs::write(&src, "{}\n").unwrap();
+        // 主仓编码目录尚不存在(全新项目从未在主仓跑过 claude)。
+        let dest = root
+            .path()
+            .join("-Volumes-code-fresh")
+            .join(format!("{SID}.jsonl"));
+
+        relocate_session_into_main_dir(&src, &dest).unwrap();
+        assert!(dest.is_file());
     }
 
     #[test]
