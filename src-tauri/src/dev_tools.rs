@@ -90,12 +90,27 @@ fn stop_start_worker() -> Result<bool, String> {
 }
 
 /// 后台启动 worker-service.cjs --daemon，进程与父进程解耦（不等待、不继承 stdio）。
+///
+/// Windows 上必须经 `cmd /C` 启动 runner：`npm install -g bun` 装出的 bun 是
+/// `bun.cmd`（批处理垫片）而非 `bun.exe`，而 Rust 的 `Command::new("bun")` 只解析
+/// PATHEXT 里的可执行、不会执行 `.cmd`（会报 program not found）。`which_ok` 用的是
+/// `cmd /C where bun` 能命中 `.cmd`，二者行为不一致正是「点了 Bun 初始化、worker
+/// 却仍 program not found」的根因。走 `cmd /C` 让 shell 按 PATHEXT 解析 .cmd/.exe。
 fn spawn_worker_daemon(runner: &str, svc: &std::path::Path) -> Result<(), String> {
-    let mut cmd = Command::new(runner);
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.arg("/C")
+            .arg(runner)
+            .arg(svc)
+            .arg("--daemon");
+        c
+    } else {
+        let mut c = Command::new(runner);
+        c.arg(svc).arg("--daemon");
+        c
+    };
     crate::subprocess::configure_background_command(&mut cmd);
-    cmd.arg(svc)
-        .arg("--daemon")
-        .env("PATH", crate::app_settings::get_login_shell_path())
+    cmd.env("PATH", crate::app_settings::get_login_shell_path())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
