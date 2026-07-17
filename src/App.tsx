@@ -1034,14 +1034,16 @@ function App() {
     if (isLiveTerminalTaskStatus(task.status)) {
       const project = projects.find((p) => p.id === task.projectId);
       const projectPath = task.worktreePath ?? project?.path ?? "";
-      // happy 任务：标记完成 = 归档 happy 会话（等价 web "Archive" 按钮）。
-      // best-effort：归档失败不阻断本地完成，仅提示；服务端归档后 happy CLI
-      // 会自行优雅退出，避免 SIGKILL 留下 running 僵尸会话。
+      // happy 任务「标记完成」映射到 happy 归档（等价 web/mobile 的 Archive）：
+      // 先打服务端 archive 端点把会话移入「已归档」，再 complete_task 以 SIGTERM
+      // 优雅终止子进程清 running 僵尸态。归档不影响后续 resume——`happy resume
+      // <cuid>` 会自动解归档并重连（reconnect 分支置 lifecycleState=running）。
+      // archive 失败仅提示，不阻断完成流程。
       const archiveFirst =
         task.agent === "happy" && task.happySessionId
           ? invoke("happy_archive_session", { sessionId: task.happySessionId }).catch(
               (e: unknown) => {
-                showToast(t("toast.happyArchiveFailed", { error: String(e) }));
+                showToast(t("toast.happyArchiveFailed", { error: String(e) }), "warning");
               }
             )
           : Promise.resolve();
@@ -1105,6 +1107,19 @@ function App() {
         .forEach((task) => {
           const proj = projects.find((p) => p.id === task.projectId);
           if (proj) cleanupTaskWorktree(task, proj.path);
+        });
+
+      // happy 任务：删除任务时同步**永久删除**服务端 happy 会话（DELETE /v1/sessions/{cuid}），
+      // web/app 同步消失。不可逆。删除失败仅告警、不阻断本地任务删除（会话可能已在别处删除，
+      // 后端对 404 亦视为幂等成功）。
+      deletingTasks
+        .filter((task) => task.agent === "happy" && task.happySessionId)
+        .forEach((task) => {
+          invoke("happy_delete_session", { sessionId: task.happySessionId }).catch(
+            (e: unknown) => {
+              showToast(t("toast.happyDeleteFailed", { error: String(e) }), "warning");
+            },
+          );
         });
 
       const next = prev.filter((task) => !toDelete.has(task.id));

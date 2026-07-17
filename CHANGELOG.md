@@ -1,5 +1,9 @@
 # Changelog
 
+- feat(happy): 删除任务时同步**永久删除**对应 happy 服务端会话（`DELETE /v1/sessions/{cuid}`），web/app 同步消失、不可逆。新增 `happy_delete_session` command（对 404 幂等视为成功——会话已不存在即达成目的；仅 401 及其它非 2xx 算失败）；`deleteTasks` 对 `agent==="happy"` 且有 `happySessionId` 的任务发起删除。删除失败仅告警不阻断本地任务删除（会话可能已在别处删除）。与 archive（软隐藏、可 resume 解归档）区分：delete 后无法恢复。
+
+- fix(happy): 修复 happy 任务恢复后与原会话「完全脱节」（每次 resume 都开全新会话）的问题。**根因**：happy CLI 主入口按 `args[0]` 精确匹配 subcommand（`resume`/`auth`/…）。此前 resume 复用了 run 的 `build_happy_cmd`，会在命令最前塞包装 flag（`--yolo` 或 `--permission-mode <x>`），拼成 `happy --yolo resume <cuid>`——`args[0]` 变成 flag、匹配不上任何 subcommand，happy 遂落入默认「包装 claude」模式起一个全新会话，`<cuid>` 被丢弃。现新增专用 `build_happy_resume_cmd`，构造纯粹的 `happy resume <cuid>`（resume 紧跟 program、无任何前置 flag）；权限模式对 resume 无意义（重连既有会话，权限沿用原会话 metadata）。验证：`happy resume <cuid>` 本就走完整重连（`buildResumeLaunch` + `buildReconnectEnv` 注入 `HAPPY_RECONNECT_*`），问题纯在 nezha 传参顺序。
+- feat(happy): 「标记完成」重新映射到 happy 会话归档（等价 web/mobile 的 Archive）：先打服务端 `POST /v1/sessions/{cuid}/archive` 把会话移入「已归档」，再 `complete_task` 以 **SIGTERM** 优雅终止子进程清 running 僵尸态。归档与 resume 不冲突——`happy resume <cuid>` 走 `buildReconnectEnv`，reconnect 分支自动置 `lifecycleState=running`、清 `archivedBy`，且 `resolveLocalReconnectableSession` 只按 cuid 匹配不过滤 archived，故归档后仍可 resume 并自动解归档。archive 失败仅警告、不阻断完成。（修正上一版：上一版误判 archive 是 resume 脱节根因而将其删除，实为命令行参数问题，archive 无辜，现恢复。）
 - fix(happy): 修复 happy 任务会话发现抓到「废弃 claude session」导致回放打不开的问题——happy 启动早期可能先报一个从不落盘的临时 session，约 1-2 分钟后才切到真正落盘的 session。此前 watcher 抓首个 hook 即认领，踩中换 id 场景就存了不存在的 transcript 路径。现改为采信 `Claude session ID changed` 链的最新目标、且只认 transcript 已落盘的 hook，发现窗口 30s→120s。
 - fix(happy): happy 任务进入终态（done/failed/cancelled）且已发现 claude transcript 时，自动把 agent 降级为 claude——修复此前完成后仍以 happy 身份显示、被 UI 各处 claude/codex 二分判断误当 Codex（图标、标题、会话回放分支全错）的问题。未发现 claudeSessionId 的 happy 任务保持不变。存量已完成 happy 任务一并迁移。
 - feat(session): 会话回放中超长文本块（如加载的技能文件、长正文/用户消息）默认折叠到约 3 行并带底部渐隐遮罩，附「展开/收起」开关——仅当内容明显很长（约 10 行以上）才触发，中短回复照常完整显示；thinking/tool_use 既有折叠不受影响。

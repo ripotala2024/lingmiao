@@ -445,10 +445,15 @@ fn build_archive_url(server_url: &str, cuid: &str) -> String {
 
 /// 归档一个 happy 会话（等价于 web/mobile 的 "Archive" 按钮）。
 ///
-/// nezha 里"标记完成"映射到 happy 的归档：把服务端 session 的 lifecycleState
-/// 置为 archived，happy CLI 收到信号后会自行优雅退出。这样避免 SIGKILL 杀进程
-/// 留下服务端仍为 running 的僵尸会话。认证方式复用 happy_list_local_sessions：
-/// 从 ~/.happy/access.key 读 token，serverUrl 走 resolve_server_url。
+/// nezha 里「标记完成」映射到 happy 的归档：把服务端 session 的 lifecycleState
+/// 置为 archived，与 web 端「隐藏已归档」列表行为一致。
+///
+/// 与 resume 不冲突：`happy resume <cuid>` 走 buildReconnectEnv 注入
+/// `HAPPY_RECONNECT_*`，reconnect 消费端会自动把 lifecycleState 改回 running、
+/// 清 archivedBy（happy 1.2.0 `index.mjs` reconnect 分支），且
+/// `resolveLocalReconnectableSession` 只按 cuid 匹配、不过滤 archived。故归档后
+/// 仍可 resume 并自动解归档。认证复用 happy_list_local_sessions：从
+/// `~/.happy/access.key` 读 token，serverUrl 走 resolve_server_url。
 #[tauri::command]
 pub async fn happy_archive_session(session_id: String) -> Result<(), String> {
     let token = tokio::task::spawn_blocking(|| {
@@ -475,6 +480,57 @@ pub async fn happy_archive_session(session_id: String) -> Result<(), String> {
     }
     if !resp.status().is_success() {
         return Err(format!("HAPPY_ARCHIVE_FAILED status={}", resp.status()));
+    }
+    Ok(())
+}
+
+/// 构造删除端点 URL：`{server_url}/v1/sessions/{cuid}`（DELETE 方法）。
+fn build_delete_session_url(server_url: &str, cuid: &str) -> String {
+    format!(
+        "{}/v1/sessions/{}",
+        server_url.trim_end_matches('/'),
+        cuid
+    )
+}
+
+/// **永久删除**一个 happy 会话（`DELETE /v1/sessions/{cuid}`）。
+///
+/// nezha 删除任务时同步删除对应 happy 会话——服务端会话及对话记录不可逆删除，
+/// web/app 同步消失。与 archive（软隐藏、可 resume 解归档）不同，delete 后无法恢复。
+///
+/// 幂等处理：服务端对不存在/非本人会话返回 404，此处视为成功（目的即「让这个会话
+/// 不再存在」，已满足）。仅 401（token 失效）和其它非 2xx/404 才算真失败。调用方
+/// 应对失败仅告警、不阻断本地任务删除（会话可能已在别处删除）。
+#[tauri::command]
+pub async fn happy_delete_session(session_id: String) -> Result<(), String> {
+    let token = tokio::task::spawn_blocking(|| {
+        let home = happy_home().ok_or_else(|| "HAPPY_NOT_LOGGED_IN".to_string())?;
+        std::fs::read_to_string(home.join("access.key"))
+            .ok()
+            .and_then(|c| parse_access_token(&c))
+            .ok_or_else(|| "HAPPY_NOT_LOGGED_IN".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let url = build_delete_session_url(&resolve_server_url(), &session_id);
+    let resp = reqwest::Client::new()
+        .delete(&url)
+        .header("Authorization", format!("Bearer {}", token))
+        .header("X-Happy-Client", "cli-coding-session/nezha")
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err("HAPPY_AUTH_EXPIRED".to_string());
+    }
+    // 404 = 会话已不存在/非本人，视为幂等成功。
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(());
+    }
+    if !resp.status().is_success() {
+        return Err(format!("HAPPY_DELETE_FAILED status={}", resp.status()));
     }
     Ok(())
 }
@@ -708,24 +764,6 @@ mod tests {
     }
 
     #[test]
-    fn archive_url_built_from_server_and_cuid() {
-        // 归档端点 = web "Archive" 按钮打的 /v1/sessions/{cuid}/archive。
-        assert_eq!(
-            build_archive_url("https://happy-api.nexus.lingmiaoai.com", "cmqvshfac0littp0uw2zqhycz"),
-            "https://happy-api.nexus.lingmiaoai.com/v1/sessions/cmqvshfac0littp0uw2zqhycz/archive"
-        );
-    }
-
-    #[test]
-    fn archive_url_trims_trailing_slash() {
-        // server_url 带尾斜杠时不应产生双斜杠。
-        assert_eq!(
-            build_archive_url("https://x.com/", "abc"),
-            "https://x.com/v1/sessions/abc/archive"
-        );
-    }
-
-    #[test]
     fn token_missing() {
         assert!(parse_access_token(r#"{"encryption":"abc"}"#).is_none());
     }
@@ -812,5 +850,46 @@ mod tests {
         assert!(json.contains("\"webapp_url\""));
         assert!(json.contains("https://server.example.com"));
         assert!(json.contains("https://app.example.com"));
+    }
+
+    #[test]
+    fn archive_url_built_from_server_and_cuid() {
+        // 归档端点 = web "Archive" 按钮打的 /v1/sessions/{cuid}/archive。
+        assert_eq!(
+            build_archive_url(
+                "https://happy-api.nexus.lingmiaoai.com",
+                "cmqvshfac0littp0uw2zqhycz"
+            ),
+            "https://happy-api.nexus.lingmiaoai.com/v1/sessions/cmqvshfac0littp0uw2zqhycz/archive"
+        );
+    }
+
+    #[test]
+    fn archive_url_trims_trailing_slash() {
+        // server_url 带尾斜杠时不应产生双斜杠。
+        assert_eq!(
+            build_archive_url("https://x.com/", "abc"),
+            "https://x.com/v1/sessions/abc/archive"
+        );
+    }
+
+    #[test]
+    fn delete_session_url_built_from_server_and_cuid() {
+        // 删除端点 = DELETE /v1/sessions/{cuid}，无 /archive 后缀。
+        assert_eq!(
+            build_delete_session_url(
+                "https://happy-api.nexus.lingmiaoai.com",
+                "cmqvshfac0littp0uw2zqhycz"
+            ),
+            "https://happy-api.nexus.lingmiaoai.com/v1/sessions/cmqvshfac0littp0uw2zqhycz"
+        );
+    }
+
+    #[test]
+    fn delete_session_url_trims_trailing_slash() {
+        assert_eq!(
+            build_delete_session_url("https://x.com/", "abc"),
+            "https://x.com/v1/sessions/abc"
+        );
     }
 }

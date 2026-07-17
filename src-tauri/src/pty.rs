@@ -664,6 +664,23 @@ fn build_happy_cmd(agent_bin: &str, permission_mode: &str) -> CommandBuilder {
     c
 }
 
+/// 为 happy resume 构建 CommandBuilder：必须是纯粹的 `happy resume <cuid>`。
+///
+/// 根因教训：happy 主入口按 `args[0]` 精确匹配 subcommand（`resume`/`auth`/…）。
+/// 若像 run 那样先塞包装 flag（`--yolo` / `--permission-mode`），`args[0]` 就变成
+/// 该 flag，匹配不上任何 subcommand，happy 遂落入默认「包装 claude」模式起一个全新
+/// 会话——cuid 被丢弃，导致 resume 与原会话「完全脱节」。故 resume 前不得有任何 flag。
+/// 权限模式对 resume 无意义：重连的是既有会话，权限沿用原会话的 metadata。
+fn build_happy_resume_cmd(agent_bin: &str, session_id: &str) -> CommandBuilder {
+    let mut c = CommandBuilder::new(agent_bin);
+    // happy 包装 claude，macOS 下同样需要关闭鼠标上报（与 build_happy_cmd 一致）。
+    #[cfg(target_os = "macos")]
+    c.env("CLAUDE_CODE_DISABLE_MOUSE", "1");
+    c.arg("resume");
+    c.arg(session_id);
+    c
+}
+
 // ── Tauri 命令 ───────────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -934,6 +951,28 @@ pub async fn run_task(
     Ok(())
 }
 
+/// 优雅终止子进程（SIGTERM）。
+///
+/// 为什么不用 `child.kill()`(SIGKILL)：happy 会话进程在收到 SIGTERM/SIGINT 时会跑
+/// `cleanup({archive:false})`——调 `deactivateSession` 清掉服务端 running 僵尸态，但
+/// **不**把 `lifecycleState` 置为 `archived`，从而保留会话，之后 `happy resume <cuid>`
+/// 仍能恢复原对话。SIGKILL 则进程直接死、跑不到 cleanup，服务端残留 running 僵尸；
+/// 而服务端 archive 端点会置 `archived` → happy 拒绝 resume（详见根因调查）。
+/// 拿不到 pid 或非 Unix 平台时回退 SIGKILL。
+fn terminate_child_graceful(child: &mut (dyn portable_pty::Child + Send + Sync)) {
+    #[cfg(unix)]
+    {
+        if let Some(pid) = child.process_id() {
+            // SAFETY: 仅向已知子进程 pid 发标准终止信号，无内存操作。
+            unsafe {
+                libc::kill(pid as libc::pid_t, libc::SIGTERM);
+            }
+            return;
+        }
+    }
+    let _ = child.kill();
+}
+
 #[tauri::command]
 pub async fn cancel_task(
     app: AppHandle,
@@ -949,7 +988,10 @@ pub async fn cancel_task(
 
     let child_arc = task_manager.child_handles.lock().get(&task_id).cloned();
     if let Some(arc) = child_arc {
-        let _ = arc.lock().unwrap().kill();
+        if let Ok(mut child) = arc.lock() {
+            // 优雅终止：happy 借此跑 cleanup(archive:false) 清僵尸态并保留会话可 resume。
+            terminate_child_graceful(child.as_mut());
+        }
     } else {
         // Orphaned/interrupted tasks have no live child in this app process.
         // Avoid leaving a stale cancellation marker that would affect a later manual resume.
@@ -987,7 +1029,8 @@ pub async fn complete_task(
     let child_arc = task_manager.child_handles.lock().get(&task_id).cloned();
     if let Some(arc) = child_arc {
         if let Ok(mut child) = arc.lock() {
-            let _ = child.kill();
+            // 优雅终止：happy 借此跑 cleanup(archive:false) 清僵尸态并保留会话可 resume。
+            terminate_child_graceful(child.as_mut());
         }
     } else {
         // No live child means no exit monitor will consume this marker.
@@ -1115,10 +1158,9 @@ pub async fn resume_task(
 
     let mut cmd = if is_happy {
         // happy resume <happySessionId>（happy 自己的 cuid，非 claude uuid）。
-        let mut c = build_happy_cmd(&agent_bin, &permission_mode);
-        c.arg("resume");
-        c.arg(&session_id);
-        c
+        // 必须是纯 `happy resume <cuid>`：任何前置 flag 都会顶掉 args[0] 的 subcommand
+        // 位，令 happy 落入包装 claude 模式起新会话。故此处不复用 build_happy_cmd。
+        build_happy_resume_cmd(&agent_bin, &session_id)
     } else if is_codex {
         let mut c = build_codex_cmd(&agent_bin, &permission_mode);
         // Nezha 注入的 hook 默认未信任会被 Codex skip;来源可信,免 trust 直接运行。
@@ -1380,6 +1422,80 @@ mod happy_cmd_tests {
             argv.iter().any(|a| a == "--yolo"),
             "full_access 应映射 --yolo, got {:?}",
             argv
+        );
+    }
+
+    // 回归测试（根因）：happy 按 args[0] 精确匹配 subcommand。resume 命令的 `resume`
+    // 必须紧跟在 program 之后（argv[1]），前面不能有 --yolo / --permission-mode 等包装
+    // flag，否则 args[0] 变成 flag、匹配不上 subcommand，happy 起全新会话导致脱节。
+    #[test]
+    fn happy_resume_is_bare_subcommand_no_wrapper_flags() {
+        let cuid = "cmrolxph00bnhmt0u3fniq471";
+        let c = build_happy_resume_cmd("happy", cuid);
+        let argv = argv_of(&c);
+        // argv[0]=program(happy), argv[1] 必须是 resume，argv[2] 必须是 cuid。
+        assert_eq!(
+            argv.get(1).map(String::as_str),
+            Some("resume"),
+            "resume 必须紧跟 program（argv[1]），got {:?}",
+            argv
+        );
+        assert_eq!(
+            argv.get(2).map(String::as_str),
+            Some(cuid),
+            "cuid 必须紧跟 resume（argv[2]），got {:?}",
+            argv
+        );
+        // 绝不能出现任何包装 flag：它们会顶掉 subcommand 位。
+        assert!(
+            !argv.iter().any(|a| a == "--yolo"
+                || a == "--permission-mode"
+                || a == "--dangerously-skip-permissions"),
+            "resume 命令不得含包装 flag，got {:?}",
+            argv
+        );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod terminate_tests {
+    use super::*;
+    use std::thread;
+    use std::time::Duration;
+
+    // 回归测试：happy 会话进程收到 SIGTERM 时会跑 cleanup(archive:false) 保留会话，
+    // 收到 SIGKILL 则直接死、留下服务端 running 僵尸且无法优雅退出。complete_task/
+    // cancel_task 必须发 SIGTERM，不能是 SIGKILL。用一个装了 TERM trap 的真实子进程
+    // 区分二者：收到 SIGTERM 且 trap 生效 → 以 code 42 退出；SIGKILL 不可能得到 42。
+    #[test]
+    fn graceful_terminate_sends_sigterm_not_sigkill() {
+        let pair = pty_system()
+            .openpty(PtySize {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .expect("openpty");
+
+        // 后台 sleep + wait：SIGTERM 到达时 shell 能立即中断 wait 跑 trap，
+        // 不必等前台 sleep 自然结束（某些 sh 对前台内建 sleep 会拖到结束才跑 handler）。
+        let mut cmd = CommandBuilder::new("sh");
+        cmd.args(["-c", "trap 'exit 42' TERM; sleep 10 & wait"]);
+        let mut child = pair.slave.spawn_command(cmd).expect("spawn");
+        drop(pair.slave);
+
+        // 等 trap 装好再发信号，避免 shell 尚未注册 handler。
+        thread::sleep(Duration::from_millis(300));
+        terminate_child_graceful(child.as_mut());
+
+        let status = child.wait().expect("wait");
+        // trap 捕获 SIGTERM 后 `exit 42`；若发的是 SIGKILL 则进程被信号杀死，exit code 非 42。
+        assert_eq!(
+            status.exit_code(),
+            42,
+            "应发 SIGTERM 让进程跑 TERM trap 优雅退出（exit 42），实际 exit_code={}",
+            status.exit_code()
         );
     }
 }
