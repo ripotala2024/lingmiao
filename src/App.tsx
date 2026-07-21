@@ -25,11 +25,7 @@ import {
   DEFAULT_TASK_DISPLAY_WINDOW,
   normalizeTaskDisplayWindow,
 } from "./types";
-import {
-  DEFAULT_UI_FONT,
-  getDefaultMonoFont,
-  isAutoDefaultMonoFont,
-} from "./types";
+import { DEFAULT_UI_FONT, getDefaultMonoFont, isAutoDefaultMonoFont } from "./types";
 import type { FontFamily } from "./types";
 import { quoteFontName } from "./utils/fonts";
 import { WelcomePage } from "./components/WelcomePage";
@@ -44,6 +40,11 @@ import { useTerminalManager } from "./hooks/useTerminalManager";
 import { useWorktreeDiffStats } from "./hooks/useWorktreeDiffStats";
 import { useI18n } from "./i18n";
 import { resolveResumeTarget, shouldApplyGeneratedName } from "./utils";
+import {
+  normalizeProjectNameInput,
+  validateProjectName,
+  type ProjectRenameResult,
+} from "./projectName";
 import {
   DARK_THEME_STORAGE_KEY,
   getNextThemeMode,
@@ -69,15 +70,19 @@ function deriveProjectName(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-function persistProjects(
+async function persistProjects(
   projects: Project[],
   onError: (msg: string) => void,
   formatError: (error: string) => string,
-) {
-  invoke("save_projects", { projects }).catch((e: unknown) => {
+): Promise<boolean> {
+  try {
+    await invoke("save_projects", { projects });
+    return true;
+  } catch (e: unknown) {
     console.error(e);
     onError(formatError(String(e)));
-  });
+    return false;
+  }
 }
 
 // 启动时任务加载失败(文件损坏/IO 错误)的项目。本次会话内禁止对这些项目
@@ -419,9 +424,7 @@ function App() {
         : themeMode === "dark" || themeMode === "midnight"
           ? "dark"
           : "light";
-    getCurrentWindow()
-      .setTheme(nativeTheme)
-      .catch(console.error);
+    getCurrentWindow().setTheme(nativeTheme).catch(console.error);
   }, [themeMode]);
 
   useEffect(() => {
@@ -562,9 +565,7 @@ function App() {
         const project = loadedProjects[i];
         taskPersistBlockedProjectIds.add(project.id);
         console.error(result.reason);
-        showToast(
-          t("toast.loadTasksFailed", { name: project.name, error: String(result.reason) }),
-        );
+        showToast(t("toast.loadTasksFailed", { name: project.name, error: String(result.reason) }));
       });
       const activeTaskIds = new Set(await invoke<string[]>("get_active_task_ids"));
       const { tasks: loadedTasks, changedProjectIds } = normalizeInterruptedTasksOnStartup(
@@ -680,9 +681,7 @@ function App() {
       ? { ...existing, lastOpenedAt: Date.now() }
       : { id: `${Date.now()}`, name: deriveProjectName(path), path, lastOpenedAt: Date.now() };
     setProjects((prev) => {
-      const next = existing
-        ? prev.map((p) => (p.path === path ? project : p))
-        : [project, ...prev];
+      const next = existing ? prev.map((p) => (p.path === path ? project : p)) : [project, ...prev];
       persistProjects(next, showToast, formatSaveProjectsError);
       return next;
     });
@@ -764,6 +763,7 @@ function App() {
       immediate,
       launchMode,
       baseBranch,
+      repoPath,
     }: {
       prompt: string;
       agent: AgentType;
@@ -773,8 +773,12 @@ function App() {
       immediate: boolean;
       launchMode: "local" | "worktree";
       baseBranch: string;
+      /** 任务关联的 git 根（worktree 创建于此目录的 .nezha/worktrees）。
+       *  缺省时回落 project.path，向后兼容老调用方。 */
+      repoPath?: string;
     },
   ) {
+    const effectiveRepoPath = repoPath ?? project.path;
     const taskId = `${Date.now()}`;
 
     if (launchMode === "worktree" && !baseBranch) {
@@ -823,6 +827,7 @@ function App() {
           baseBranch: string;
         }>("create_task_worktree", {
           projectPath: project.path,
+          repoPath: effectiveRepoPath,
           taskId,
           baseBranch,
         });
@@ -833,7 +838,13 @@ function App() {
         setTasks((prev) => {
           const next = prev.map((tk) =>
             tk.id === taskId
-              ? { ...tk, worktreePath, worktreeBranch, baseBranch: resolvedBaseBranch }
+              ? {
+                  ...tk,
+                  worktreePath,
+                  worktreeBranch,
+                  baseBranch: resolvedBaseBranch,
+                  worktreeRepo: effectiveRepoPath,
+                }
               : tk,
           );
           persistProjectTasks(baseTask.projectId, next, showToast, formatSaveTasksError);
@@ -852,8 +863,17 @@ function App() {
       }
     }
 
+    // Agent cwd 恒为 project.path（workspace 根）——多 repo 项目下 agent 才能同时看到所有 sub-repo。
+    // sub-repo picker（effectiveRepoPath）只用于 git 面板 / branch bar / worktree 落地位置，
+    // 不参与 agent 启动路径；worktree 模式仍以 worktree 路径为 cwd（隔离语义生效）。
     invokeRunTask(
-      { ...baseTask, worktreePath, worktreeBranch, baseBranch: resolvedBaseBranch },
+      {
+        ...baseTask,
+        worktreePath,
+        worktreeBranch,
+        baseBranch: resolvedBaseBranch,
+        worktreeRepo: worktreePath ? effectiveRepoPath : undefined,
+      },
       worktreePath ?? project.path,
       images,
       texts,
@@ -891,9 +911,7 @@ function App() {
     setTasks((prev) => {
       const task = prev.find((x) => x.id === taskId);
       if (!task) return prev;
-      const next = prev.map((x) =>
-        x.id === taskId ? { ...x, worktreeDiscarded: true } : x,
-      );
+      const next = prev.map((x) => (x.id === taskId ? { ...x, worktreeDiscarded: true } : x));
       persistProjectTasks(task.projectId, next, showToast, formatSaveTasksError);
       return next;
     });
@@ -907,6 +925,7 @@ function App() {
     try {
       await invoke("merge_task_worktree", {
         projectPath: project.path,
+        repoPath: task.worktreeRepo ?? project.path,
         worktreePath: task.worktreePath,
         branch: task.worktreeBranch,
         baseBranch: task.baseBranch,
@@ -914,6 +933,7 @@ function App() {
       // 合并成功后顺手把 worktree 与分支清掉，避免遗留残留
       await invoke("remove_task_worktree", {
         projectPath: project.path,
+        repoPath: task.worktreeRepo ?? project.path,
         worktreePath: task.worktreePath,
         branch: task.worktreeBranch,
       }).catch(() => {});
@@ -936,6 +956,7 @@ function App() {
     try {
       await invoke("remove_task_worktree", {
         projectPath: project.path,
+        repoPath: task.worktreeRepo ?? project.path,
         worktreePath: task.worktreePath,
         branch: task.worktreeBranch,
       });
@@ -1008,6 +1029,67 @@ function App() {
     };
   }
 
+  function invokeForkTask(task: Task, project: Project, sourceSessionId: string) {
+    invoke("fork_task", {
+      taskId: task.id,
+      projectPath: project.path,
+      agent: task.agent,
+      sourceSessionId,
+      permissionMode: task.permissionMode,
+      cols: tm.terminalSizeRef.current.cols,
+      rows: tm.terminalSizeRef.current.rows,
+      onOutput: tm.createOutputChannel(task.id),
+    }).catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      tm.writeErrorToTerminal(task.id, `\r\nError: ${msg}\r\n`);
+      updateTaskStatus(task.id, "failed", undefined, msg);
+    });
+  }
+
+  function handleForkTask(sourceTaskId: string, requestedName: string) {
+    const sourceTask = tasks.find((task) => task.id === sourceTaskId);
+    if (!sourceTask) return;
+    if (sourceTask.worktreePath) {
+      showToast(t("running.forkWorktreeUnsupported"), "warning");
+      return;
+    }
+
+    const sourceSessionId =
+      sourceTask.agent === "codex" ? sourceTask.codexSessionId : sourceTask.claudeSessionId;
+    if (!sourceSessionId) {
+      showToast(t("running.forkUnavailable"), "warning");
+      return;
+    }
+    const name = requestedName.trim();
+    if (!name) return;
+    const project = projects.find((candidate) => candidate.id === sourceTask.projectId);
+    if (!project) return;
+
+    const now = Date.now();
+    const forkedTask: Task = {
+      id: `${now}`,
+      projectId: sourceTask.projectId,
+      name,
+      prompt: "",
+      agent: sourceTask.agent,
+      permissionMode: sourceTask.permissionMode,
+      status: "pending",
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    setTasks((prev) => {
+      const next = [forkedTask, ...prev];
+      persistProjectTasks(forkedTask.projectId, next, showToast, formatSaveTasksError);
+      return next;
+    });
+    setActiveProject(project);
+    mountProject(project.id);
+    updateProjectView(project.id, { selectedTaskId: forkedTask.id, isNewTask: false });
+    tm.resetTaskTerminal(forkedTask.id);
+    invokeForkTask(forkedTask, project, sourceSessionId);
+  }
+
   async function handleReconnectTask(taskId: string) {
     const task = tasks.find((t) => t.id === taskId);
     if (!task) return;
@@ -1068,6 +1150,7 @@ function App() {
     if (!task.worktreePath || !task.worktreeBranch || task.worktreeDiscarded) return;
     invoke("remove_task_worktree", {
       projectPath,
+      repoPath: task.worktreeRepo ?? projectPath,
       worktreePath: task.worktreePath,
       branch: task.worktreeBranch,
     }).catch((e: unknown) => {
@@ -1164,10 +1247,13 @@ function App() {
       .filter((task) => task.projectId === project.id)
       .map((task) => task.id);
     if (projectTaskIds.length === 0) return;
-    const ok = await confirm(t("task.clearPrompt", { count: projectTaskIds.length, project: project.name }), {
-      title: t("task.clearTitle"),
-      kind: "warning",
-    });
+    const ok = await confirm(
+      t("task.clearPrompt", { count: projectTaskIds.length, project: project.name }),
+      {
+        title: t("task.clearTitle"),
+        kind: "warning",
+      },
+    );
     if (!ok) return;
     deleteTasks(projectTaskIds);
   }
@@ -1199,9 +1285,7 @@ function App() {
     if (!project) return;
     // 按 agent 选择对应字段，避免历史数据两个字段都有时取错
     const sessionPath =
-      task.agent === "codex"
-        ? (task.codexSessionPath ?? null)
-        : (task.claudeSessionPath ?? null);
+      task.agent === "codex" ? (task.codexSessionPath ?? null) : (task.claudeSessionPath ?? null);
     await runGenerateTaskName(task, project, sessionPath, { silent: false });
   }
 
@@ -1317,6 +1401,35 @@ function App() {
       persistProjects(next, showToast, formatSaveProjectsError);
       return next;
     });
+  }
+
+  async function handleRenameProject(
+    projectId: string,
+    rawName: string,
+  ): Promise<ProjectRenameResult> {
+    const normalizedName = normalizeProjectNameInput(rawName);
+    const current = projects.find((project) => project.id === projectId);
+    if (current?.name === normalizedName) return { ok: true, name: current.name };
+
+    const renameableProjects = projects.filter(
+      (project) => project.id !== skillHubConfig?.hubProjectId,
+    );
+    const result = validateProjectName(rawName, renameableProjects, projectId);
+    if (!result.ok) return result;
+
+    const next = projects.map((project) =>
+      project.id === projectId ? { ...project, name: result.name } : project,
+    );
+    const saved = await persistProjects(next, showToast, formatSaveProjectsError);
+    if (!saved) return { ok: false, error: "save_failed" };
+
+    setProjects((prev) =>
+      prev.map((project) =>
+        project.id === projectId ? { ...project, name: result.name } : project,
+      ),
+    );
+
+    return result;
   }
 
   // 拖拽结束时一次性提交新顺序;beforeId === null 表示拖到 visible 末尾。
@@ -1516,14 +1629,8 @@ function App() {
   }
 
   return (
-    <div style={{ ...s.root, position: "relative" }}>
-      <div
-        style={{
-          position: "absolute",
-          inset: 0,
-          overflow: "hidden",
-        }}
-      >
+    <div style={s.rootRelative}>
+      <div style={s.appProjectLayer}>
         {mountedProjects.map((project) => {
           const view = getProjectView(project.id);
           const isHubActive = hubMode && project.id === hubProjectId;
@@ -1564,6 +1671,7 @@ function App() {
               onUpdateTodo={handleUpdateTodo}
               onCancelTask={handleCancelTask}
               onResumeTask={handleResumeTask}
+              onForkTask={handleForkTask}
               onMergeWorktree={handleMergeWorktree}
               onDiscardWorktree={handleDiscardWorktree}
               onReconnectTask={handleReconnectTask}
@@ -1622,13 +1730,7 @@ function App() {
         />
       )}
       {!activeProject && (
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            zIndex: 5,
-          }}
-        >
+        <div style={s.appWelcomeLayer}>
           <WelcomePage
             projects={visibleProjectsForWelcome}
             allProjects={sortedProjects}
@@ -1638,6 +1740,7 @@ function App() {
             onProjectClick={handleProjectClick}
             onDeleteProject={handleDeleteProject}
             onToggleProjectHidden={handleToggleProjectHidden}
+            onRenameProject={handleRenameProject}
             skillHubConfig={skillHubConfig}
             onEnterSkillHub={handleEnterSkillHub}
             themeVariant={themeVariant}
