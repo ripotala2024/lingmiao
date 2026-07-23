@@ -66,6 +66,17 @@ export function AgentConfigPanel({
   const [saved, setSaved] = useState(false);
   const [applying, setApplying] = useState(false);
   const [longContext1m, setLongContext1m] = useState(false);
+  // 三档模型配置 state
+  const [opusModel, setOpusModel] = useState("opus");
+  const [opusCustom, setOpusCustom] = useState("");
+  const [opusCustomStatus, setOpusCustomStatus] = useState<"idle" | "checking" | "ok" | "error">("idle");
+  const [sonnetModel, setSonnetModel] = useState("claude-sonnet-5");
+  const [sonnetCustom, setSonnetCustom] = useState("");
+  const [sonnetCustomStatus, setSonnetCustomStatus] = useState<"idle" | "checking" | "ok" | "error">("idle");
+  const [sonnet1m, setSonnet1m] = useState(false);
+  const [haikuModel, setHaikuModel] = useState("claude-haiku-4-5");
+  const [haikuCustom, setHaikuCustom] = useState("");
+  const [haikuCustomStatus, setHaikuCustomStatus] = useState<"idle" | "checking" | "ok" | "error">("idle");
   const [fable5Enabled, setFable5Enabled] = useState(false);
   const [fable5Mode, setFable5Mode] = useState("append");
 
@@ -77,12 +88,37 @@ export function AgentConfigPanel({
       .catch(() => setResolvedFilePath(filePath));
   }, [agentKey, filePath]);
 
-  // 仅 ClaudeCode 面板：加载 1M 上下文开关 + Fable5 提示词开关初值
+  // 仅 ClaudeCode 面板：加载三档模型配置 + Fable5 提示词开关初值
   useEffect(() => {
     if (agentKey !== "claude") return;
     invoke<AppSettings>("load_app_settings")
       .then((settings) => {
+        const opusPresets = ["opus", "claude-fable-5", "gpt-5.6-sol"];
+        if (opusPresets.includes(settings.claude_default_model)) {
+          setOpusModel(settings.claude_default_model);
+          setOpusCustom("");
+        } else {
+          setOpusModel("");
+          setOpusCustom(settings.claude_default_model);
+        }
         setLongContext1m(settings.claude_long_context_1m);
+        const sonnetPresets = ["gpt-5.6-terra", "grok-4.5"];
+        if (sonnetPresets.includes(settings.claude_sonnet_model)) {
+          setSonnetModel(settings.claude_sonnet_model);
+          setSonnetCustom("");
+        } else {
+          setSonnetModel("");
+          setSonnetCustom(settings.claude_sonnet_model);
+        }
+        setSonnet1m(settings.claude_sonnet_1m);
+        const haikuPresets = ["gpt-5.6-luna", "grok-4.5"];
+        if (haikuPresets.includes(settings.claude_haiku_model)) {
+          setHaikuModel(settings.claude_haiku_model);
+          setHaikuCustom("");
+        } else {
+          setHaikuModel("");
+          setHaikuCustom(settings.claude_haiku_model);
+        }
         setFable5Enabled(settings.claude_fable5_enabled);
         setFable5Mode(settings.claude_fable5_mode === "replace" ? "replace" : "append");
       })
@@ -192,18 +228,101 @@ export function AgentConfigPanel({
 
   const isDirty = fileState.status === "loaded" && fileState.content !== original;
 
-  async function toggleLongContext1m() {
+  // 通用：检查自定义模型可用性（失焦时调用）
+  async function checkCustomModel(
+    modelId: string,
+    setStatus: (s: "idle" | "checking" | "ok" | "error") => void,
+  ) {
+    if (!modelId.trim()) return;
+    setStatus("checking");
+    try {
+      const ok = await invoke<boolean>("check_model_available", { modelId: modelId.trim() });
+      setStatus(ok ? "ok" : "error");
+    } catch {
+      setStatus("error");
+    }
+  }
+
+  // Opus 档
+  async function changeOpusModel(model: string) {
+    setOpusModel(model);
+    setOpusCustom("");
+    setOpusCustomStatus("idle");
+    try {
+      const current = await invoke<AppSettings>("load_app_settings");
+      await invoke("save_app_settings", { settings: { ...current, claude_default_model: model } });
+    } catch (e) { showToast(`保存失败: ${e}`, "error"); }
+  }
+  async function changeOpusCustom(val: string) {
+    setOpusCustom(val);
+    setOpusModel("");
+    setOpusCustomStatus("idle");
+    try {
+      const current = await invoke<AppSettings>("load_app_settings");
+      await invoke("save_app_settings", { settings: { ...current, claude_default_model: val } });
+    } catch (e) { showToast(`保存失败: ${e}`, "error"); }
+  }
+  async function toggleOpus1m() {
     const next = !longContext1m;
     setLongContext1m(next);
     try {
       const current = await invoke<AppSettings>("load_app_settings");
-      await invoke("save_app_settings", {
-        settings: { ...current, claude_long_context_1m: next },
-      });
+      await invoke("save_app_settings", { settings: { ...current, claude_long_context_1m: next } });
     } catch (e) {
-      setLongContext1m(!next); // 回滚
+      setLongContext1m(!next);
       showToast(`保存失败: ${e}`, "error");
     }
+  }
+
+  // Sonnet 档
+  async function changeSonnetModel(model: string) {
+    setSonnetModel(model);
+    setSonnetCustom("");
+    setSonnetCustomStatus("idle");
+    try {
+      const current = await invoke<AppSettings>("load_app_settings");
+      await invoke("save_app_settings", { settings: { ...current, claude_sonnet_model: model } });
+    } catch (e) { showToast(`保存失败: ${e}`, "error"); }
+  }
+  async function changeSonnetCustom(val: string) {
+    setSonnetCustom(val);
+    setSonnetModel("");
+    setSonnetCustomStatus("idle");
+    try {
+      const current = await invoke<AppSettings>("load_app_settings");
+      await invoke("save_app_settings", { settings: { ...current, claude_sonnet_model: val } });
+    } catch (e) { showToast(`保存失败: ${e}`, "error"); }
+  }
+  async function toggleSonnet1m() {
+    const next = !sonnet1m;
+    setSonnet1m(next);
+    try {
+      const current = await invoke<AppSettings>("load_app_settings");
+      await invoke("save_app_settings", { settings: { ...current, claude_sonnet_1m: next } });
+    } catch (e) {
+      setSonnet1m(!next);
+      showToast(`保存失败: ${e}`, "error");
+    }
+  }
+
+  // Haiku 档
+  async function changeHaikuModel(model: string) {
+    setHaikuModel(model);
+    setHaikuCustom("");
+    setHaikuCustomStatus("idle");
+    try {
+      const current = await invoke<AppSettings>("load_app_settings");
+      await invoke("save_app_settings", { settings: { ...current, claude_haiku_model: model } });
+    } catch (e) { showToast(`保存失败: ${e}`, "error"); }
+  }
+  async function changeHaikuCustom(val: string) {
+    setHaikuCustom(val);
+    setHaikuModel("");
+    setHaikuCustomStatus("idle");
+    try {
+      const current = await invoke<AppSettings>("load_app_settings");
+      await invoke("save_app_settings", { settings: { ...current, claude_haiku_model: val } });
+    } catch (e) { showToast(`保存失败: ${e}`, "error"); }
   }
 
   async function toggleFable5Enabled() {
@@ -348,26 +467,95 @@ export function AgentConfigPanel({
         </div>
 
         {agentKey === "claude" && !editing && (
-          <label
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              marginBottom: 12,
-              fontSize: 12.5,
-              color: "var(--text-secondary)",
-              cursor: "pointer",
-            }}
-            title="开启后一键应用将使用 opus[1m] 长上下文模型（1M tokens）"
-          >
-            <input
-              type="checkbox"
-              checked={longContext1m}
-              onChange={toggleLongContext1m}
-              style={{ cursor: "pointer" }}
-            />
-            启用 1M 长上下文（opus[1m]）
-          </label>
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8 }}>
+              {t("appSettings.modelConfig")}
+            </div>
+
+            {/* Opus 档 */}
+            <div style={{ marginBottom: 6, fontSize: 12.5, color: "var(--text-secondary)" }}>
+              <span style={{ display: "inline-block", width: 52, color: "var(--text-muted)", fontSize: 11.5 }}>Opus</span>
+              <label style={{ cursor: "pointer", marginRight: 12 }}>
+                <input type="radio" name="opus-model" value="opus" checked={opusModel === "opus" && !opusCustom} onChange={() => changeOpusModel("opus")} disabled={!!opusCustom} style={{ marginRight: 4 }} />
+                Opus
+              </label>
+              <label style={{ cursor: "pointer", marginRight: 12 }}>
+                <input type="radio" name="opus-model" value="claude-fable-5" checked={opusModel === "claude-fable-5" && !opusCustom} onChange={() => changeOpusModel("claude-fable-5")} disabled={!!opusCustom} style={{ marginRight: 4 }} />
+                Claude Fable 5
+              </label>
+              <label style={{ cursor: "pointer", marginRight: 12 }}>
+                <input type="radio" name="opus-model" value="gpt-5.6-sol" checked={opusModel === "gpt-5.6-sol" && !opusCustom} onChange={() => changeOpusModel("gpt-5.6-sol")} disabled={!!opusCustom} style={{ marginRight: 4 }} />
+                GPT-5.6-Sol
+              </label>
+              <input
+                type="text"
+                value={opusCustom}
+                onChange={(e) => changeOpusCustom(e.target.value)}
+                onBlur={() => checkCustomModel(opusCustom, setOpusCustomStatus)}
+                placeholder={t("appSettings.customModelPlaceholder")}
+                style={{ fontSize: 12, padding: "1px 6px", borderRadius: 4, border: "1px solid var(--border-medium)", background: "var(--bg-input)", color: "var(--text-primary)", width: 130, marginRight: 6 }}
+              />
+              {opusCustom && opusCustomStatus === "checking" && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>…</span>}
+              {opusCustom && opusCustomStatus === "ok" && <span style={{ fontSize: 11, color: "var(--success)" }}>✓</span>}
+              {opusCustom && opusCustomStatus === "error" && <span style={{ fontSize: 11, color: "var(--error)" }}>✗</span>}
+              <label style={{ cursor: "pointer", marginLeft: 10 }}>
+                <input type="checkbox" checked={longContext1m} onChange={toggleOpus1m} style={{ marginRight: 4 }} />
+                1M
+              </label>
+            </div>
+
+            {/* Sonnet 档 */}
+            <div style={{ marginBottom: 6, fontSize: 12.5, color: "var(--text-secondary)" }}>
+              <span style={{ display: "inline-block", width: 52, color: "var(--text-muted)", fontSize: 11.5 }}>Sonnet</span>
+              <label style={{ cursor: "pointer", marginRight: 12 }}>
+                <input type="radio" name="sonnet-model" value="gpt-5.6-terra" checked={sonnetModel === "gpt-5.6-terra" && !sonnetCustom} onChange={() => changeSonnetModel("gpt-5.6-terra")} disabled={!!sonnetCustom} style={{ marginRight: 4 }} />
+                GPT-5.6-Terra
+              </label>
+              <label style={{ cursor: "pointer", marginRight: 12 }}>
+                <input type="radio" name="sonnet-model" value="grok-4.5" checked={sonnetModel === "grok-4.5" && !sonnetCustom} onChange={() => changeSonnetModel("grok-4.5")} disabled={!!sonnetCustom} style={{ marginRight: 4 }} />
+                Grok-4.5
+              </label>
+              <input
+                type="text"
+                value={sonnetCustom}
+                onChange={(e) => changeSonnetCustom(e.target.value)}
+                onBlur={() => checkCustomModel(sonnetCustom, setSonnetCustomStatus)}
+                placeholder={t("appSettings.customModelPlaceholder")}
+                style={{ fontSize: 12, padding: "1px 6px", borderRadius: 4, border: "1px solid var(--border-medium)", background: "var(--bg-input)", color: "var(--text-primary)", width: 130, marginRight: 6 }}
+              />
+              {sonnetCustom && sonnetCustomStatus === "checking" && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>…</span>}
+              {sonnetCustom && sonnetCustomStatus === "ok" && <span style={{ fontSize: 11, color: "var(--success)" }}>✓</span>}
+              {sonnetCustom && sonnetCustomStatus === "error" && <span style={{ fontSize: 11, color: "var(--error)" }}>✗</span>}
+              <label style={{ cursor: "pointer", marginLeft: 10 }}>
+                <input type="checkbox" checked={sonnet1m} onChange={toggleSonnet1m} style={{ marginRight: 4 }} />
+                1M
+              </label>
+            </div>
+
+            {/* Haiku 档 */}
+            <div style={{ marginBottom: 4, fontSize: 12.5, color: "var(--text-secondary)" }}>
+              <span style={{ display: "inline-block", width: 52, color: "var(--text-muted)", fontSize: 11.5 }}>Haiku</span>
+              <label style={{ cursor: "pointer", marginRight: 12 }}>
+                <input type="radio" name="haiku-model" value="gpt-5.6-luna" checked={haikuModel === "gpt-5.6-luna" && !haikuCustom} onChange={() => changeHaikuModel("gpt-5.6-luna")} disabled={!!haikuCustom} style={{ marginRight: 4 }} />
+                GPT-5.6-Luna
+              </label>
+              <label style={{ cursor: "pointer", marginRight: 12 }}>
+                <input type="radio" name="haiku-model" value="grok-4.5" checked={haikuModel === "grok-4.5" && !haikuCustom} onChange={() => changeHaikuModel("grok-4.5")} disabled={!!haikuCustom} style={{ marginRight: 4 }} />
+                Grok-4.5
+              </label>
+              <input
+                type="text"
+                value={haikuCustom}
+                onChange={(e) => changeHaikuCustom(e.target.value)}
+                onBlur={() => checkCustomModel(haikuCustom, setHaikuCustomStatus)}
+                placeholder={t("appSettings.customModelPlaceholder")}
+                style={{ fontSize: 12, padding: "1px 6px", borderRadius: 4, border: "1px solid var(--border-medium)", background: "var(--bg-input)", color: "var(--text-primary)", width: 130, marginRight: 6 }}
+              />
+              {haikuCustom && haikuCustomStatus === "checking" && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>…</span>}
+              {haikuCustom && haikuCustomStatus === "ok" && <span style={{ fontSize: 11, color: "var(--success)" }}>✓</span>}
+              {haikuCustom && haikuCustomStatus === "error" && <span style={{ fontSize: 11, color: "var(--error)" }}>✗</span>}
+            </div>
+          </div>
         )}
 
         {agentKey === "claude" && !editing && (

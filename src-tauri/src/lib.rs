@@ -449,6 +449,7 @@ pub fn run() {
             app_settings::fetch_latest_agent_version,
             app_settings::detect_claude_install_method,
             app_settings::get_system_fonts,
+            app_settings::check_model_available,
             notification::get_notifications,
             notification::mark_notification_read,
             notification::mark_all_notifications_read,

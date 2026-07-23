@@ -2,8 +2,31 @@ use serde_json::{Map, Value};
 use std::path::PathBuf;
 
 const DEFAULT_MODEL: &str = "opus";
-const MODEL_1M: &str = "opus[1m]";
 const DEFAULT_EFFORT_LEVEL: &str = "max";
+
+const ALLOWED_OPUS_MODELS: &[&str] = &["opus", "claude-fable-5", "gpt-5.6-sol"];
+const ALLOWED_SONNET_MODELS: &[&str] = &["gpt-5.6-terra", "grok-4.5"];
+const ALLOWED_HAIKU_MODELS: &[&str] = &["gpt-5.6-luna", "grok-4.5"];
+
+/// 将模型基名解析为最终写入 settings.json 的字符串。
+/// - base 在白名单中 → 直接使用
+/// - base 非空但不在白名单（自定义 ID）→ 直接使用（不触发回落）
+/// - base 为空 → 回落 fallback
+/// - use_1m = true → 拼接 [1m] 后缀
+fn resolve_model(base: &str, allowed: &[&str], fallback: &str, use_1m: bool) -> String {
+    let b = if !base.is_empty() {
+        base
+    } else if allowed.contains(&fallback) || !fallback.is_empty() {
+        fallback
+    } else {
+        DEFAULT_MODEL
+    };
+    if use_1m {
+        format!("{b}[1m]")
+    } else {
+        b.to_string()
+    }
+}
 
 fn home() -> Result<PathBuf, String> {
     crate::platform::home_dir().ok_or_else(|| "找不到用户目录".to_string())
@@ -121,9 +144,35 @@ fn write_claude_config(api_configs: &Value, api_key: String) -> Result<(), Strin
         lm_env.remove("ANTHROPIC_AUTH_TOKEN");
         lm_env.insert("ANTHROPIC_API_KEY".into(), Value::String(api_key));
 
-        // model 固定默认值，不依赖渠道返回；1M 开关决定是否带 [1m] 后缀
-        let long_ctx = crate::app_settings::load_settings_internal().claude_long_context_1m;
-        let model = if long_ctx { MODEL_1M } else { DEFAULT_MODEL }.to_string();
+        // 三档模型：从 AppSettings 读取，按白名单+1M开关拼接最终字符串
+        let s = crate::app_settings::load_settings_internal();
+        let opus_model = resolve_model(
+            &s.claude_default_model,
+            ALLOWED_OPUS_MODELS,
+            DEFAULT_MODEL,
+            s.claude_long_context_1m,
+        );
+        let sonnet_model = resolve_model(
+            &s.claude_sonnet_model,
+            ALLOWED_SONNET_MODELS,
+            "claude-sonnet-5",
+            s.claude_sonnet_1m,
+        );
+        let haiku_model = resolve_model(
+            &s.claude_haiku_model,
+            ALLOWED_HAIKU_MODELS,
+            "claude-haiku-4-5",
+            false, // haiku 不支持 1M
+        );
+        // 将 sonnet/haiku 注入 env map，merge_claude_settings 统一处理 env 块
+        lm_env.insert(
+            "ANTHROPIC_DEFAULT_SONNET_MODEL".into(),
+            Value::String(sonnet_model),
+        );
+        lm_env.insert(
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL".into(),
+            Value::String(haiku_model),
+        );
 
         let path = home()?.join(".claude").join("settings.json");
         let existing: Value = if path.exists() {
@@ -134,7 +183,7 @@ fn write_claude_config(api_configs: &Value, api_key: String) -> Result<(), Strin
             Value::Null
         };
 
-        let merged = merge_claude_settings(existing, &lm_env, &model);
+        let merged = merge_claude_settings(existing, &lm_env, &opus_model);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
@@ -261,5 +310,38 @@ mod tests {
         assert!(out.get("effectLevel").is_none());
         // 改为 env 环境变量
         assert_eq!(out["env"]["CLAUDE_CODE_EFFORT_LEVEL"], "max");
+    }
+
+    #[test]
+    fn test_resolve_model_opus_presets() {
+        assert_eq!(resolve_model("opus", ALLOWED_OPUS_MODELS, DEFAULT_MODEL, false), "opus");
+        assert_eq!(resolve_model("opus", ALLOWED_OPUS_MODELS, DEFAULT_MODEL, true), "opus[1m]");
+        assert_eq!(resolve_model("claude-fable-5", ALLOWED_OPUS_MODELS, DEFAULT_MODEL, true), "claude-fable-5[1m]");
+        assert_eq!(resolve_model("gpt-5.6-sol", ALLOWED_OPUS_MODELS, DEFAULT_MODEL, false), "gpt-5.6-sol");
+    }
+
+    #[test]
+    fn test_resolve_model_custom_id() {
+        // 自定义 ID 非空时不触发回落，直接使用
+        assert_eq!(resolve_model("my-custom-model", ALLOWED_OPUS_MODELS, DEFAULT_MODEL, true), "my-custom-model[1m]");
+    }
+
+    #[test]
+    fn test_resolve_model_empty_falls_back() {
+        // 空字符串回落到 fallback
+        assert_eq!(resolve_model("", ALLOWED_OPUS_MODELS, DEFAULT_MODEL, false), "opus");
+        assert_eq!(resolve_model("", ALLOWED_SONNET_MODELS, "claude-sonnet-5", true), "claude-sonnet-5[1m]");
+        assert_eq!(resolve_model("", ALLOWED_HAIKU_MODELS, "claude-haiku-4-5", false), "claude-haiku-4-5");
+    }
+
+    #[test]
+    fn test_merge_injects_sonnet_haiku_env() {
+        let mut env = serde_json::Map::new();
+        env.insert("ANTHROPIC_DEFAULT_SONNET_MODEL".into(), serde_json::Value::String("gpt-5.6-terra[1m]".into()));
+        env.insert("ANTHROPIC_DEFAULT_HAIKU_MODEL".into(), serde_json::Value::String("gpt-5.6-luna".into()));
+        let out = merge_claude_settings(json!({}), &env, "opus[1m]");
+        assert_eq!(out["model"], "opus[1m]");
+        assert_eq!(out["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"], "gpt-5.6-terra[1m]");
+        assert_eq!(out["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "gpt-5.6-luna");
     }
 }

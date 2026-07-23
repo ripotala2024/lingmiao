@@ -48,6 +48,18 @@ fn default_use_sideloaded_conpty() -> bool {
     true
 }
 
+fn default_claude_opus_model() -> String {
+    "opus".to_string()
+}
+
+fn default_claude_sonnet_model() -> String {
+    "claude-sonnet-5".to_string()
+}
+
+fn default_claude_haiku_model() -> String {
+    "claude-haiku-4-5".to_string()
+}
+
 /// scrollback 必须在 [500, 5000] 之间且为 500 的倍数；越界或非整步则就近 snap。
 fn clamp_terminal_scrollback(value: u32) -> u32 {
     let clamped = value.clamp(500, 5000);
@@ -78,6 +90,18 @@ pub struct AppSettings {
     pub terminal_shift_enter_newline: bool,
     #[serde(default)]
     pub claude_long_context_1m: bool,
+    /// Opus 档默认模型基名（如 "opus"、"claude-fable-5"、"gpt-5.6-sol" 或自定义 ID）
+    #[serde(default = "default_claude_opus_model")]
+    pub claude_default_model: String,
+    /// Sonnet 档默认模型（写入 ANTHROPIC_DEFAULT_SONNET_MODEL env）
+    #[serde(default = "default_claude_sonnet_model")]
+    pub claude_sonnet_model: String,
+    /// Sonnet 档 1M 长上下文开关
+    #[serde(default)]
+    pub claude_sonnet_1m: bool,
+    /// Haiku 档默认模型（写入 ANTHROPIC_DEFAULT_HAIKU_MODEL env）
+    #[serde(default = "default_claude_haiku_model")]
+    pub claude_haiku_model: String,
     #[serde(default)]
     pub claude_fable5_enabled: bool,
     #[serde(default = "default_fable5_mode")]
@@ -111,6 +135,10 @@ impl Default for AppSettings {
             send_shortcut: default_send_shortcut(),
             terminal_shift_enter_newline: default_shift_enter_newline(),
             claude_long_context_1m: false,
+            claude_default_model: default_claude_opus_model(),
+            claude_sonnet_model: default_claude_sonnet_model(),
+            claude_sonnet_1m: false,
+            claude_haiku_model: default_claude_haiku_model(),
             claude_fable5_enabled: false,
             claude_fable5_mode: default_fable5_mode(),
             happy_server_url: String::new(),
@@ -122,8 +150,6 @@ impl Default for AppSettings {
         }
     }
 }
-
-#[derive(Clone, Debug, Default)]
 pub struct AgentLaunchSpec {
     pub program: String,
     pub extra_env: Vec<(String, String)>,
@@ -388,6 +414,22 @@ fn normalize_settings(settings: AppSettings) -> AppSettings {
         send_shortcut: normalize_send_shortcut(settings.send_shortcut),
         terminal_shift_enter_newline: settings.terminal_shift_enter_newline,
         claude_long_context_1m: settings.claude_long_context_1m,
+        claude_default_model: if settings.claude_default_model.is_empty() {
+            default_claude_opus_model()
+        } else {
+            settings.claude_default_model
+        },
+        claude_sonnet_model: if settings.claude_sonnet_model.is_empty() {
+            default_claude_sonnet_model()
+        } else {
+            settings.claude_sonnet_model
+        },
+        claude_sonnet_1m: settings.claude_sonnet_1m,
+        claude_haiku_model: if settings.claude_haiku_model.is_empty() {
+            default_claude_haiku_model()
+        } else {
+            settings.claude_haiku_model
+        },
         claude_fable5_enabled: settings.claude_fable5_enabled,
         claude_fable5_mode: if settings.claude_fable5_mode == "replace" {
             "replace".to_string()
@@ -416,6 +458,10 @@ fn load_settings_unlocked() -> AppSettings {
             send_shortcut: default_send_shortcut(),
             terminal_shift_enter_newline: default_shift_enter_newline(),
             claude_long_context_1m: false,
+            claude_default_model: default_claude_opus_model(),
+            claude_sonnet_model: default_claude_sonnet_model(),
+            claude_sonnet_1m: false,
+            claude_haiku_model: default_claude_haiku_model(),
             claude_fable5_enabled: false,
             claude_fable5_mode: default_fable5_mode(),
             happy_server_url: String::new(),
@@ -478,6 +524,67 @@ pub fn save_app_settings(settings: AppSettings) -> Result<(), String> {
     clear_cached_versions();
     crate::hooks::regenerate_claude_settings()?;
     Ok(())
+}
+
+/// 调用灵妙网关 GET /v1/models，检查指定 model_id 是否在可用列表中。
+/// 返回 Ok(true) = 找到，Ok(false) = 不在列表，Err = 请求失败。
+#[tauri::command]
+pub async fn check_model_available(model_id: String) -> Result<bool, String> {
+    // 从 ~/.claude/settings.json env 读取 BASE_URL，缺省用灵妙默认网关
+    let base_url = {
+        let claude_settings_path = crate::platform::home_dir()
+            .ok_or("找不到用户目录")?
+            .join(".claude")
+            .join("settings.json");
+        if claude_settings_path.exists() {
+            let raw = std::fs::read_to_string(&claude_settings_path)
+                .map_err(|e| e.to_string())?;
+            let val: serde_json::Value =
+                serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
+            val.get("env")
+                .and_then(|e| e.get("ANTHROPIC_BASE_URL"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("https://api.nexus.lingmiaoai.com")
+                .to_string()
+        } else {
+            "https://api.nexus.lingmiaoai.com".to_string()
+        }
+    };
+    // API key 从灵妙凭证读取
+    let creds = crate::common_config::load_lingmiao_credentials()
+        .await
+        .map_err(|e| e.to_string())?;
+    if creds.api_key.is_empty() {
+        return Err("API key 未配置".to_string());
+    }
+
+    let url = format!("{}/v1/models", base_url.trim_end_matches('/'));
+    let resp = reqwest::Client::new()
+        .get(&url)
+        .header("x-api-key", &creds.api_key)
+        .send()
+        .await
+        .map_err(|e| format!("请求 /v1/models 失败: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("网关返回 HTTP {}", resp.status()));
+    }
+
+    let body: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析 /v1/models 响应失败: {e}"))?;
+
+    let found = body
+        .get("data")
+        .and_then(|d| d.as_array())
+        .map(|arr| {
+            arr.iter()
+                .any(|m| m.get("id").and_then(|id| id.as_str()) == Some(model_id.as_str()))
+        })
+        .unwrap_or(false);
+
+    Ok(found)
 }
 
 #[tauri::command]
