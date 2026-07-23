@@ -70,11 +70,11 @@ export function AgentConfigPanel({
   const [opusModel, setOpusModel] = useState("opus");
   const [opusCustom, setOpusCustom] = useState("");
   const [opusCustomStatus, setOpusCustomStatus] = useState<"idle" | "checking" | "ok" | "error">("idle");
-  const [sonnetModel, setSonnetModel] = useState("claude-sonnet-5");
+  const [sonnetModel, setSonnetModel] = useState("sonnet");
   const [sonnetCustom, setSonnetCustom] = useState("");
   const [sonnetCustomStatus, setSonnetCustomStatus] = useState<"idle" | "checking" | "ok" | "error">("idle");
   const [sonnet1m, setSonnet1m] = useState(false);
-  const [haikuModel, setHaikuModel] = useState("claude-haiku-4-5");
+  const [haikuModel, setHaikuModel] = useState("haiku");
   const [haikuCustom, setHaikuCustom] = useState("");
   const [haikuCustomStatus, setHaikuCustomStatus] = useState<"idle" | "checking" | "ok" | "error">("idle");
   const [fable5Enabled, setFable5Enabled] = useState(false);
@@ -102,7 +102,7 @@ export function AgentConfigPanel({
           setOpusCustom(settings.claude_default_model);
         }
         setLongContext1m(settings.claude_long_context_1m);
-        const sonnetPresets = ["gpt-5.6-terra", "grok-4.5"];
+        const sonnetPresets = ["sonnet", "gpt-5.6-terra", "grok-4.5"];
         if (sonnetPresets.includes(settings.claude_sonnet_model)) {
           setSonnetModel(settings.claude_sonnet_model);
           setSonnetCustom("");
@@ -111,7 +111,7 @@ export function AgentConfigPanel({
           setSonnetCustom(settings.claude_sonnet_model);
         }
         setSonnet1m(settings.claude_sonnet_1m);
-        const haikuPresets = ["gpt-5.6-luna", "grok-4.5"];
+        const haikuPresets = ["haiku", "gpt-5.6-luna", "grok-4.5"];
         if (haikuPresets.includes(settings.claude_haiku_model)) {
           setHaikuModel(settings.claude_haiku_model);
           setHaikuCustom("");
@@ -508,6 +508,10 @@ export function AgentConfigPanel({
             <div style={{ marginBottom: 6, fontSize: 12.5, color: "var(--text-secondary)" }}>
               <span style={{ display: "inline-block", width: 52, color: "var(--text-muted)", fontSize: 11.5 }}>Sonnet</span>
               <label style={{ cursor: "pointer", marginRight: 12 }}>
+                <input type="radio" name="sonnet-model" value="sonnet" checked={sonnetModel === "sonnet" && !sonnetCustom} onChange={() => changeSonnetModel("sonnet")} disabled={!!sonnetCustom} style={{ marginRight: 4 }} />
+                Sonnet
+              </label>
+              <label style={{ cursor: "pointer", marginRight: 12 }}>
                 <input type="radio" name="sonnet-model" value="gpt-5.6-terra" checked={sonnetModel === "gpt-5.6-terra" && !sonnetCustom} onChange={() => changeSonnetModel("gpt-5.6-terra")} disabled={!!sonnetCustom} style={{ marginRight: 4 }} />
                 GPT-5.6-Terra
               </label>
@@ -535,6 +539,10 @@ export function AgentConfigPanel({
             {/* Haiku 档 */}
             <div style={{ marginBottom: 4, fontSize: 12.5, color: "var(--text-secondary)" }}>
               <span style={{ display: "inline-block", width: 52, color: "var(--text-muted)", fontSize: 11.5 }}>Haiku</span>
+              <label style={{ cursor: "pointer", marginRight: 12 }}>
+                <input type="radio" name="haiku-model" value="haiku" checked={haikuModel === "haiku" && !haikuCustom} onChange={() => changeHaikuModel("haiku")} disabled={!!haikuCustom} style={{ marginRight: 4 }} />
+                Haiku
+              </label>
               <label style={{ cursor: "pointer", marginRight: 12 }}>
                 <input type="radio" name="haiku-model" value="gpt-5.6-luna" checked={haikuModel === "gpt-5.6-luna" && !haikuCustom} onChange={() => changeHaikuModel("gpt-5.6-luna")} disabled={!!haikuCustom} style={{ marginRight: 4 }} />
                 GPT-5.6-Luna

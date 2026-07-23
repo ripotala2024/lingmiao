@@ -5,8 +5,8 @@ const DEFAULT_MODEL: &str = "opus";
 const DEFAULT_EFFORT_LEVEL: &str = "max";
 
 const ALLOWED_OPUS_MODELS: &[&str] = &["opus", "claude-fable-5", "gpt-5.6-sol"];
-const ALLOWED_SONNET_MODELS: &[&str] = &["gpt-5.6-terra", "grok-4.5"];
-const ALLOWED_HAIKU_MODELS: &[&str] = &["gpt-5.6-luna", "grok-4.5"];
+const ALLOWED_SONNET_MODELS: &[&str] = &["sonnet", "gpt-5.6-terra", "grok-4.5"];
+const ALLOWED_HAIKU_MODELS: &[&str] = &["haiku", "gpt-5.6-luna", "grok-4.5"];
 
 /// 将模型基名解析为最终写入 settings.json 的字符串。
 /// - base 在白名单中 → 直接使用
@@ -155,13 +155,13 @@ fn write_claude_config(api_configs: &Value, api_key: String) -> Result<(), Strin
         let sonnet_model = resolve_model(
             &s.claude_sonnet_model,
             ALLOWED_SONNET_MODELS,
-            "claude-sonnet-5",
+            "sonnet",
             s.claude_sonnet_1m,
         );
         let haiku_model = resolve_model(
             &s.claude_haiku_model,
             ALLOWED_HAIKU_MODELS,
-            "claude-haiku-4-5",
+            "haiku",
             false, // haiku 不支持 1M
         );
         // 将 sonnet/haiku 注入 env map，merge_claude_settings 统一处理 env 块
