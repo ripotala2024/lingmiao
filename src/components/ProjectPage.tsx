@@ -636,6 +636,7 @@ export function ProjectPage({
                   onRename={(name) => onRenameTask(task.id, name)}
                   onGenerateName={() => onGenerateTaskName(task.id)}
                   onRepairSession={(realPath) => onRepairSessionPath(task.id, realPath)}
+                  onOpenFile={handleOpenFileFromTerminal}
                   themeVariant={themeVariant}
                   terminalFontSize={terminalFontSize}
                   terminalScrollback={terminalScrollback}

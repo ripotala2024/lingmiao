@@ -911,39 +911,92 @@ export function attachLinkHandlers(
 
   // ── 2. 文件路径链接 ────────────────────────────────────────────────────────
   if (opts.onOpenFile) {
-    // 匹配常见文件路径：以 . / ~ 开头或绝对路径，含扩展名，可选 :行号
-    // 例：./src/App.tsx  /home/user/file.rs  ~/project/main.py:42
-    const FILE_PATH_RE =
-      /(?:^|[\s"'(])([.~/][^\s"'<>*?|]+\.(?:ts|tsx|js|jsx|mjs|cjs|rs|go|py|rb|java|kt|swift|c|cpp|h|hpp|cs|md|mdx|json|toml|yaml|yml|env|sh|bash|zsh|fish|css|scss|sass|less|html|htm|vue|svelte|sql|graphql|proto)(?::(\d+))?)/gm;
+    // 匹配常见文件路径，支持三种前缀：
+    //   绝对/相对：/path 或 ./path
+    //   Home 目录：~/path
+    //   裸相对路径：word/word.ext（必须含 /，防止孤立单词误匹配）
+    // 可选后缀 :行号 或 :行号:列号。扩展名列表长的排前面防止贪婪吃短的。
+    const EXTS = "tsx|ts|jsx|js|mjs|cjs|rs|go|py|rb|java|kt|swift|cpp|hpp|css|scss|sass|less|html|htm|vue|svelte|sql|graphql|proto|md|mdx|json|toml|yaml|yml|env|sh|bash|zsh|fish|c|h|cs";
+    const FILE_PATH_RE = new RegExp(
+      "(?:^|[^\\w./~\\\\-])" +            // 前置边界：非路径字符或行首
+      "(" +
+        "(?:\\.\\/|\\/)" +                  // ./ 或 / 开头
+        "[^\\s\"'<>*?|]+" +
+        "\\.(?:" + EXTS + ")" +
+      "|" +
+        "~\\/" +                            // ~/ 开头
+        "[^\\s\"'<>*?|]+" +
+        "\\.(?:" + EXTS + ")" +
+      "|" +
+        "[\\w][\\w\\-.]*\\/[\\w][\\w\\-./]*" +  // 裸相对路径（至少一个 /）
+        "\\.(?:" + EXTS + ")" +
+      ")" +
+      "(?::(\\d+)(?::(\\d+))?)?" +          // 可选 :line:col
+      "(?=$|[^\\w./\\\\-])",                // 后置边界
+      "gm",
+    );
+
+    // 将字符串字符偏移转换为终端 cell 坐标（处理宽字符占 2 cells 的情况）
+    function charIndexToCellX(
+      bufferLine: import("@xterm/xterm").IBufferLine,
+      cols: number,
+      charIndex: number,
+    ): number {
+      let charCount = 0;
+      for (let cell = 0; cell < cols; cell++) {
+        const cellData = bufferLine.getCell(cell);
+        if (!cellData) break;
+        const width = cellData.getWidth();
+        if (width === 0) continue; // 宽字符的第二个 cell（占位），跳过
+        if (charCount === charIndex) return cell + 1; // 1-based
+        charCount++;
+      }
+      // fallback: 超出范围时用 charIndex 作近似
+      return charIndex + 1;
+    }
 
     const provider = term.registerLinkProvider({
       provideLinks(bufferLineY, callback) {
         try {
-          const line = term.buffer.active.getLine(bufferLineY);
+          // bufferLineY 是 1-based（来自 IBufferCellPosition.y），getLine 需要 0-based
+          const line = term.buffer.active.getLine(bufferLineY - 1);
           if (!line) { callback([]); return; }
           const text = line.translateToString(true);
+          const cols = term.cols;
           const links: import("@xterm/xterm").ILink[] = [];
           let match: RegExpExecArray | null;
           FILE_PATH_RE.lastIndex = 0;
           while ((match = FILE_PATH_RE.exec(text)) !== null) {
-            const rawPath = match[1];
+            const fullMatch = match[0];
+            const captured = match[1]; // 文件路径部分（不含行号列号）
             const lineNum = match[2] ? parseInt(match[2], 10) : undefined;
-            // 计算在行内的字符偏移（match.index + 前导空白/符号长度）
-            const prefixLen = match[0].length - rawPath.length - (match[2] ? match[2].length + 1 : 0);
-            const startX = match.index + prefixLen;
-            const endX = startX + rawPath.length + (lineNum !== undefined ? 1 + match[2]!.length : 0);
+            // 计算捕获组在字符串中的起始偏移
+            const prefixLen = fullMatch.length - captured.length
+              - (match[2] ? 1 + match[2].length : 0)
+              - (match[3] ? 1 + match[3].length : 0);
+            const charStart = match.index + prefixLen;
+            // 链接覆盖：路径 + :line + :col（如果有）
+            const linkText = captured
+              + (match[2] ? `:${match[2]}` : "")
+              + (match[3] ? `:${match[3]}` : "");
+            const charEnd = charStart + linkText.length;
+            // 通过 buffer cell 数据将字符偏移转换为正确的 cell 坐标
+            const startCellX = charIndexToCellX(line, cols, charStart);
+            const endCellX = charIndexToCellX(line, cols, charEnd - 1) + 1;
             links.push({
               range: {
-                start: { x: startX + 1, y: bufferLineY },
-                end: { x: endX, y: bufferLineY },
+                start: { x: startCellX, y: bufferLineY },
+                end: { x: endCellX, y: bufferLineY },
               },
-              text: rawPath,
+              text: captured,
               activate() {
-                let absPath = rawPath.replace(/:(\d+)$/, "");
+                let absPath = captured;
                 if (absPath.startsWith("~")) {
                   // ~ 展开交给后端，前端无法直接获取 home dir
                   // 直接透传，onOpenFile 调用方可选处理
                 } else if (!absPath.startsWith("/") && opts.projectPath) {
+                  // 去掉可能的 ./ 前缀
+                  if (absPath.startsWith("./")) absPath = absPath.slice(2);
                   absPath = `${opts.projectPath}/${absPath}`;
                 }
                 opts.onOpenFile!(absPath, lineNum);

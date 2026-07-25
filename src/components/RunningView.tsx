@@ -109,6 +109,7 @@ export function RunningView({
   onRename,
   onGenerateName,
   onRepairSession,
+  onOpenFile,
   themeVariant,
   terminalFontSize,
   terminalScrollback,
@@ -136,6 +137,7 @@ export function RunningView({
   onRename: (name: string) => void;
   onGenerateName: () => Promise<void>;
   onRepairSession?: (realPath: string) => void;
+  onOpenFile?: (path: string, line?: number) => void;
   themeVariant: ThemeVariant;
   terminalFontSize: TerminalFontSize;
   terminalScrollback: TerminalScrollback;
@@ -803,6 +805,7 @@ export function RunningView({
             projectPath={projectPath}
             taskId={task.id}
             pathSeparator={projectPath.includes("\\") ? "\\" : "/"}
+            onOpenFile={onOpenFile}
           />
         </div>
       ) : visible ? (
