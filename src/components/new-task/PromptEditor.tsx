@@ -1,4 +1,4 @@
-import { useRef, useCallback } from "react";
+import { useRef, useCallback, useEffect } from "react";
 import type { Project } from "../../types";
 import type { ClaudeSkillInfo } from "../../types";
 import { CODE_EXTS } from "../../utils";
@@ -6,6 +6,10 @@ import type { FileEntry, CrossProjectRef, MentionItem } from "./MentionPopover";
 import { useI18n } from "../../i18n";
 import { APP_PLATFORM } from "../../platform";
 import { readDragPayload, toProjectRelative } from "../file-explorer/dragUtils";
+import {
+  FILE_TREE_POINTER_DRAG_EVENT,
+  type FileTreePointerDragDetail,
+} from "../pathDrop";
 import {
   shouldInsertPromptNewlineKey,
   shouldSubmitPromptKey,
@@ -444,6 +448,74 @@ export function PromptEditor({
     },
     [captureContent, editorRef, onSelectFile, onSetIsEmpty, projectPath, pathSeparator],
   );
+
+  // 监听文件树的 pointer drag（非原生 HTML5 drag），实现从右侧面板拖文件到编辑器
+  useEffect(() => {
+    if (!projectPath) return;
+    function handlePointerDrag(event: Event) {
+      const { detail } = event as CustomEvent<FileTreePointerDragDetail>;
+      if (detail.type !== "drop" || detail.paths.length === 0) return;
+      const editor = editorRef.current;
+      if (!editor) return;
+      const rect = editor.getBoundingClientRect();
+      if (
+        detail.x < rect.left ||
+        detail.x > rect.right ||
+        detail.y < rect.top ||
+        detail.y > rect.bottom
+      ) {
+        return;
+      }
+
+      // 对每个拖入的路径插入 chip
+      for (let i = 0; i < detail.paths.length; i++) {
+        const absPath = detail.paths[i];
+        const nodeInfo = detail.nodes?.[i];
+        const sep = pathSeparator;
+        const rel = toProjectRelative(absPath, projectPath!, sep);
+        const lastSep = rel.lastIndexOf(sep);
+        const name = nodeInfo?.name ?? (lastSep >= 0 ? rel.slice(lastSep + sep.length) : rel);
+        const isDir = nodeInfo?.isDir ?? false;
+        const file: FileEntry = {
+          path: rel,
+          name,
+          dir: lastSep >= 0 ? rel.slice(0, lastSep) : "",
+          ext: isDir ? "" : (name.includes(".") ? name.split(".").pop()! : ""),
+        };
+        const chip = createChipElement(file, undefined, isDir);
+
+        const caret = document.caretRangeFromPoint?.(detail.x, detail.y);
+        let range: Range;
+        if (caret && editor.contains(caret.startContainer)) {
+          range = caret;
+        } else {
+          range = document.createRange();
+          range.selectNodeContents(editor);
+          range.collapse(false);
+        }
+        range.insertNode(chip);
+
+        const space = document.createTextNode(" ");
+        chip.after(space);
+        const newRange = document.createRange();
+        newRange.setStart(space, 1);
+        newRange.collapse(true);
+        const sel = window.getSelection()!;
+        sel.removeAllRanges();
+        sel.addRange(newRange);
+
+        onSelectFile(file);
+      }
+      onSetIsEmpty(false);
+      captureContent();
+      editor.focus();
+    }
+
+    window.addEventListener(FILE_TREE_POINTER_DRAG_EVENT, handlePointerDrag);
+    return () => {
+      window.removeEventListener(FILE_TREE_POINTER_DRAG_EVENT, handlePointerDrag);
+    };
+  }, [projectPath, pathSeparator, editorRef, onSelectFile, onSetIsEmpty, captureContent]);
 
   const selectProject = useCallback(
     (proj: Project) => {

@@ -5,6 +5,8 @@ export const FILE_TREE_POINTER_DRAG_EVENT = "nezha:file-tree-pointer-drag";
 export interface FileTreePointerDragDetail {
   type: "start" | "move" | "drop" | "cancel";
   paths: string[];
+  /** 拖拽节点的元信息（仅 drop 时传递），用于 PromptEditor 识别文件/目录 */
+  nodes?: Array<{ path: string; name: string; isDir: boolean }>;
   x: number;
   y: number;
 }

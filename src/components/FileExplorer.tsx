@@ -482,7 +482,13 @@ export function FileExplorer({
       endSession();
       if (!wasDragging) return;
       if (type === "drop") {
-        dispatchFileTreePointerDrag({ type, paths: dragPaths, x, y });
+        dispatchFileTreePointerDrag({
+          type,
+          paths: dragPaths,
+          nodes: [{ path: node.path, name: node.name, isDir: node.is_dir }],
+          x,
+          y,
+        });
       }
       suppressClickPathRef.current = node.path;
       window.setTimeout(() => {
