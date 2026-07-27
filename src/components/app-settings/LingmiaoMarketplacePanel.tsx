@@ -52,6 +52,20 @@ export function LingmiaoMarketplacePanel() {
     if (box) box.scrollTop = box.scrollHeight;
   }, [logs]);
 
+  // 插件升级会删掉旧版本目录，settings.json 里写死的 statusLine 路径随即失效，
+  // 而 aib 自身的 SessionStart hook 只能在下个会话才自愈。这里更新完立刻校正。
+  // 独立于灵妙凭证：凭证缺失时 applyLingmiao 会整段跳过，不能把校正挂在它里面。
+  const repairStatusline = useCallback(async () => {
+    try {
+      const r = await invoke<{ changed: boolean; pluginVersion: string }>("repair_aib_statusline");
+      if (r.changed) {
+        setLogs((l) => [...l, `✓ 状态栏已切到 aib ${r.pluginVersion}`]);
+      }
+    } catch (e) {
+      setLogs((l) => [...l, `· 状态栏版本校正失败（已忽略）: ${String(e).slice(0, 160)}`]);
+    }
+  }, []);
+
   const onAction = useCallback(
     async (plugin: string, action: "install" | "enable" | "disable") => {
       setBusy(true);
@@ -59,6 +73,8 @@ export function LingmiaoMarketplacePanel() {
         const r = await invoke<LingmiaoCmdResult>("lingmiao_plugin_action", { req: { plugin, action } });
         setLogs((l) => [...l, `${r.ok ? "✓" : "✗"} ${action} ${plugin}: ${r.ok ? "成功" : r.stderr.slice(0, 200)}`]);
         showToast(r.ok ? `${action} ${plugin} 成功` : `${action} ${plugin} 失败: ${r.stderr.slice(0, 120)}`, r.ok ? "success" : "error");
+        // 安装会落下新版本目录，statusLine 需跟着指到新版本
+        if (r.ok && action === "install") await repairStatusline();
         refresh();
       } catch (e) {
         setLogs((l) => [...l, `✗ ${action} ${plugin}: ${String(e)}`]);
@@ -67,7 +83,7 @@ export function LingmiaoMarketplacePanel() {
         setBusy(false);
       }
     },
-    [refresh, showToast],
+    [refresh, showToast, repairStatusline],
   );
 
   // 市场/插件更新成功后自动一键应用灵妙设置（刷新 ~/.claude/settings.json）。
@@ -82,7 +98,8 @@ export function LingmiaoMarketplacePanel() {
     } catch (e) {
       setLogs((l) => [...l, `· 自动应用灵妙设置失败（已忽略）: ${String(e).slice(0, 160)}`]);
     }
-  }, []);
+    await repairStatusline();
+  }, [repairStatusline]);
 
   const marketRefresh = useCallback(
     async (name: string, hard: boolean) => {

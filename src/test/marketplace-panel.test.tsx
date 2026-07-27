@@ -88,6 +88,55 @@ describe("LingmiaoMarketplacePanel 状态", () => {
     );
   });
 
+  it("市场更新成功后校正 statusLine 到当前 aib 版本", async () => {
+    const { default: userEvent } = await import("@testing-library/user-event");
+    render(<LingmiaoMarketplacePanel />);
+    await waitFor(() => expect(screen.getByText("lingmiaoai")).toBeTruthy());
+    await userEvent.click(screen.getAllByText("更新")[0]);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("repair_aib_statusline"));
+  });
+
+  it("凭证缺失导致跳过应用灵妙设置时，statusLine 仍要校正", async () => {
+    const { default: userEvent } = await import("@testing-library/user-event");
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "lingmiao_plugin_status")
+        return Promise.resolve({
+          marketplaces: [{ name: "lingmiaoai", url: "https://cnb.cool/x.git" }],
+          plugins: [],
+        });
+      if (cmd === "lingmiao_marketplace_refresh") return Promise.resolve({ ok: true, stderr: "" });
+      // 凭证缺失 → auto 返回 false（已跳过）
+      if (cmd === "apply_lingmiao_claude_config_auto") return Promise.resolve(false);
+      if (cmd === "repair_aib_statusline")
+        return Promise.resolve({ changed: true, pluginVersion: "2.4.41", command: "node x" });
+      return Promise.resolve(null);
+    });
+    render(<LingmiaoMarketplacePanel />);
+    await waitFor(() => expect(screen.getByText("lingmiaoai")).toBeTruthy());
+    await userEvent.click(screen.getAllByText("更新")[0]);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("repair_aib_statusline"));
+    // 校正结果写进日志，用户能看到切到了哪个版本
+    await waitFor(() => expect(screen.getByText(/状态栏已切到 aib 2\.4\.41/)).toBeTruthy());
+  });
+
+  it("statusLine 校正失败不打断流程、不弹错误 toast", async () => {
+    const { default: userEvent } = await import("@testing-library/user-event");
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "lingmiao_plugin_status")
+        return Promise.resolve({
+          marketplaces: [{ name: "lingmiaoai", url: "https://cnb.cool/x.git" }],
+          plugins: [],
+        });
+      if (cmd === "lingmiao_marketplace_refresh") return Promise.resolve({ ok: true, stderr: "" });
+      if (cmd === "repair_aib_statusline") return Promise.reject("未找到 aib 插件缓存目录");
+      return Promise.resolve(null);
+    });
+    render(<LingmiaoMarketplacePanel />);
+    await waitFor(() => expect(screen.getByText("lingmiaoai")).toBeTruthy());
+    await userEvent.click(screen.getAllByText("更新")[0]);
+    await waitFor(() => expect(screen.getByText(/状态栏版本校正失败/)).toBeTruthy());
+  });
+
   it("市场更新失败时不应触发自动应用灵妙设置", async () => {
     const { default: userEvent } = await import("@testing-library/user-event");
     invokeMock.mockImplementation((cmd: string) => {
@@ -108,5 +157,7 @@ describe("LingmiaoMarketplacePanel 状态", () => {
       expect(invokeMock).toHaveBeenCalledWith("lingmiao_marketplace_refresh", { name: "lingmiaoai", hard: false }),
     );
     expect(invokeMock).not.toHaveBeenCalledWith("apply_lingmiao_claude_config_auto");
+    // 更新失败 = 版本没变，不该动 statusLine
+    expect(invokeMock).not.toHaveBeenCalledWith("repair_aib_statusline");
   });
 });

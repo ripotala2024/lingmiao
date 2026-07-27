@@ -1104,10 +1104,16 @@ fn version_from_install_path(p: &str) -> String {
         .to_string()
 }
 
-/// 智能定位 aib 插件缓存下的 skills 目录（同步、阻塞）。
-/// 优先 installed_plugins.json 记录的 installPath，兜底扫 cache/lingmiaoai/aib/* 取最新版本。
-/// 供 `detect_aib_skills_path` 命令与 `global_rules` 模块复用。
-pub(crate) fn resolve_aib_skills_dir() -> Result<DetectedSkillsPath, String> {
+/// 定位当前生效的 aib 插件根目录（同步、阻塞）。
+/// 优先 installed_plugins.json 记录的 installPath；兜底扫 cache/lingmiaoai/aib/*，
+/// 用 `marker` 子路径（如 "skills" / "bin"）筛掉残缺目录后按版本号取最新。
+/// 返回 (插件根目录, 版本号, 来源)。
+///
+/// 版本比较按点分数字段做数值排序，不能用字符串序——"2.4.9" > "2.4.41" 在字典序下成立，
+/// 会在插件升到两位补丁号后选错版本。
+pub(crate) fn resolve_aib_plugin_root(
+    marker: &str,
+) -> Result<(PathBuf, String, &'static str), String> {
     let home = crate::platform::home_dir().ok_or("找不到用户目录")?;
     let plugins_dir = home.join(".claude").join("plugins");
 
@@ -1116,33 +1122,46 @@ pub(crate) fn resolve_aib_skills_dir() -> Result<DetectedSkillsPath, String> {
     if let Ok(raw) = std::fs::read_to_string(&installed) {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
             if let Some(ip) = parse_aib_install_path(&v) {
-                let skills = Path::new(&ip).join("skills");
-                return Ok(DetectedSkillsPath {
-                    plugin_version: version_from_install_path(&ip),
-                    exists: skills.is_dir(),
-                    path: skills.to_string_lossy().into_owned(),
-                    source: "installed_plugins.json".into(),
-                });
+                let version = version_from_install_path(&ip);
+                return Ok((PathBuf::from(ip), version, "installed_plugins.json"));
             }
         }
     }
 
-    // 2. 兜底：cache/lingmiaoai/aib/<version>/skills，按目录名降序取最新存在者
+    // 2. 兜底：cache/lingmiaoai/aib/<version>，按版本号数值序取最新的含 marker 者
     let aib_cache = plugins_dir.join("cache").join("lingmiaoai").join("aib");
     let mut versions: Vec<String> = std::fs::read_dir(&aib_cache)
         .map_err(|_| "未找到 aib 插件缓存目录".to_string())?
         .filter_map(|e| e.ok())
-        .filter(|e| e.path().join("skills").is_dir())
+        .filter(|e| e.path().join(marker).exists())
         .filter_map(|e| e.file_name().into_string().ok())
         .collect();
-    versions.sort();
-    let latest = versions.pop().ok_or("aib 缓存下无含 skills 的版本目录")?;
-    let skills = aib_cache.join(&latest).join("skills");
+    versions.sort_by_key(|v| version_sort_key(v));
+    let latest = versions
+        .pop()
+        .ok_or_else(|| format!("aib 缓存下无含 {marker} 的版本目录"))?;
+    let root = aib_cache.join(&latest);
+    Ok((root, latest, "fallback-latest"))
+}
+
+/// 版本号排序键：点分段逐段转数字，非数字段按 0 处理。
+fn version_sort_key(v: &str) -> Vec<u64> {
+    v.split('.')
+        .map(|seg| seg.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+/// 智能定位 aib 插件缓存下的 skills 目录（同步、阻塞）。
+/// 优先 installed_plugins.json 记录的 installPath，兜底扫 cache/lingmiaoai/aib/* 取最新版本。
+/// 供 `detect_aib_skills_path` 命令与 `global_rules` 模块复用。
+pub(crate) fn resolve_aib_skills_dir() -> Result<DetectedSkillsPath, String> {
+    let (root, plugin_version, source) = resolve_aib_plugin_root("skills")?;
+    let skills = root.join("skills");
     Ok(DetectedSkillsPath {
+        exists: skills.is_dir(),
         path: skills.to_string_lossy().into_owned(),
-        plugin_version: latest,
-        exists: true,
-        source: "fallback-latest".into(),
+        plugin_version,
+        source: source.into(),
     })
 }
 
@@ -1180,6 +1199,20 @@ mod tests {
     fn test_parse_installpath_missing() {
         let json = serde_json::json!({ "version": 2, "plugins": {} });
         assert!(parse_aib_install_path(&json).is_none());
+    }
+
+    #[test]
+    fn test_version_sort_key_numeric_not_lexical() {
+        // 字典序下 "2.4.9" > "2.4.41"，会在补丁号进两位后选错版本
+        let mut vs = vec!["2.4.9".to_string(), "2.4.41".to_string(), "2.4.10".to_string()];
+        vs.sort_by_key(|v| version_sort_key(v));
+        assert_eq!(vs.last().unwrap(), "2.4.41");
+        // 主/次版本号同样按数值比
+        let mut vs2 = vec!["2.10.0".to_string(), "2.9.99".to_string(), "10.0.0".to_string()];
+        vs2.sort_by_key(|v| version_sort_key(v));
+        assert_eq!(vs2.last().unwrap(), "10.0.0");
+        // 非数字段按 0 处理，不 panic
+        assert_eq!(version_sort_key("2.4.41-beta"), vec![2, 4, 0]);
     }
 
     #[test]

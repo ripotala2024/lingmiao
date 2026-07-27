@@ -192,6 +192,9 @@ fn write_claude_config(api_configs: &Value, api_key: String) -> Result<(), Strin
 
         // 附带写入：~/.claude/config.json primaryApiKey
         write_primary_api_key()?;
+        // 顺带校正 statusLine 指向当前 aib 版本（插件升级后旧路径会失效）。
+        // 失败不影响主流程：statusLine 只是状态栏，渠道配置已经写成功了。
+        let _ = repair_statusline_inner();
         Ok::<(), String>(())
     }
 }
@@ -210,6 +213,100 @@ fn write_primary_api_key() -> Result<(), String> {
     }
     let raw = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
     crate::storage::atomic_write(&path, &raw)
+}
+
+// ── aib statusLine 版本校正 ───────────────────────────────────────────────────
+
+/// statusLine 校正结果。`changed=false` 表示已指向当前版本、未写盘。
+#[derive(serde::Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct StatuslineRepair {
+    pub changed: bool,
+    pub plugin_version: String,
+    pub command: String,
+}
+
+/// 构造 statusLine 命令字符串。
+///
+/// 必须与 aib 插件 `hooks/aib-statusline/setup.mjs::buildCommand` 完全一致
+/// （`node "<pluginRoot>/bin/aib-statusline.mjs"`），否则两侧会互相覆盖：
+/// nezha 写一版、下个会话 hook 再改回去，settings.json 反复抖动。
+fn build_statusline_command(plugin_root: &std::path::Path) -> String {
+    let launcher = plugin_root.join("bin").join("aib-statusline.mjs");
+    format!("node \"{}\"", launcher.to_string_lossy())
+}
+
+/// 把 settings.json 里的 statusLine 校正为指向 `command`。
+/// 幂等：已一致则返回 false 且不写盘。其它字段一律保留不动。
+fn merge_statusline(existing: &mut Value, command: &str) -> bool {
+    if !existing.is_object() {
+        *existing = Value::Object(Map::new());
+    }
+    let obj = existing.as_object_mut().unwrap();
+    let already = obj
+        .get("statusLine")
+        .map(|sl| {
+            sl.get("type").and_then(|t| t.as_str()) == Some("command")
+                && sl.get("command").and_then(|c| c.as_str()) == Some(command)
+        })
+        .unwrap_or(false);
+    if already {
+        return false;
+    }
+    obj.insert(
+        "statusLine".to_string(),
+        serde_json::json!({ "type": "command", "command": command }),
+    );
+    true
+}
+
+/// 同步实现：解析当前 aib 插件根 → 校正 settings.json 的 statusLine。
+/// 须在 `spawn_blocking` 中调用。
+fn repair_statusline_inner() -> Result<StatuslineRepair, String> {
+    let (plugin_root, plugin_version, _) = crate::skills::resolve_aib_plugin_root("bin")?;
+    let launcher = plugin_root.join("bin").join("aib-statusline.mjs");
+    // launcher 缺失说明该版本没带 statusline 组件，写进去只会得到一个坏命令
+    if !launcher.is_file() {
+        return Err(format!(
+            "aib {plugin_version} 未包含 bin/aib-statusline.mjs，跳过 statusLine 校正"
+        ));
+    }
+    let command = build_statusline_command(&plugin_root);
+
+    let path = home()?.join(".claude").join("settings.json");
+    let mut existing: Value = if path.exists() {
+        let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        serde_json::from_str(&raw)
+            .map_err(|e| format!("settings.json 解析失败，已中止以保护原配置: {e}"))?
+    } else {
+        Value::Null
+    };
+
+    let changed = merge_statusline(&mut existing, &command);
+    if changed {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let raw = serde_json::to_string_pretty(&existing).map_err(|e| e.to_string())?;
+        crate::storage::atomic_write(&path, &raw)?;
+    }
+    Ok(StatuslineRepair {
+        changed,
+        plugin_version,
+        command,
+    })
+}
+
+/// 把 `~/.claude/settings.json` 的 statusLine 校正到当前安装的 aib 版本。
+///
+/// 插件升级后旧版本目录会被删除，statusLine 里写死的旧路径随即失效，
+/// 而 aib 自身的 SessionStart hook 只能在**下一个会话**才自愈。这里让
+/// 「一键应用灵妙配置」和「插件/市场更新」立刻修好，用户无需手动介入。
+#[tauri::command]
+pub async fn repair_aib_statusline() -> Result<StatuslineRepair, String> {
+    tokio::task::spawn_blocking(repair_statusline_inner)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 const CODEX_CONFIG_TOML: &str = r#"disable_response_storage = true
@@ -332,6 +429,88 @@ mod tests {
         assert_eq!(resolve_model("", ALLOWED_OPUS_MODELS, DEFAULT_MODEL, false), "opus");
         assert_eq!(resolve_model("", ALLOWED_SONNET_MODELS, "claude-sonnet-5", true), "claude-sonnet-5[1m]");
         assert_eq!(resolve_model("", ALLOWED_HAIKU_MODELS, "claude-haiku-4-5", false), "claude-haiku-4-5");
+    }
+
+    #[test]
+    fn test_build_statusline_command_matches_aib_hook() {
+        // 必须与 aib setup.mjs::buildCommand 逐字节一致，否则两侧反复互相覆盖
+        let cmd = build_statusline_command(std::path::Path::new("/u/.claude/plugins/cache/lingmiaoai/aib/2.4.41"));
+        assert_eq!(
+            cmd,
+            "node \"/u/.claude/plugins/cache/lingmiaoai/aib/2.4.41/bin/aib-statusline.mjs\""
+        );
+    }
+
+    #[test]
+    fn test_merge_statusline_upgrades_stale_version() {
+        // 复现 bug：statusLine 停留在已被删除的旧版本路径
+        let mut existing = json!({
+            "model": "opus[1m]",
+            "env": {"KEEP": "yes"},
+            "statusLine": {
+                "type": "command",
+                "command": "node \"/u/.claude/plugins/cache/lingmiaoai/aib/2.4.40/bin/aib-statusline.mjs\""
+            }
+        });
+        let target = "node \"/u/.claude/plugins/cache/lingmiaoai/aib/2.4.41/bin/aib-statusline.mjs\"";
+        assert!(merge_statusline(&mut existing, target));
+        assert_eq!(existing["statusLine"]["command"], target);
+        assert_eq!(existing["statusLine"]["type"], "command");
+        // 其它字段不受影响
+        assert_eq!(existing["model"], "opus[1m]");
+        assert_eq!(existing["env"]["KEEP"], "yes");
+    }
+
+    #[test]
+    fn test_merge_statusline_idempotent() {
+        let target = "node \"/u/aib/2.4.41/bin/aib-statusline.mjs\"";
+        let mut existing = json!({ "statusLine": { "type": "command", "command": target } });
+        // 已一致 → 不写盘
+        assert!(!merge_statusline(&mut existing, target));
+    }
+
+    #[test]
+    fn test_merge_statusline_creates_when_absent() {
+        let target = "node \"/u/aib/2.4.41/bin/aib-statusline.mjs\"";
+        // 完全没有 statusLine 字段
+        let mut existing = json!({ "model": "opus" });
+        assert!(merge_statusline(&mut existing, target));
+        assert_eq!(existing["statusLine"]["command"], target);
+
+        // 非对象（用户手写坏值 / 文件不存在时的 Null）也要能修
+        let mut null_val = Value::Null;
+        assert!(merge_statusline(&mut null_val, target));
+        assert_eq!(null_val["statusLine"]["command"], target);
+
+        let mut wrong_type = json!({ "statusLine": "node foo.mjs" });
+        assert!(merge_statusline(&mut wrong_type, target));
+        assert_eq!(wrong_type["statusLine"]["command"], target);
+    }
+
+    /// 端到端：真实读写临时 HOME 下的 settings.json，验证版本选择 + 幂等 + 字段保留。
+    /// 需改 $HOME，与并行测试冲突，故 ignore；用
+    /// `cargo test -- --ignored repair_statusline_end_to_end` 单独跑。
+    #[test]
+    #[ignore]
+    fn repair_statusline_end_to_end() {
+        let root = std::path::Path::new("/tmp/slrepair");
+        std::env::set_var("HOME", root);
+
+        let r = repair_statusline_inner().expect("校正应成功");
+        // fallback 按数值序选版本：2.4.41 > 2.4.9，不能被字典序骗到
+        assert_eq!(r.plugin_version, "2.4.41");
+        assert!(r.changed, "旧版本路径应被改写");
+        assert!(r.command.contains("aib/2.4.41/bin/aib-statusline.mjs"));
+
+        let raw = std::fs::read_to_string(root.join(".claude/settings.json")).unwrap();
+        let v: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(v["statusLine"]["command"], r.command);
+        // 同文件里的其它字段没被冲掉
+        assert_eq!(v["model"], "opus[1m]");
+
+        // 二次调用幂等：不再写盘
+        let r2 = repair_statusline_inner().expect("二次校正应成功");
+        assert!(!r2.changed, "已正确时不应写盘");
     }
 
     #[test]
