@@ -71,19 +71,13 @@ fn wait_port(port: u16, attempts: u32) -> bool {
 /// 停旧 worker，再直接 spawn worker-service.cjs --daemon 拉起最新版，返回端口是否就绪。
 /// 阻塞，须在 spawn_blocking 内调用。
 ///
-/// 为什么不用 `worker-cli.js start`：aib 打包的 cli 里 `start` 把 workerScript 路径
-/// 写死为官版 `~/.claude/plugins/marketplaces/thedotmack/plugin/scripts/`，aib 环境下
-/// 该目录不存在 → start 立即失败。故绕过 cli，直接跑同目录下的 worker-service.cjs
-/// （这正是 worker 实际运行的进程形态）。`stop` 子命令无此问题，仍复用它停进程。
+/// worker-service.cjs 既是常驻服务也是 CLI：`stop` 停旧进程、`--daemon` 拉起后台服务，
+/// 均由同一文件承载（aib 新版已无独立 worker-cli.js）。
 fn stop_start_worker() -> Result<bool, String> {
-    let cli = locate_claude_mem_cli()?;
-    let svc = cli.with_file_name("worker-service.cjs");
-    if !svc.exists() {
-        return Err(format!("未找到记忆服务 worker-service.cjs: {}", svc.display()));
-    }
+    let svc = locate_claude_mem_cli()?;
     let runner = if which_ok("bun") { "bun" } else { "node" };
-    // 先 stop 停掉旧进程（cli 的 stop 子命令可用）
-    let _ = run_shell_wait(&format!("{runner} \"{}\" stop", cli.display()), 10);
+    // 先 stop 停掉旧进程（worker-service.cjs 的 stop 子命令可用）
+    let _ = run_shell_wait(&format!("{runner} \"{}\" stop", svc.display()), 10);
     // 直接后台 spawn daemon（不等其退出），随后轮询端口确认就绪
     spawn_worker_daemon(runner, &svc)?;
     Ok(wait_port(claude_mem_port(), 20))
@@ -300,8 +294,13 @@ fn is_stale(running: Option<&str>, latest: Option<&str>) -> bool {
     }
 }
 
-/// 在给定 aib 缓存根目录下定位最新版本的 worker-cli.js。
-/// 结构：<aib_cache_root>/<version>/mcp/claude-mem/scripts/worker-cli.js
+/// 在给定 aib 缓存根目录下定位最新版本的 worker-service.cjs。
+/// 结构：<aib_cache_root>/<version>/mcp/claude-mem/scripts/worker-service.cjs
+///
+/// 为什么找 worker-service.cjs 而非旧的 worker-cli.js：aib 新版（≥2.4.4x）已移除
+/// worker-cli.js，scripts 目录只剩 worker-service.cjs——它同时是常驻服务与 CLI 入口，
+/// 支持 status / stop / start / restart / --daemon 子命令。继续找 worker-cli.js 会在
+/// 定位阶段直接失败，导致记忆管理页报红、"重启服务"无效（服务其实在正常运行）。
 fn locate_worker_cli_in(aib_cache_root: &std::path::Path) -> Result<std::path::PathBuf, String> {
     if !aib_cache_root.exists() {
         return Err("未检测到 aib 插件，记忆服务随 aib 自带，请确认 aib 已安装".into());
@@ -322,17 +321,17 @@ fn locate_worker_cli_in(aib_cache_root: &std::path::Path) -> Result<std::path::P
         .join("mcp")
         .join("claude-mem")
         .join("scripts")
-        .join("worker-cli.js");
+        .join("worker-service.cjs");
     if !cli.exists() {
         return Err(format!(
-            "未找到 aib 自带记忆服务的 worker-cli.js: {}",
+            "未找到 aib 自带记忆服务的 worker-service.cjs: {}",
             cli.display()
         ));
     }
     Ok(cli)
 }
 
-/// 定位 ~/.claude/plugins/cache/lingmiaoai/aib/<最新版本>/mcp/claude-mem/scripts/worker-cli.js
+/// 定位 ~/.claude/plugins/cache/lingmiaoai/aib/<最新版本>/mcp/claude-mem/scripts/worker-service.cjs
 fn locate_claude_mem_cli() -> Result<std::path::PathBuf, String> {
     let home = crate::platform::home_dir().ok_or("无 home")?;
     let aib_cache_root = home
@@ -404,17 +403,17 @@ mod tests {
         use std::fs;
         let root = std::env::temp_dir().join(format!("lingmiao_aib_cli_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        // 构造 aib 缓存树：<root>/<version>/mcp/claude-mem/scripts/worker-cli.js
+        // 构造 aib 缓存树：<root>/<version>/mcp/claude-mem/scripts/worker-service.cjs
         let v2417 = root.join("2.4.17").join("mcp").join("claude-mem").join("scripts");
         let v2418 = root.join("2.4.18").join("mcp").join("claude-mem").join("scripts");
         fs::create_dir_all(&v2417).unwrap();
         fs::create_dir_all(&v2418).unwrap();
-        fs::write(v2417.join("worker-cli.js"), "// old").unwrap();
-        fs::write(v2418.join("worker-cli.js"), "// new").unwrap();
+        fs::write(v2417.join("worker-service.cjs"), "// old").unwrap();
+        fs::write(v2418.join("worker-service.cjs"), "// new").unwrap();
 
         // 取语义化最大版本（2.4.18）
         let cli = locate_worker_cli_in(&root).unwrap();
-        assert_eq!(cli, v2418.join("worker-cli.js"));
+        assert_eq!(cli, v2418.join("worker-service.cjs"));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -423,6 +422,20 @@ mod tests {
         let nope = std::env::temp_dir().join("lingmiao_no_aib_xyz_987");
         let _ = std::fs::remove_dir_all(&nope);
         assert!(locate_worker_cli_in(&nope).is_err());
+    }
+
+    #[test]
+    fn test_locate_rejects_legacy_worker_cli_js() {
+        // 回归防线：aib 已移除 worker-cli.js。只有旧文件名时必须判为「未找到」，
+        // 不能再命中 worker-cli.js（否则记忆管理页会重现报红 + 重启无效）。
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("lingmiao_legacy_cli_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let scripts = root.join("2.4.45").join("mcp").join("claude-mem").join("scripts");
+        fs::create_dir_all(&scripts).unwrap();
+        fs::write(scripts.join("worker-cli.js"), "// legacy").unwrap();
+        assert!(locate_worker_cli_in(&root).is_err());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
