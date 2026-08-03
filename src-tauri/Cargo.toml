@@ -1,12 +1,9 @@
 [package]
 name = "lingmiao"
 version = "0.4.6-2"
-default-run = "lingmiao"
-description = "An agent-first vibe coding application"
 authors = ["hanshuaikang"]
 edition = "2021"
-repository = "https://github.com/hanshuaikang/nezha"
-homepage = "https://github.com/hanshuaikang/nezha"
+default-run = "lingmiao"
 documentation = "https://github.com/hanshuaikang/nezha"
 readme = "../README.md"
 keywords = ["tauri", "desktop", "ai", "agent", "productivity"]
@@ -58,6 +55,10 @@ tauri-plugin-single-instance = "2"
 
 [profile.dev]
 debug = 0
+
+[[bin]]
+name = "lingmiao"
+path = "src/main.rs"
 
 [[bin]]
 name = "config_upload"

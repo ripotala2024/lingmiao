@@ -35,6 +35,14 @@ pub struct Task {
     pub agent: String,
     #[serde(rename = "permissionMode")]
     pub permission_mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(
+        rename = "reasoningEffort",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reasoning_effort: Option<String>,
     pub status: String,
     #[serde(rename = "createdAt")]
     pub created_at: i64,
@@ -79,6 +87,10 @@ pub struct Task {
 pub(crate) fn lingmiao_dir() -> Result<PathBuf, String> {
     let home = crate::platform::home_dir().ok_or_else(|| "Cannot find home directory".to_string())?;
     Ok(home.join(".lingmiao"))
+}
+
+pub(crate) fn nezha_dir() -> Result<PathBuf, String> {
+    lingmiao_dir()
 }
 
 fn projects_path() -> Result<PathBuf, String> {

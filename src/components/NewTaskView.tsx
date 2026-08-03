@@ -3,7 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { TriangleAlert, Sparkles } from "lucide-react";
 import type { Project, AgentType, PermissionMode, ClaudeSkillInfo, GitRoot } from "../types";
-import type { HookAgentReadiness } from "./app-settings/types";
+import {
+  APP_SETTINGS_CHANGED_EVENT,
+  DEFAULT_APP_SETTINGS,
+  type AppSettings,
+  type HookAgentReadiness,
+} from "./app-settings/types";
 import { useToast } from "./Toast";
 import {
   MentionPopover,
@@ -26,6 +31,7 @@ import { SkillMentionPopover } from "./new-task/SkillMentionPopover";
 import { QuickSkillBar } from "./new-task/QuickSkillBar";
 import { AutoRouteToggle } from "./new-task/AutoRouteToggle";
 import { AUTO_ROUTE_SLASH, stripAutoRoutePrefix } from "../config/quickSkills";
+import { TaskModelSelector } from "./new-task/TaskModelSelector";
 import { useI18n } from "../i18n";
 import { findProjectByName } from "../projectName";
 import { APP_PLATFORM } from "../platform";
@@ -81,6 +87,8 @@ export interface NewTaskDraft {
   promptHtml: string;
   agent: AgentType;
   permMode: PermissionMode;
+  model?: string;
+  reasoningEffort?: string;
   planMode: boolean;
   autoRoute?: boolean;
   pastedImages: PastedImage[];
@@ -129,6 +137,8 @@ export function NewTaskView({
     prompt: string;
     agent: AgentType;
     permissionMode: PermissionMode;
+    model?: string;
+    reasoningEffort?: string;
     images: string[];
     texts: string[];
     immediate: boolean;
@@ -158,6 +168,10 @@ export function NewTaskView({
 
   const [agent, setAgent] = useState<AgentType>(initialDraft?.agent ?? "claude");
   const [permMode, setPermMode] = useState<PermissionMode>(initialDraft?.permMode ?? "full_access");
+  const [model, setModel] = useState<string | undefined>(initialDraft?.model);
+  const [reasoningEffort, setReasoningEffort] = useState<string | undefined>(
+    initialDraft?.reasoningEffort,
+  );
   const [planMode, setPlanMode] = useState(initialDraft?.planMode ?? false);
   // 智能路由默认开启：多数任务描述都该先过 /aib:go 判定技能与 Tier
   const [autoRoute, setAutoRoute] = useState(initialDraft?.autoRoute ?? true);
@@ -189,6 +203,7 @@ export function NewTaskView({
       (initialDraft?.pastedTexts?.length ?? 0) === 0,
   );
   const [sendShortcut, setSendShortcut] = useState<SendShortcut>(DEFAULT_SEND_SHORTCUT);
+  const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
 
   const { editorRef, isComposingRef, handle: editorHandle } = usePromptEditor();
   const editorContentRef = useRef<PromptEditorContent>({
@@ -224,6 +239,8 @@ export function NewTaskView({
   const draftDataRef = useRef({
     agent,
     permMode,
+    model,
+    reasoningEffort,
     planMode,
     autoRoute,
     pastedImages,
@@ -235,6 +252,8 @@ export function NewTaskView({
     draftDataRef.current = {
       agent,
       permMode,
+      model,
+      reasoningEffort,
       planMode,
       autoRoute,
       pastedImages,
@@ -242,7 +261,18 @@ export function NewTaskView({
       launchMode,
       baseBranch,
     };
-  }, [agent, permMode, planMode, autoRoute, pastedImages, pastedTexts, launchMode, baseBranch]);
+  }, [
+    agent,
+    permMode,
+    model,
+    reasoningEffort,
+    planMode,
+    autoRoute,
+    pastedImages,
+    pastedTexts,
+    launchMode,
+    baseBranch,
+  ]);
   useEffect(() => {
     return () => {
       if (!onCacheDraft) return;
@@ -256,7 +286,9 @@ export function NewTaskView({
         !editorContent.text.trim() &&
         !editorContent.hasChips &&
         data.pastedImages.length === 0 &&
-        data.pastedTexts.length === 0
+        data.pastedTexts.length === 0 &&
+        !data.model &&
+        !data.reasoningEffort
       ) {
         onCacheDraft(null);
         return;
@@ -265,6 +297,8 @@ export function NewTaskView({
         promptHtml: editorContent.html,
         agent: data.agent,
         permMode: data.permMode,
+        model: data.model,
+        reasoningEffort: data.reasoningEffort,
         planMode: data.planMode,
         autoRoute: data.autoRoute,
         pastedImages: data.pastedImages,
@@ -277,15 +311,21 @@ export function NewTaskView({
   }, []);
 
   useEffect(() => {
-    function loadSendShortcut() {
-      invoke<{ send_shortcut?: string }>("load_app_settings")
-        .then((settings) => setSendShortcut(normalizeSendShortcut(settings.send_shortcut)))
-        .catch(() => setSendShortcut(DEFAULT_SEND_SHORTCUT));
+    function loadTaskSettings() {
+      invoke<AppSettings>("load_app_settings")
+        .then((settings) => {
+          setAppSettings(settings);
+          setSendShortcut(normalizeSendShortcut(settings.send_shortcut));
+        })
+        .catch(() => {
+          setAppSettings(DEFAULT_APP_SETTINGS);
+          setSendShortcut(DEFAULT_SEND_SHORTCUT);
+        });
     }
 
-    loadSendShortcut();
-    window.addEventListener("lingmiao:app-settings-changed", loadSendShortcut);
-    return () => window.removeEventListener("lingmiao:app-settings-changed", loadSendShortcut);
+    loadTaskSettings();
+    window.addEventListener(APP_SETTINGS_CHANGED_EVENT, loadTaskSettings);
+    return () => window.removeEventListener(APP_SETTINGS_CHANGED_EVENT, loadTaskSettings);
   }, []);
 
   useEffect(() => {
@@ -523,6 +563,8 @@ export function NewTaskView({
       prompt,
       agent,
       permissionMode: permMode,
+      model,
+      reasoningEffort,
       images: [],
       texts: [],
       immediate: true,
@@ -561,6 +603,8 @@ export function NewTaskView({
       prompt: finalPrompt,
       agent,
       permissionMode: permMode,
+      model,
+      reasoningEffort,
       images: pastedImages.map((img) => img.dataUrl),
       texts: pastedTexts.map((t) => t.text),
       immediate,
@@ -876,7 +920,26 @@ export function NewTaskView({
           }
           sendShortcutKeys={getSendShortcutKeys(sendShortcut, APP_PLATFORM)}
           happyAvailable={happyAvailable}
-          onSetAgent={setAgent}
+          modelSelector={
+            <TaskModelSelector
+              catalog={
+                agent === "claude"
+                  ? appSettings.claude_model_catalog
+                  : appSettings.codex_model_catalog
+              }
+              model={model}
+              reasoningEffort={reasoningEffort}
+              onSetModel={setModel}
+              onSetReasoningEffort={setReasoningEffort}
+            />
+          }
+          onSetAgent={(nextAgent) => {
+            if (nextAgent !== agent) {
+              setModel(undefined);
+              setReasoningEffort(undefined);
+            }
+            setAgent(nextAgent);
+          }}
           onSetPermMode={setPermMode}
           onTogglePlanMode={() => setPlanMode((v) => !v)}
           onAddImages={(dataUrls) => {

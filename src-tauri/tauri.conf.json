@@ -3,7 +3,7 @@
   "productName": "灵妙",
   "mainBinaryName": "lingmiao",
   "version": "0.4.6-2",
-  "identifier": "com.lingmiaoai.app",
+  "identifier": "com.hanshutx.nezha",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
