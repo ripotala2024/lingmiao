@@ -203,6 +203,12 @@ export interface GeneratedNameGuard {
  * 护栏：name / prompt / sessionPath（按 agent 选 codex 或 claude）任一变化即丢弃；
  * 仅 status 变化（如 running→done）不影响写入。
  * 这是 App.tsx handleGenerateTaskName 写入前并发校验的权威实现。
+ *
+ * 例外：expected.sessionPath === null 时（启动瞬间自动命名，会话尚未发现）允许
+ * current 已有 sessionPath。因为 haiku 往返 2-5s，期间 task-session 事件必然到达把
+ * null 写成真实路径——若按「变更」丢弃，claude / codex 的启动自动命名会 100% 静默失效
+ * （happy 因日志轮询发现更慢反而侥幸生效，即「只有 happy 会重命名」的假象）。
+ * null → 首次发现是正常启动流程，不是用户 rerun / resume 换会话。
  */
 export function shouldApplyGeneratedName(
   current: Pick<
@@ -213,6 +219,7 @@ export function shouldApplyGeneratedName(
 ): boolean {
   if ((current.name ?? "") !== expected.priorName) return false;
   if (current.prompt !== expected.prompt) return false;
+  if (expected.sessionPath === null) return true;
   const currentSessionPath =
     current.agent === "codex"
       ? (current.codexSessionPath ?? null)

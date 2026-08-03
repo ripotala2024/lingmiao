@@ -127,3 +127,49 @@ describe("shouldApplyGeneratedName 并发护栏", () => {
     expect(shouldApplyGeneratedName(codexCurrent, codexGuard)).toBe(true);
   });
 });
+
+// 回归：启动瞬间的自动命名（sessionPath 传 null）曾被会话首次发现误判为「会话变更」而
+// 静默丢弃，导致 claude / codex 的自动命名 100% 失效，只有会话发现更慢的 happy 侥幸生效。
+// 契约：expected.sessionPath === null 时，current 已有 sessionPath 不算变更。
+describe("shouldApplyGeneratedName 启动自动命名（sessionPath=null）", () => {
+  const startupGuard = {
+    priorName: "",
+    prompt: "重构 PTY 缓冲区到 64KB",
+    sessionPath: null,
+  };
+
+  it("claude 会话在生成期间首次就绪 → true（仍写入）", () => {
+    const current = makeTask({ claudeSessionPath: "/tmp/p1/.claude/newly-found.jsonl" });
+    expect(shouldApplyGeneratedName(current, startupGuard)).toBe(true);
+  });
+
+  it("codex 会话在生成期间首次就绪 → true（仍写入）", () => {
+    const current = makeTask({
+      agent: "codex",
+      claudeSessionPath: undefined,
+      codexSessionPath: "/tmp/p1/.codex/newly-found.jsonl",
+    });
+    expect(shouldApplyGeneratedName(current, startupGuard)).toBe(true);
+  });
+
+  it("会话始终未就绪 → true（写入）", () => {
+    const current = makeTask({ claudeSessionPath: undefined });
+    expect(shouldApplyGeneratedName(current, startupGuard)).toBe(true);
+  });
+
+  it("放宽仅针对 sessionPath：期间被手动改名仍 → false（丢弃）", () => {
+    const current = makeTask({
+      name: "用户手改的名字",
+      claudeSessionPath: "/tmp/p1/.claude/newly-found.jsonl",
+    });
+    expect(shouldApplyGeneratedName(current, startupGuard)).toBe(false);
+  });
+
+  it("放宽仅针对 sessionPath：期间 prompt 被 rerun 改写仍 → false（丢弃）", () => {
+    const current = makeTask({
+      prompt: "换了内容",
+      claudeSessionPath: "/tmp/p1/.claude/newly-found.jsonl",
+    });
+    expect(shouldApplyGeneratedName(current, startupGuard)).toBe(false);
+  });
+});

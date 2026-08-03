@@ -334,6 +334,12 @@ function App() {
 
   const tm = useTerminalManager();
   const pendingResumeStartsRef = useRef<Record<string, () => void>>({});
+  /**
+   * 启动时自动生成的标题（仅基于 prompt，无会话上下文）。会话首次就绪后允许带
+   * session 摘要重跑一次 haiku 精修，覆盖这个初版；用户手改过的标题不在此集合内。
+   * 值为初版标题，用于精修前确认标题未被用户改动。
+   */
+  const autoNamedDraftRef = useRef<Record<string, string>>({});
 
   const formatSaveProjectsError = useCallback(
     (error: string) => t("toast.saveProjectsFailed", { error }),
@@ -1292,12 +1298,16 @@ function App() {
   /**
    * 标题生成的统一实现。手动点击（silent=false，失败弹 toast 并 throw）与
    * 启动时自动补全（silent=true，失败静默）共用同一并发护栏 shouldApplyGeneratedName。
+   *
+   * stage 决定 autoNamedDraftRef 的维护：
+   * - "draft"：启动瞬间无会话上下文，写入后登记初版标题，等会话就绪再精修
+   * - "refine" / "manual"：已是终版，注销登记不再精修
    */
   async function runGenerateTaskName(
     task: Task,
     project: Project,
     sessionPath: string | null,
-    { silent }: { silent: boolean },
+    { silent, stage = "manual" }: { silent: boolean; stage?: "draft" | "refine" | "manual" },
   ) {
     const taskId = task.id;
     // 点击瞬间的快照，用于 await 完成后的并发校验（防止用户期间 rerun/resume/手改名）
@@ -1328,6 +1338,10 @@ function App() {
         )
           return prev;
 
+        // 初版标题登记待精修；终版（精修/手动）注销，避免会话再变动时又被覆盖
+        if (stage === "draft") autoNamedDraftRef.current[taskId] = trimmed;
+        else delete autoNamedDraftRef.current[taskId];
+
         const next = prev.map((x) => (x.id === taskId ? { ...x, name: trimmed || undefined } : x));
         persistProjectTasks(current.projectId, next, showToast, formatSaveTasksError);
         return next;
@@ -1345,11 +1359,25 @@ function App() {
 
   /**
    * 任务启动时若尚无标题，基于 prompt 自动生成一个（session 此刻尚未就绪，传 null）。
-   * 静默执行，不阻塞启动流程。
+   * 静默执行，不阻塞启动流程。产出的是初版标题，会话就绪后由 refine 阶段精修。
    */
   function maybeAutoGenerateTaskName(task: Task, project: Project) {
     if (task.name) return;
-    void runGenerateTaskName(task, project, null, { silent: true });
+    void runGenerateTaskName(task, project, null, { silent: true, stage: "draft" });
+  }
+
+  /**
+   * 会话首次就绪后，用 session 摘要重跑一次 haiku 精修标题。
+   * 仅对「启动时自动生成的初版」生效——用户手改过、或原本就有名字的任务不动。
+   */
+  function maybeRefineAutoTaskName(task: Task, sessionPath: string) {
+    const draftName = autoNamedDraftRef.current[task.id];
+    if (!draftName || task.name !== draftName) return;
+    const project = projects.find((p) => p.id === task.projectId);
+    if (!project) return;
+    // 认领后立即注销，防止 session 事件重复触发多次精修
+    delete autoNamedDraftRef.current[task.id];
+    void runGenerateTaskName(task, project, sessionPath, { silent: true, stage: "refine" });
   }
 
   function handleUpdateTodo(
@@ -1506,7 +1534,12 @@ function App() {
 
       if (changed) {
         const task = next.find((t) => t.id === taskId);
-        if (task) persistProjectTasks(task.projectId, next, showToast, formatSaveTasksError);
+        if (task) {
+          persistProjectTasks(task.projectId, next, showToast, formatSaveTasksError);
+          // 会话就绪 → 带摘要精修启动时生成的初版标题（setState updater 内不能起副作用，延后）
+          const refineTarget = task;
+          queueMicrotask(() => maybeRefineAutoTaskName(refineTarget, sessionPath));
+        }
       }
       return changed ? next : prev;
     });
