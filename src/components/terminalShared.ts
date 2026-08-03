@@ -897,7 +897,9 @@ export function attachLinkHandlers(
         });
         term.loadAddon(webLinksAddon);
         disposeCallbacks.push(() => {
-          try { webLinksAddon.dispose(); } catch {}
+          // dispose 阶段的失败无处补救（term 已在销毁路径上），刻意静默。
+          // 与加载路径不同——那里的 silent catch 必须配 dev-only log。
+          try { webLinksAddon.dispose(); } catch { /* noop */ }
         });
       } catch (e) {
         if (import.meta.env.DEV) console.warn("[linkHandler] WebLinksAddon load failed", e);
@@ -1010,7 +1012,8 @@ export function attachLinkHandlers(
       },
     });
     disposeCallbacks.push(() => {
-      try { provider.dispose(); } catch {}
+      // 同上：dispose 阶段刻意静默，不是漏写的错误处理
+      try { provider.dispose(); } catch { /* noop */ }
     });
   }
 

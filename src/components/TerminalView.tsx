@@ -165,7 +165,9 @@ export function TerminalView({
     } catch (e) {
       console.warn("Failed to attach terminal images", e);
     }
-  }, [projectPath, taskId, pathSeparator]);
+    // pathSeparator 曾用于拼相对路径，改用绝对路径 + bracketed paste 后已不再引用，
+    // 留在依赖里只会让回调被无意义重建
+  }, [projectPath, taskId]);
 
   const readImageFiles = useCallback((files: File[]) => {
     const imageFiles = files.filter(isImageFile);
