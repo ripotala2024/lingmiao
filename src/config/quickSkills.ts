@@ -22,14 +22,56 @@ export interface QuickSkill {
   fields: QuickSkillField[];
   buildPrompt: (values: Record<string, string>) => string;
   agentFilter?: AgentType[];
+  /** true 表示常驻显示在 chip 栏，其余收进「更多」下拉 */
+  primary?: boolean;
 }
 
+/** aib 智能路由入口。开启时作为 prompt 唯一的 slash 头，由它语义判定目标技能与 Tier。 */
+export const AUTO_ROUTE_SLASH = "/aib:go";
+
+/**
+ * 提交前按需给提示词加上智能路由头。
+ *
+ * 三种情况不加，避免头部打架或产出无意义的空路由：
+ * - 未开启智能路由
+ * - 正文为空（只带图片/附件时加个孤立 `/aib:go` 没有意义）
+ * - 正文已经以 slash 命令开头（用户从技能下拉里明确挑了技能，显式选择优先于自动路由；
+ *   已是 `/aib:go` 时同样跳过，防重复）
+ */
+export function withAutoRoutePrefix(text: string, enabled: boolean): string {
+  if (!enabled) return text;
+  const trimmed = text.trimStart();
+  if (!trimmed) return text;
+  if (trimmed.startsWith("/")) return text;
+  return `${AUTO_ROUTE_SLASH}\n\n${text}`;
+}
+
+/**
+ * 剥掉开头的智能路由头，取出真实正文。
+ *
+ * 用途：badge 让 `/aib:go` 直接进入输入区，`serialize()` 会把它还原成头部，
+ * 于是「只勾了开关但没打字」序列化出来也非空。空输入判定、planSuffix 判定
+ * 都必须看剥掉头部后的正文，否则空任务能被提交出去。
+ */
+export function stripAutoRoutePrefix(text: string): string {
+  const trimmed = text.trimStart();
+  if (!trimmed.startsWith(AUTO_ROUTE_SLASH)) return text.trim();
+  return trimmed.slice(AUTO_ROUTE_SLASH.length).trim();
+}
+
+/**
+ * 智能路由开启时 chip 让位：只插结构化正文，不插自身 slashName。
+ * 否则 prompt 会出现 `/aib:go` + `/superpowers-xxx` 两个 slash 头堆叠——
+ * 第二个只会被当纯文本，绕一层才回到同一个目标技能。
+ */
 export function buildFullPrompt(
   skill: QuickSkill,
   values: Record<string, string>,
+  opts?: { autoRoute?: boolean },
 ): string {
   const body = skill.buildPrompt(values).trim();
   if (!body) return "";
+  if (opts?.autoRoute) return body;
   // 命令/技能在前，正文在后
   return `${skill.slashName}\n\n${body}`;
 }
@@ -37,6 +79,7 @@ export function buildFullPrompt(
 export const QUICK_SKILLS: QuickSkill[] = [
   {
     id: "brainstorm",
+    primary: true,
     label: "头脑风暴",
     icon: "Lightbulb",
     slashName: "/superpowers-brainstorming",
@@ -53,6 +96,7 @@ export const QUICK_SKILLS: QuickSkill[] = [
   },
   {
     id: "writing-plans",
+    primary: true,
     label: "写计划",
     icon: "ListChecks",
     slashName: "/superpowers-writing-plans",
@@ -67,6 +111,7 @@ export const QUICK_SKILLS: QuickSkill[] = [
   },
   {
     id: "debugging",
+    primary: true,
     label: "系统调试",
     icon: "Bug",
     slashName: "/superpowers-systematic-debugging",
@@ -97,6 +142,7 @@ export const QUICK_SKILLS: QuickSkill[] = [
   },
   {
     id: "draw",
+    primary: true,
     label: "绘图",
     icon: "Image",
     slashName: "/draw",
@@ -149,6 +195,7 @@ export const QUICK_SKILLS: QuickSkill[] = [
   },
   {
     id: "review",
+    primary: true,
     label: "代码评审",
     icon: "ScanSearch",
     slashName: "/gstack-review",

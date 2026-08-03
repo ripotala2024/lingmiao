@@ -11,7 +11,12 @@ import {
   type CrossProjectRef,
   type MentionItem,
 } from "./new-task/MentionPopover";
-import { PromptEditor, usePromptEditor, type PromptEditorContent } from "./new-task/PromptEditor";
+import {
+  PromptEditor,
+  usePromptEditor,
+  editorTextWithoutBadge,
+  type PromptEditorContent,
+} from "./new-task/PromptEditor";
 import { ImageAttachments } from "./new-task/ImageAttachments";
 import { TextAttachments, type PastedText } from "./new-task/TextAttachments";
 import { AgentPermSelector } from "./new-task/AgentPermSelector";
@@ -19,6 +24,8 @@ import { LaunchModeSelector, type LaunchMode } from "./new-task/LaunchModeSelect
 import { SkillSelector } from "./new-task/SkillSelector";
 import { SkillMentionPopover } from "./new-task/SkillMentionPopover";
 import { QuickSkillBar } from "./new-task/QuickSkillBar";
+import { AutoRouteToggle } from "./new-task/AutoRouteToggle";
+import { AUTO_ROUTE_SLASH, stripAutoRoutePrefix } from "../config/quickSkills";
 import { useI18n } from "../i18n";
 import { findProjectByName } from "../projectName";
 import { APP_PLATFORM } from "../platform";
@@ -75,6 +82,7 @@ export interface NewTaskDraft {
   agent: AgentType;
   permMode: PermissionMode;
   planMode: boolean;
+  autoRoute?: boolean;
   pastedImages: PastedImage[];
   pastedTexts?: PastedText[];
   launchMode?: LaunchMode;
@@ -151,6 +159,8 @@ export function NewTaskView({
   const [agent, setAgent] = useState<AgentType>(initialDraft?.agent ?? "claude");
   const [permMode, setPermMode] = useState<PermissionMode>(initialDraft?.permMode ?? "full_access");
   const [planMode, setPlanMode] = useState(initialDraft?.planMode ?? false);
+  // 智能路由默认开启：多数任务描述都该先过 /aib:go 判定技能与 Tier
+  const [autoRoute, setAutoRoute] = useState(initialDraft?.autoRoute ?? true);
   const [launchMode, setLaunchMode] = useState<LaunchMode>(initialDraft?.launchMode ?? "local");
   const [baseBranch, setBaseBranch] = useState<string>(initialDraft?.baseBranch ?? "");
   const [skills, setSkills] = useState<ClaudeSkillInfo[]>([]);
@@ -193,12 +203,20 @@ export function NewTaskView({
       editorRef.current.innerHTML = initialDraft.promptHtml;
       editorContentRef.current = {
         html: editorRef.current.innerHTML,
-        text: editorRef.current.textContent || "",
+        // badge 是开关的映射，不计入正文（草稿里可能带着上次的 badge）
+        text: editorTextWithoutBadge(editorRef.current),
         hasChips: !!editorRef.current.querySelector("[data-file-path]"),
       };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 开关是唯一数据源：状态一变就把输入区的 /aib:go 标识对齐。
+  // 幂等且首帧即执行，所以草稿恢复带回的旧 badge 也会被校正到与开关一致。
+  useEffect(() => {
+    editorHandle.syncAutoRoute(autoRoute, AUTO_ROUTE_SLASH);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoRoute]);
 
   // Cache draft on unmount so reopening the new-task view restores work in progress.
   // Cleared after submit to avoid re-restoring the just-sent prompt.
@@ -207,6 +225,7 @@ export function NewTaskView({
     agent,
     permMode,
     planMode,
+    autoRoute,
     pastedImages,
     pastedTexts,
     launchMode,
@@ -217,12 +236,13 @@ export function NewTaskView({
       agent,
       permMode,
       planMode,
+      autoRoute,
       pastedImages,
       pastedTexts,
       launchMode,
       baseBranch,
     };
-  }, [agent, permMode, planMode, pastedImages, pastedTexts, launchMode, baseBranch]);
+  }, [agent, permMode, planMode, autoRoute, pastedImages, pastedTexts, launchMode, baseBranch]);
   useEffect(() => {
     return () => {
       if (!onCacheDraft) return;
@@ -246,6 +266,7 @@ export function NewTaskView({
         agent: data.agent,
         permMode: data.permMode,
         planMode: data.planMode,
+        autoRoute: data.autoRoute,
         pastedImages: data.pastedImages,
         pastedTexts: data.pastedTexts,
         launchMode: data.launchMode,
@@ -512,8 +533,11 @@ export function NewTaskView({
   }
 
   function handleSubmit(immediate: boolean) {
+    // serialize() 已把 badge 还原成 `/aib:go\n\n` 头部，此处不再二次拼接
     const text = editorHandle.serialize();
-    if (!text && pastedImages.length === 0 && pastedTexts.length === 0 && !immediate) return;
+    // 空输入判定要看剥掉路由头后的正文——只勾开关不打字不该算有内容
+    const body = stripAutoRoutePrefix(text);
+    if (!body && pastedImages.length === 0 && pastedTexts.length === 0 && !immediate) return;
     if (!immediate && launchMode === "worktree") {
       showToast(t("newTask.worktreeMustSend"), "warning");
       return;
@@ -531,7 +555,8 @@ export function NewTaskView({
       }
     }
     submittedRef.current = true;
-    const planSuffix = planMode && text ? `\n\nPlease use plan mode.` : "";
+    // planSuffix 按正文判定：只有路由头没正文时不该追加计划模式说明
+    const planSuffix = planMode && body ? `\n\nPlease use plan mode.` : "";
     const finalPrompt = `${text}${planSuffix}`;
     onSubmit({
       prompt: finalPrompt,
@@ -544,6 +569,9 @@ export function NewTaskView({
       baseBranch,
     });
     editorHandle.clear();
+    // clear() 把 badge 一起清了，但 autoRoute 没变、effect 不会重跑 →
+    // 会出现「开关还亮着但输入区没标识」的不一致。手动补一次同步。
+    editorHandle.syncAutoRoute(autoRoute, AUTO_ROUTE_SLASH);
     setIsEmpty(true);
     setMentionSearch(null);
     setSlashSearch(null);
@@ -668,6 +696,7 @@ export function NewTaskView({
       <QuickSkillBar
         agent={agent}
         projectPath={project.path}
+        autoRoute={autoRoute}
         onPickPrompt={(prompt) => {
           editorHandle.insertText(prompt);
           setIsEmpty(false);
@@ -782,7 +811,11 @@ export function NewTaskView({
             setMentionSearch(`${proj.name}/`);
             setMentionIndex(0);
           }}
-          onSelectSkill={() => setSlashSearch(null)}
+          onSelectSkill={() => {
+            setSlashSearch(null);
+            // 输入区打 `/` 选技能也是显式选择，与下拉框入口一致地让位
+            setAutoRoute(false);
+          }}
           onSetMentionIndex={setMentionIndex}
           onSetSkillIndex={setSlashIndex}
           sendShortcut={sendShortcut}
@@ -874,10 +907,17 @@ export function NewTaskView({
           onSetRepoPath={onSetRepoPath}
         />
         {agent !== "codex" && (
-          <SkillSelector
-            skills={skills}
-            onPick={(slashName) => editorHandle.insertSkill(slashName)}
-          />
+          <>
+            <AutoRouteToggle checked={autoRoute} onToggle={setAutoRoute} />
+            <SkillSelector
+              skills={skills}
+              onPick={(slashName) => {
+                // 手选技能是显式选择，优先于自动路由：关掉开关，badge 随之移除
+                setAutoRoute(false);
+                editorHandle.insertSkill(slashName);
+              }}
+            />
+          </>
         )}
       </div>
     </div>

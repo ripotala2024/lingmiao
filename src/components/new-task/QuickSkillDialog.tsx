@@ -15,6 +15,8 @@ interface GitBranchInfo {
 export interface QuickSkillDialogProps {
   skill: QuickSkill;
   projectPath: string;
+  /** 智能路由开启时只产出结构化正文，slash 头留给 /aib:go（避免双 slash 头堆叠） */
+  autoRoute?: boolean;
   onSubmit: (fullPrompt: string) => void;
   onClose: () => void;
   optimize?: (raw: string) => Promise<string>;
@@ -23,6 +25,7 @@ export interface QuickSkillDialogProps {
 export function QuickSkillDialog({
   skill,
   projectPath,
+  autoRoute = false,
   onSubmit,
   onClose,
   optimize,
@@ -69,8 +72,12 @@ export function QuickSkillDialog({
 
   const body = useMemo(() => skill.buildPrompt(values).trim(), [skill, values]);
   const previewBody = override ?? body;
-  // 命令/技能在前，正文在后
-  const fullPrompt = previewBody ? `${skill.slashName}\n\n${previewBody}` : "";
+  // 命令/技能在前，正文在后；智能路由开启时省略 slash 头（由 /aib:go 占位）
+  const fullPrompt = !previewBody
+    ? ""
+    : autoRoute
+      ? previewBody
+      : `${skill.slashName}\n\n${previewBody}`;
   const canSubmit = skill.fields.every((f) => !f.required || (values[f.key] ?? "").trim());
 
   function setField(key: string, v: string) {
@@ -95,7 +102,12 @@ export function QuickSkillDialog({
   }
 
   function handleSubmit() {
-    const out = override ? `${skill.slashName}\n\n${override}` : buildFullPrompt(skill, values);
+    // 优化过的正文走 override 分支，未优化的走配置侧统一拼装；两者的头部规则必须一致
+    const out = override
+      ? autoRoute
+        ? override
+        : `${skill.slashName}\n\n${override}`
+      : buildFullPrompt(skill, values, { autoRoute });
     if (out) onSubmit(out);
   }
 

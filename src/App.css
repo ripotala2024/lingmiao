@@ -1044,3 +1044,45 @@ body {
  * 24 天前 memory: lag_investigation_2026_04.md 已记录过同类回归，
  * 请勿"为了优化"再次加回。
  */
+
+/* ─── 快速入口 chip / 智能路由开关 ────────────────────────────────────────────
+ * 布局样式在 styles/task.ts（quickSkillChip / quickSkillMoreItem /
+ * autoRouteToggle*），这里只表达 hover 等动态态——按 AGENTS.md 规范，
+ * 动态态走 CSS 选择器，不用 onMouseEnter 改内联 style。
+ */
+.quick-skill-chip:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.quick-skill-more-item:hover {
+  background: var(--bg-hover);
+}
+/* 输入区里的智能路由标识：开关状态的可视化映射，不可编辑。
+ * 视觉上做成淡底 pill，与 @文件 chip 区分（那个是 accent 色无底），
+ * 让人一眼看出「这是自动加的，不是我打的字」。 */
+.auto-route-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  margin-right: 1px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--primary-action-bg) 14%, transparent);
+  color: var(--primary-action-bg);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  vertical-align: middle;
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* 未选中态 hover 提亮文字；选中态只加底色，保留主色文字与描边不被盖掉 */
+.auto-route-toggle[data-checked="false"]:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+.auto-route-toggle[data-checked="true"]:hover {
+  background: var(--bg-hover);
+}

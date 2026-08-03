@@ -180,7 +180,75 @@ function removeChipAtCaret(chip: HTMLElement) {
   sel?.addRange(range);
 }
 
-function serializeEditor(editor: HTMLDivElement): string {
+/**
+ * 智能路由标识（badge）：输入区里代表 `/aib:go` 的原子块。
+ *
+ * 归属权：开关（NewTaskView 的 autoRoute state）是唯一数据源，badge 只是它的可视化映射。
+ * 因此 badge 不可编辑、不可退格删除——想去掉必须点开关。这样永远不存在
+ * 「DOM 与 state 不同步」的状态，省掉双向同步的一堆边界情况（全选删除、粘贴覆盖、
+ * 撤销、输入法组合键）。
+ */
+export const AUTO_ROUTE_BADGE_SELECTOR = "[data-auto-route]";
+
+export function createAutoRouteBadge(slashName: string): HTMLSpanElement {
+  const badge = document.createElement("span");
+  // contentEditable=false 让它成为原子块；不加 data-file-path，避免被 @提及 的
+  // chip 逻辑（getAdjacentChip / removeChipAtCaret）当成可删除的文件 chip。
+  // 用 setAttribute 而非 IDL 赋值：jsdom 下 IDL 赋值不落成 HTML 属性，无法断言
+  badge.setAttribute("contenteditable", "false");
+  badge.dataset.autoRoute = slashName;
+  badge.className = "auto-route-badge";
+  badge.textContent = slashName;
+  return badge;
+}
+
+/**
+ * 让编辑器里的 badge 与开关状态对齐（幂等）。
+ * 开启且不存在 → 插到最前面；关闭且存在 → 连同后随空格一起移除。
+ */
+export function syncAutoRouteBadge(
+  editor: HTMLElement,
+  enabled: boolean,
+  slashName: string,
+): void {
+  const existing = editor.querySelector<HTMLElement>(AUTO_ROUTE_BADGE_SELECTOR);
+
+  if (!enabled) {
+    if (!existing) return;
+    const trailing = existing.nextSibling;
+    existing.remove();
+    // 插入时补的那个空格要一并回收，否则反复开关会攒出一串空格
+    if (trailing?.nodeType === Node.TEXT_NODE && trailing.textContent === " ") {
+      trailing.remove();
+    }
+    return;
+  }
+
+  if (existing) {
+    // slashName 变了（理论上不会）也保持同步
+    if (existing.dataset.autoRoute !== slashName) {
+      existing.dataset.autoRoute = slashName;
+      existing.textContent = slashName;
+    }
+    return;
+  }
+
+  const badge = createAutoRouteBadge(slashName);
+  editor.insertBefore(badge, editor.firstChild);
+  badge.after(document.createTextNode(" "));
+}
+
+/** 编辑器正文（不含 badge）——badge 是开关的映射，不该让空输入被判成非空。 */
+export function editorTextWithoutBadge(editor: HTMLElement): string {
+  const badge = editor.querySelector<HTMLElement>(AUTO_ROUTE_BADGE_SELECTOR);
+  if (!badge) return editor.textContent || "";
+  const full = editor.textContent || "";
+  const badgeText = badge.textContent || "";
+  // badge 恒在最前面，去掉一次前缀即可
+  return full.startsWith(badgeText) ? full.slice(badgeText.length) : full;
+}
+
+export function serializeEditor(editor: HTMLDivElement): string {
   const parts: string[] = [];
 
   function walk(node: Node) {
@@ -190,6 +258,9 @@ function serializeEditor(editor: HTMLDivElement): string {
       const el = node as HTMLElement;
       if (el.tagName === "BR") {
         parts.push("\n");
+      } else if (el.dataset.autoRoute) {
+        // 路由头与正文之间留空行，与 withAutoRoutePrefix 的拼装格式一致
+        parts.push(`${el.dataset.autoRoute}\n\n`);
       } else if (el.dataset.filePath) {
         if (el.dataset.projectPath) {
           parts.push(`@${el.dataset.projectPath}/${el.dataset.filePath}`);
@@ -234,6 +305,10 @@ export interface PromptEditorHandle {
   focus: () => void;
   insertSkill: (slashName: string) => void;
   insertText: (text: string) => void;
+  /** 让输入区里的智能路由标识与开关状态对齐（开关是唯一数据源） */
+  syncAutoRoute: (enabled: boolean, slashName: string) => void;
+  /** 输入区是否已有用户手选的 slash 技能（badge 不算） */
+  hasExplicitSkill: () => boolean;
 }
 
 export interface PromptEditorContent {
@@ -252,6 +327,18 @@ export function usePromptEditor() {
       if (editorRef.current) editorRef.current.innerHTML = "";
     },
     focus: () => editorRef.current?.focus(),
+    syncAutoRoute: (enabled: boolean, slashName: string) => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      syncAutoRouteBadge(editor, enabled, slashName);
+      // 程序化改动不触发 input 事件，手动派发以驱动 isEmpty / 内容捕获
+      editor.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    },
+    hasExplicitSkill: () => {
+      const editor = editorRef.current;
+      if (!editor) return false;
+      return editorTextWithoutBadge(editor).trimStart().startsWith("/");
+    },
     insertSkill: (slashName: string) => {
       const editor = editorRef.current;
       if (!editor) return;
@@ -362,8 +449,10 @@ export function PromptEditor({
     const editor = editorRef.current;
     if (!editor) return;
     onContentChange?.({
+      // badge 是开关的映射而非用户输入，不计入正文——否则只勾开关就会被判成非空，
+      // 让「发送」按钮亮起、草稿被误存
+      text: editorTextWithoutBadge(editor),
       html: editor.innerHTML,
-      text: editor.textContent || "",
       hasChips: !!editor.querySelector("[data-file-path]"),
     });
   }, [editorRef, onContentChange]);

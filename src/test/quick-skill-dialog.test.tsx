@@ -51,4 +51,24 @@ describe("QuickSkillDialog", () => {
     expect(arg).toContain("做个工具");
     expect(arg.trim().startsWith("/superpowers-brainstorming")).toBe(true);
   });
+
+  // 智能路由开启时头部留给 /aib:go，dialog 只产出结构化正文；预览须与提交一致
+  it("autoRoute 开启时预览与回调都不带 slashName", () => {
+    const onSubmit = vi.fn();
+    render(
+      <QuickSkillDialog
+        skill={brainstorm}
+        projectPath="/p"
+        autoRoute
+        onSubmit={onSubmit}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("想解决的问题/想法 *"), { target: { value: "做个工具" } });
+    expect(screen.queryByText(/\/superpowers-brainstorming/)).toBeNull();
+    fireEvent.click(screen.getByText("填入任务"));
+    const arg = onSubmit.mock.calls[0][0] as string;
+    expect(arg).toContain("做个工具");
+    expect(arg.trim().startsWith("/")).toBe(false);
+  });
 });
