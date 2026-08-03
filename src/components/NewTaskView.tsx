@@ -517,9 +517,8 @@ export function NewTaskView({
   }
 
   function handleInitializeMd() {
-    const filename = agent !== "codex" ? "CLAUDE.md" : "AGENTS.md";
-    const prompt = t("newTask.initializePrompt", { file: filename });
-    // 初始化 md 文件不涉及代码改动，强制走本地，避免无谓的 worktree 开销
+    // 直接调用 /aib:init 技能，它会处理 CLAUDE.md / AGENTS.md 的智能初始化
+    const prompt = "/aib:init";
     onSubmit({
       prompt,
       agent,
@@ -527,7 +526,7 @@ export function NewTaskView({
       images: [],
       texts: [],
       immediate: true,
-      launchMode: "local",
+      launchMode: "local",  // 初始化不涉及代码改动，无需 worktree
       baseBranch: "",
     });
   }
