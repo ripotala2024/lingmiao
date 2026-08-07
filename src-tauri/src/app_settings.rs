@@ -53,11 +53,11 @@ fn default_claude_opus_model() -> String {
 }
 
 fn default_claude_sonnet_model() -> String {
-    "sonnet".to_string()
+    "claude-sonnet-5".to_string()
 }
 
 fn default_claude_haiku_model() -> String {
-    "haiku".to_string()
+    "claude-haiku-4-5-20251001".to_string()
 }
 
 /// scrollback 必须在 [500, 5000] 之间且为 500 的倍数；越界或非整步则就近 snap。
