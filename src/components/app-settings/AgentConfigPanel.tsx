@@ -94,31 +94,51 @@ export function AgentConfigPanel({
     if (agentKey !== "claude") return;
     invoke<AppSettings>("load_app_settings")
       .then((settings) => {
+        // Opus 档：支持完整 ID 反向映射
         const opusPresets = ["opus", "claude-fable-5", "gpt-5.6-sol"];
-        if (opusPresets.includes(settings.claude_default_model)) {
-          setOpusModel(settings.claude_default_model);
+        const opusValue = settings.claude_default_model;
+        if (opusPresets.includes(opusValue)) {
+          setOpusModel(opusValue);
+          setOpusCustom("");
+        } else if (opusValue === "claude-opus-5") {
+          // 完整 ID 映射回简写
+          setOpusModel("opus");
           setOpusCustom("");
         } else {
           setOpusModel("");
-          setOpusCustom(settings.claude_default_model);
+          setOpusCustom(opusValue);
         }
         setLongContext1m(settings.claude_long_context_1m);
+
+        // Sonnet 档：支持完整 ID 反向映射
         const sonnetPresets = ["sonnet", "gpt-5.6-terra", "grok-4.5"];
-        if (sonnetPresets.includes(settings.claude_sonnet_model)) {
-          setSonnetModel(settings.claude_sonnet_model);
+        const sonnetValue = settings.claude_sonnet_model;
+        if (sonnetPresets.includes(sonnetValue)) {
+          setSonnetModel(sonnetValue);
+          setSonnetCustom("");
+        } else if (sonnetValue === "claude-sonnet-5") {
+          // 完整 ID 映射回简写
+          setSonnetModel("sonnet");
           setSonnetCustom("");
         } else {
           setSonnetModel("");
-          setSonnetCustom(settings.claude_sonnet_model);
+          setSonnetCustom(sonnetValue);
         }
         setSonnet1m(settings.claude_sonnet_1m);
+
+        // Haiku 档：支持完整 ID 反向映射
         const haikuPresets = ["haiku", "gpt-5.6-luna", "grok-4.5"];
-        if (haikuPresets.includes(settings.claude_haiku_model)) {
-          setHaikuModel(settings.claude_haiku_model);
+        const haikuValue = settings.claude_haiku_model;
+        if (haikuPresets.includes(haikuValue)) {
+          setHaikuModel(haikuValue);
+          setHaikuCustom("");
+        } else if (haikuValue === "claude-haiku-4-5-20251001") {
+          // 完整 ID 映射回简写
+          setHaikuModel("haiku");
           setHaikuCustom("");
         } else {
           setHaikuModel("");
-          setHaikuCustom(settings.claude_haiku_model);
+          setHaikuCustom(haikuValue);
         }
         setFable5Enabled(settings.claude_fable5_enabled);
         setFable5Mode(settings.claude_fable5_mode === "replace" ? "replace" : "append");
@@ -251,7 +271,9 @@ export function AgentConfigPanel({
     setOpusCustomStatus("idle");
     try {
       const current = await invoke<AppSettings>("load_app_settings");
-      await invoke("save_app_settings", { settings: { ...current, claude_default_model: model } });
+      // 简写映射到完整模型 ID
+      const fullModelId = model === "opus" ? "claude-opus-5" : model;
+      await invoke("save_app_settings", { settings: { ...current, claude_default_model: fullModelId } });
     } catch (e) { showToast(`保存失败: ${e}`, "error"); }
   }
   async function changeOpusCustom(val: string) {
@@ -282,7 +304,9 @@ export function AgentConfigPanel({
     setSonnetCustomStatus("idle");
     try {
       const current = await invoke<AppSettings>("load_app_settings");
-      await invoke("save_app_settings", { settings: { ...current, claude_sonnet_model: model } });
+      // 简写映射到完整模型 ID
+      const fullModelId = model === "sonnet" ? "claude-sonnet-5" : model;
+      await invoke("save_app_settings", { settings: { ...current, claude_sonnet_model: fullModelId } });
     } catch (e) { showToast(`保存失败: ${e}`, "error"); }
   }
   async function changeSonnetCustom(val: string) {
@@ -313,7 +337,9 @@ export function AgentConfigPanel({
     setHaikuCustomStatus("idle");
     try {
       const current = await invoke<AppSettings>("load_app_settings");
-      await invoke("save_app_settings", { settings: { ...current, claude_haiku_model: model } });
+      // 简写映射到完整模型 ID
+      const fullModelId = model === "haiku" ? "claude-haiku-4-5-20251001" : model;
+      await invoke("save_app_settings", { settings: { ...current, claude_haiku_model: fullModelId } });
     } catch (e) { showToast(`保存失败: ${e}`, "error"); }
   }
   async function changeHaikuCustom(val: string) {
