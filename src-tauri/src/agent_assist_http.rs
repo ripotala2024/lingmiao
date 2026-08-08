@@ -2,7 +2,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
 
-const MODEL: &str = "claude-haiku-4-5";
+/// 兜底 haiku 模型必须是**完整 ID**：第三方网关按模型名精确匹配 provider，
+/// 简写（`claude-haiku-4-5`）会被判 `model_not_allowed` 并返回 503 no_available_providers。
+const DEFAULT_MODEL: &str = "claude-haiku-4-5-20251001";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 
@@ -10,9 +12,11 @@ const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 pub struct ClaudeCredentials {
     pub api_key: String,
     pub base_url: String,
+    pub model: String,
 }
 
-/// 从 ~/.claude/settings.json 的 env 字段读取 ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL。
+/// 从 ~/.claude/settings.json 的 env 字段读取 ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL /
+/// ANTHROPIC_DEFAULT_HAIKU_MODEL。
 /// OAuth 登录的 Claude Pro/Max 用户没有 sk，直接返回 None；调用方负责回落 CLI。
 pub fn read_claude_credentials() -> Option<ClaudeCredentials> {
     let home = crate::platform::home_dir()?;
@@ -30,7 +34,26 @@ pub fn read_claude_credentials() -> Option<ClaudeCredentials> {
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| DEFAULT_BASE_URL.to_string());
-    Some(ClaudeCredentials { api_key, base_url })
+    let model = normalize_haiku_model(
+        env.get("ANTHROPIC_DEFAULT_HAIKU_MODEL")
+            .and_then(|v| v.as_str()),
+    );
+    Some(ClaudeCredentials {
+        api_key,
+        base_url,
+        model,
+    })
+}
+
+/// 把用户配置里的 haiku 模型归一化成网关可路由的完整 ID。
+/// 空值、`haiku` 这类别名、以及缺日期后缀的简写都回落 DEFAULT_MODEL；
+/// 其他值（自建网关的自定义模型名）原样透传。
+fn normalize_haiku_model(configured: Option<&str>) -> String {
+    let trimmed = configured.unwrap_or("").trim();
+    if trimmed.is_empty() || trimmed == "haiku" || trimmed == "claude-haiku-4-5" {
+        return DEFAULT_MODEL.to_string();
+    }
+    trimmed.to_string()
 }
 
 /// base_url 末尾若已含 `/v1` 则只追加 `/messages`，否则追加 `/v1/messages`。
@@ -84,7 +107,7 @@ pub async fn call_haiku_messages(
         .map_err(|e| format!("HTTP client init failed: {}", e))?;
 
     let body = MessagesRequest {
-        model: MODEL,
+        model: &creds.model,
         max_tokens,
         messages: vec![MessageItem {
             role: "user",
@@ -154,6 +177,28 @@ mod tests {
         assert_eq!(
             build_messages_url("https://api.nexus.lingmiaoai.com/v1/"),
             "https://api.nexus.lingmiaoai.com/v1/messages"
+        );
+    }
+
+    // 回归：简写模型名会让第三方网关返回 503 no_available_providers（model_not_allowed）。
+    #[test]
+    fn normalize_haiku_model_upgrades_shortcuts_to_full_id() {
+        assert_eq!(normalize_haiku_model(None), DEFAULT_MODEL);
+        assert_eq!(normalize_haiku_model(Some("")), DEFAULT_MODEL);
+        assert_eq!(normalize_haiku_model(Some("  ")), DEFAULT_MODEL);
+        assert_eq!(normalize_haiku_model(Some("haiku")), DEFAULT_MODEL);
+        assert_eq!(normalize_haiku_model(Some("claude-haiku-4-5")), DEFAULT_MODEL);
+    }
+
+    #[test]
+    fn normalize_haiku_model_passes_through_explicit_ids() {
+        assert_eq!(
+            normalize_haiku_model(Some("claude-haiku-4-5-20251001")),
+            "claude-haiku-4-5-20251001"
+        );
+        assert_eq!(
+            normalize_haiku_model(Some(" custom-gateway-haiku ")),
+            "custom-gateway-haiku"
         );
     }
 
