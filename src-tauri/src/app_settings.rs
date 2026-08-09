@@ -1,5 +1,8 @@
 use std::collections::HashMap;
 use std::fs;
+// Path 仅被 #[cfg(windows)] 的 npm 包路径解析用到，非 Windows 平台会 unused import
+#[cfg(windows)]
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
