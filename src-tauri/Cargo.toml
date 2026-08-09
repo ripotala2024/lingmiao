@@ -1,6 +1,6 @@
 [package]
 name = "lingmiao"
-version = "0.4.6-2"
+version = "0.4.7-1"
 authors = ["hanshuaikang"]
 edition = "2021"
 default-run = "lingmiao"
