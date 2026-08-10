@@ -31,7 +31,11 @@ const markdownCache = new Map<string, string>();
 function renderMarkdown(text: string): string {
   const cached = markdownCache.get(text);
   if (cached !== undefined) return cached;
-  const html = marked(text, { async: false }) as string;
+  const html = marked(text, {
+    async: false,
+    gfm: true,        // 启用 GitHub Flavored Markdown，自动识别裸 URL
+    breaks: false,    // 保持默认换行行为
+  }) as string;
   markdownCache.set(text, html);
   return html;
 }
@@ -306,19 +310,23 @@ const MessageBlock = memo(function MessageBlock({ message }: { message: SessionM
 
   if (textParts.length === 0 && toolParts.length === 0 && thinkingParts.length === 0) return null;
 
+  // 合并所有 text blocks 后再 markdown 解析，避免 URL 被 API 分块拆散后无法识别
+  // (如 "http:" 和 "//127.0.0.1:8899/..." 分两个 block 时，单独解析都不成链接)
+  const mergedText = textParts.map((t) => t.text ?? "").join("");
+
   return (
     <div style={{ marginBottom: 18 }}>
       {thinkingParts.map((t, i) => (
         <ThinkingBlock key={i} thinking={t.thinking ?? ""} />
       ))}
-      {textParts.map((t, i) => (
-        <CollapsibleContent key={i} fadeColor="var(--bg-root)">
+      {mergedText && (
+        <CollapsibleContent fadeColor="var(--bg-root)">
           <div
             className="session-prose"
-            dangerouslySetInnerHTML={{ __html: renderMarkdown(t.text ?? "") }}
+            dangerouslySetInnerHTML={{ __html: renderMarkdown(mergedText) }}
           />
         </CollapsibleContent>
-      ))}
+      )}
       {toolParts.map((t, i) => (
         <ToolUseCard key={i} name={t.name ?? ""} input={t.input ?? ""} />
       ))}
