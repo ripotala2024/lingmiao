@@ -647,10 +647,15 @@ fn build_claude_cmd(
     c
 }
 
+/// Fable5 功能已下线。设为 false 时无论用户设置如何都不注入。
+/// 开关 UI 已从 AgentConfigPanel 隐藏（见该文件的 `FABLE5_UI_ENABLED`），
+/// 这里必须跟着短路：否则历史上开过开关的用户再也无法关闭注入。
+const FABLE5_ENABLED: bool = false;
+
 /// 若全局开关开启，向 Claude 命令追加 Fable5 系统提示词标志。
 /// 失败（释放文件出错）时记 warn 并跳过，不阻断任务启动。
 fn apply_fable5(c: &mut CommandBuilder, settings: &crate::app_settings::AppSettings) {
-    if !settings.claude_fable5_enabled {
+    if !FABLE5_ENABLED || !settings.claude_fable5_enabled {
         return;
     }
     match crate::lingmiao::ensure_fable5_prompt() {

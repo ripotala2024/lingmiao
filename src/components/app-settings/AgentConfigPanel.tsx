@@ -10,6 +10,15 @@ import type { AgentKey, AppSettings } from "./types";
 import type { ThemeVariant } from "../../types";
 
 import type { Highlighter } from "shiki";
+
+/**
+ * Fable5 系统提示词注入已下线：UI 整块隐藏。
+ * 后端 `pty.rs::apply_fable5` 同步加了下线短路，否则历史上开过开关的用户
+ * （settings.json 里 `claude_fable5_enabled: true`）会在失去开关后永久注入、无法关闭。
+ * 恢复功能时这里和后端的常量要一起打开。
+ */
+const FABLE5_UI_ENABLED = false;
+
 let _highlighterPromise: Promise<Highlighter> | null = null;
 function getHighlighter(): Promise<Highlighter> {
   if (!_highlighterPromise) {
@@ -75,7 +84,7 @@ export function AgentConfigPanel({
   const [sonnetCustom, setSonnetCustom] = useState("");
   const [sonnetCustomStatus, setSonnetCustomStatus] = useState<"idle" | "checking" | "ok" | "error">("idle");
   const [sonnet1m, setSonnet1m] = useState(false);
-  const [haikuModel, setHaikuModel] = useState("haiku");
+  const [haikuModel, setHaikuModel] = useState("claude-haiku-4-5");
   const [haikuCustom, setHaikuCustom] = useState("");
   const [haikuCustomStatus, setHaikuCustomStatus] = useState<"idle" | "checking" | "ok" | "error">("idle");
   const [fable5Enabled, setFable5Enabled] = useState(false);
@@ -95,7 +104,7 @@ export function AgentConfigPanel({
     invoke<AppSettings>("load_app_settings")
       .then((settings) => {
         // Opus 档：支持完整 ID 反向映射
-        const opusPresets = ["opus", "claude-fable-5", "gpt-5.6-sol"];
+        const opusPresets = ["opus", "gpt-6.1-sol", "grok-4.7"];
         const opusValue = settings.claude_default_model;
         if (opusPresets.includes(opusValue)) {
           setOpusModel(opusValue);
@@ -111,7 +120,7 @@ export function AgentConfigPanel({
         setLongContext1m(settings.claude_long_context_1m);
 
         // Sonnet 档：支持完整 ID 反向映射
-        const sonnetPresets = ["sonnet", "gpt-5.6-terra", "grok-4.5"];
+        const sonnetPresets = ["sonnet", "gpt-6.1-sol", "grok-4.7"];
         const sonnetValue = settings.claude_sonnet_model;
         if (sonnetPresets.includes(sonnetValue)) {
           setSonnetModel(sonnetValue);
@@ -127,14 +136,14 @@ export function AgentConfigPanel({
         setSonnet1m(settings.claude_sonnet_1m);
 
         // Haiku 档：支持完整 ID 反向映射
-        const haikuPresets = ["haiku", "gpt-5.6-luna", "grok-4.5"];
+        const haikuPresets = ["claude-haiku-4-5", "gpt-6.1-luna", "grok-4.6"];
         const haikuValue = settings.claude_haiku_model;
         if (haikuPresets.includes(haikuValue)) {
           setHaikuModel(haikuValue);
           setHaikuCustom("");
-        } else if (haikuValue === "claude-haiku-4-5-20251001") {
-          // 完整 ID 映射回简写
-          setHaikuModel("haiku");
+        } else if (haikuValue === "claude-haiku-4-5-20251001" || haikuValue === "haiku") {
+          // 完整 ID / 旧别名映射回预设项
+          setHaikuModel("claude-haiku-4-5");
           setHaikuCustom("");
         } else {
           setHaikuModel("");
@@ -338,7 +347,8 @@ export function AgentConfigPanel({
     try {
       const current = await invoke<AppSettings>("load_app_settings");
       // 简写映射到完整模型 ID
-      const fullModelId = model === "haiku" ? "claude-haiku-4-5-20251001" : model;
+      // 简写会被灵妙网关判 model_not_allowed，统一落盘完整 ID
+      const fullModelId = model === "claude-haiku-4-5" ? "claude-haiku-4-5-20251001" : model;
       await invoke("save_app_settings", { settings: { ...current, claude_haiku_model: fullModelId } });
     } catch (e) { showToast(`保存失败: ${e}`, "error"); }
   }
@@ -446,12 +456,12 @@ export function AgentConfigPanel({
                 Opus
               </label>
               <label style={{ cursor: "pointer", marginRight: 12 }}>
-                <input type="radio" name="opus-model" value="claude-fable-5" checked={opusModel === "claude-fable-5" && !opusCustom} onChange={() => changeOpusModel("claude-fable-5")} disabled={!!opusCustom} style={{ marginRight: 4 }} />
-                Claude Fable 5
+                <input type="radio" name="opus-model" value="gpt-6.1-sol" checked={opusModel === "gpt-6.1-sol" && !opusCustom} onChange={() => changeOpusModel("gpt-6.1-sol")} disabled={!!opusCustom} style={{ marginRight: 4 }} />
+                GPT-6.1-Sol
               </label>
               <label style={{ cursor: "pointer", marginRight: 12 }}>
-                <input type="radio" name="opus-model" value="gpt-5.6-sol" checked={opusModel === "gpt-5.6-sol" && !opusCustom} onChange={() => changeOpusModel("gpt-5.6-sol")} disabled={!!opusCustom} style={{ marginRight: 4 }} />
-                GPT-5.6-Sol
+                <input type="radio" name="opus-model" value="grok-4.7" checked={opusModel === "grok-4.7" && !opusCustom} onChange={() => changeOpusModel("grok-4.7")} disabled={!!opusCustom} style={{ marginRight: 4 }} />
+                Grok-4.7
               </label>
               <input
                 type="text"
@@ -478,12 +488,12 @@ export function AgentConfigPanel({
                 Sonnet
               </label>
               <label style={{ cursor: "pointer", marginRight: 12 }}>
-                <input type="radio" name="sonnet-model" value="gpt-5.6-terra" checked={sonnetModel === "gpt-5.6-terra" && !sonnetCustom} onChange={() => changeSonnetModel("gpt-5.6-terra")} disabled={!!sonnetCustom} style={{ marginRight: 4 }} />
-                GPT-5.6-Terra
+                <input type="radio" name="sonnet-model" value="gpt-6.1-sol" checked={sonnetModel === "gpt-6.1-sol" && !sonnetCustom} onChange={() => changeSonnetModel("gpt-6.1-sol")} disabled={!!sonnetCustom} style={{ marginRight: 4 }} />
+                GPT-6.1-Sol
               </label>
               <label style={{ cursor: "pointer", marginRight: 12 }}>
-                <input type="radio" name="sonnet-model" value="grok-4.5" checked={sonnetModel === "grok-4.5" && !sonnetCustom} onChange={() => changeSonnetModel("grok-4.5")} disabled={!!sonnetCustom} style={{ marginRight: 4 }} />
-                Grok-4.5
+                <input type="radio" name="sonnet-model" value="grok-4.7" checked={sonnetModel === "grok-4.7" && !sonnetCustom} onChange={() => changeSonnetModel("grok-4.7")} disabled={!!sonnetCustom} style={{ marginRight: 4 }} />
+                Grok-4.7
               </label>
               <input
                 type="text"
@@ -506,16 +516,16 @@ export function AgentConfigPanel({
             <div style={{ marginBottom: 4, fontSize: 12.5, color: "var(--text-secondary)" }}>
               <span style={{ display: "inline-block", width: 52, color: "var(--text-muted)", fontSize: 11.5 }}>Haiku</span>
               <label style={{ cursor: "pointer", marginRight: 12 }}>
-                <input type="radio" name="haiku-model" value="haiku" checked={haikuModel === "haiku" && !haikuCustom} onChange={() => changeHaikuModel("haiku")} disabled={!!haikuCustom} style={{ marginRight: 4 }} />
-                Haiku
+                <input type="radio" name="haiku-model" value="claude-haiku-4-5" checked={haikuModel === "claude-haiku-4-5" && !haikuCustom} onChange={() => changeHaikuModel("claude-haiku-4-5")} disabled={!!haikuCustom} style={{ marginRight: 4 }} />
+                Claude-Haiku-4-5
               </label>
               <label style={{ cursor: "pointer", marginRight: 12 }}>
-                <input type="radio" name="haiku-model" value="gpt-5.6-luna" checked={haikuModel === "gpt-5.6-luna" && !haikuCustom} onChange={() => changeHaikuModel("gpt-5.6-luna")} disabled={!!haikuCustom} style={{ marginRight: 4 }} />
-                GPT-5.6-Luna
+                <input type="radio" name="haiku-model" value="gpt-6.1-luna" checked={haikuModel === "gpt-6.1-luna" && !haikuCustom} onChange={() => changeHaikuModel("gpt-6.1-luna")} disabled={!!haikuCustom} style={{ marginRight: 4 }} />
+                GPT-6.1-Luna
               </label>
               <label style={{ cursor: "pointer", marginRight: 12 }}>
-                <input type="radio" name="haiku-model" value="grok-4.5" checked={haikuModel === "grok-4.5" && !haikuCustom} onChange={() => changeHaikuModel("grok-4.5")} disabled={!!haikuCustom} style={{ marginRight: 4 }} />
-                Grok-4.5
+                <input type="radio" name="haiku-model" value="grok-4.6" checked={haikuModel === "grok-4.6" && !haikuCustom} onChange={() => changeHaikuModel("grok-4.6")} disabled={!!haikuCustom} style={{ marginRight: 4 }} />
+                Grok-4.6
               </label>
               <input
                 type="text"
@@ -532,7 +542,7 @@ export function AgentConfigPanel({
           </div>
         )}
 
-        {agentKey === "claude" && !editing && (
+        {FABLE5_UI_ENABLED && agentKey === "claude" && !editing && (
           <div style={{ marginBottom: 12 }}>
             <label
               style={{

@@ -66,7 +66,7 @@ export interface AppSettings {
   send_shortcut: SendShortcut;
   terminal_shift_enter_newline: boolean;
   claude_long_context_1m: boolean;
-  /** Opus 档默认模型基名（如 "opus"/"claude-fable-5"/"gpt-5.6-sol" 或自定义） */
+  /** Opus 档默认模型基名（如 "opus"/"gpt-6.1-sol"/"grok-4.7" 或自定义） */
   claude_default_model: string;
   /** Sonnet 档默认模型（写入 ANTHROPIC_DEFAULT_SONNET_MODEL env） */
   claude_sonnet_model: string;
@@ -103,7 +103,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   claude_default_model: "opus",
   claude_sonnet_model: "sonnet",
   claude_sonnet_1m: false,
-  claude_haiku_model: "haiku",
+  claude_haiku_model: "claude-haiku-4-5-20251001",
   claude_fable5_enabled: false,
   claude_fable5_mode: "append",
   happy_server_url: "",

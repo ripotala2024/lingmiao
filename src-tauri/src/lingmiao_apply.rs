@@ -4,9 +4,9 @@ use std::path::PathBuf;
 const DEFAULT_MODEL: &str = "opus";
 const DEFAULT_EFFORT_LEVEL: &str = "max";
 
-const ALLOWED_OPUS_MODELS: &[&str] = &["opus", "claude-fable-5", "gpt-5.6-sol"];
-const ALLOWED_SONNET_MODELS: &[&str] = &["sonnet", "gpt-5.6-terra", "grok-4.5"];
-const ALLOWED_HAIKU_MODELS: &[&str] = &["haiku", "gpt-5.6-luna", "grok-4.5"];
+const ALLOWED_OPUS_MODELS: &[&str] = &["opus", "gpt-6.1-sol", "grok-4.7"];
+const ALLOWED_SONNET_MODELS: &[&str] = &["sonnet", "gpt-6.1-sol", "grok-4.7"];
+const ALLOWED_HAIKU_MODELS: &[&str] = &["claude-haiku-4-5-20251001", "gpt-6.1-luna", "grok-4.6"];
 
 /// 将模型基名解析为最终写入 settings.json 的字符串。
 /// - base 在白名单中 → 直接使用
@@ -161,7 +161,7 @@ fn write_claude_config(api_configs: &Value, api_key: String) -> Result<(), Strin
         let haiku_model = resolve_model(
             &s.claude_haiku_model,
             ALLOWED_HAIKU_MODELS,
-            "haiku",
+            "claude-haiku-4-5-20251001",
             false, // haiku 不支持 1M
         );
         // 将 sonnet/haiku 注入 env map，merge_claude_settings 统一处理 env 块
@@ -413,8 +413,8 @@ mod tests {
     fn test_resolve_model_opus_presets() {
         assert_eq!(resolve_model("opus", ALLOWED_OPUS_MODELS, DEFAULT_MODEL, false), "opus");
         assert_eq!(resolve_model("opus", ALLOWED_OPUS_MODELS, DEFAULT_MODEL, true), "opus[1m]");
-        assert_eq!(resolve_model("claude-fable-5", ALLOWED_OPUS_MODELS, DEFAULT_MODEL, true), "claude-fable-5[1m]");
-        assert_eq!(resolve_model("gpt-5.6-sol", ALLOWED_OPUS_MODELS, DEFAULT_MODEL, false), "gpt-5.6-sol");
+        assert_eq!(resolve_model("grok-4.7", ALLOWED_OPUS_MODELS, DEFAULT_MODEL, true), "grok-4.7[1m]");
+        assert_eq!(resolve_model("gpt-6.1-sol", ALLOWED_OPUS_MODELS, DEFAULT_MODEL, false), "gpt-6.1-sol");
     }
 
     #[test]
@@ -516,11 +516,11 @@ mod tests {
     #[test]
     fn test_merge_injects_sonnet_haiku_env() {
         let mut env = serde_json::Map::new();
-        env.insert("ANTHROPIC_DEFAULT_SONNET_MODEL".into(), serde_json::Value::String("gpt-5.6-terra[1m]".into()));
-        env.insert("ANTHROPIC_DEFAULT_HAIKU_MODEL".into(), serde_json::Value::String("gpt-5.6-luna".into()));
+        env.insert("ANTHROPIC_DEFAULT_SONNET_MODEL".into(), serde_json::Value::String("gpt-6.1-sol[1m]".into()));
+        env.insert("ANTHROPIC_DEFAULT_HAIKU_MODEL".into(), serde_json::Value::String("gpt-6.1-luna".into()));
         let out = merge_claude_settings(json!({}), &env, "opus[1m]");
         assert_eq!(out["model"], "opus[1m]");
-        assert_eq!(out["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"], "gpt-5.6-terra[1m]");
-        assert_eq!(out["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "gpt-5.6-luna");
+        assert_eq!(out["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"], "gpt-6.1-sol[1m]");
+        assert_eq!(out["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "gpt-6.1-luna");
     }
 }

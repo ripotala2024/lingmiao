@@ -134,7 +134,7 @@ pub struct AppSettings {
     pub terminal_shift_enter_newline: bool,
     #[serde(default)]
     pub claude_long_context_1m: bool,
-    /// Opus 档默认模型基名（如 "opus"、"claude-fable-5"、"gpt-5.6-sol" 或自定义 ID）
+    /// Opus 档默认模型基名（如 "opus"、"gpt-6.1-sol"、"grok-4.7" 或自定义 ID）
     #[serde(default = "default_claude_opus_model")]
     pub claude_default_model: String,
     /// Sonnet 档默认模型（写入 ANTHROPIC_DEFAULT_SONNET_MODEL env）
