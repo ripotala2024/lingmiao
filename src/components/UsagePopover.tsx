@@ -5,12 +5,12 @@ import { invoke } from "@tauri-apps/api/core";
 import type { LingmiaoUsageSnapshot } from "../types";
 import { useI18n } from "../i18n";
 import { formatUsd, formatLimit } from "../utils/usage-format";
-import { OPEN_APP_SETTINGS_EVENT } from "./app-settings/types";
+import { dispatchOpenAppSettings } from "./app-settings/types";
 import s from "../styles";
 
 const CACHE_TTL_SECONDS = 30;
 
-export function UsagePopover() {
+export function UsagePopover({ projectId }: { projectId?: string } = {}) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<LingmiaoUsageSnapshot | null>(null);
@@ -41,7 +41,8 @@ export function UsagePopover() {
 
   const openSettings = () => {
     setOpen(false);
-    window.dispatchEvent(new Event(OPEN_APP_SETTINGS_EVENT));
+    // 设置对话框宿主按 projectId 过滤事件，裸派发会被项目页宿主忽略
+    dispatchOpenAppSettings(projectId);
   };
 
   return (

@@ -167,10 +167,6 @@ export const layout = {
   projectSectionTitle: { fontSize: 14, fontWeight: 700, color: "var(--text-primary)" },
   projectSectionCaption: { marginTop: 4, fontSize: 12, color: "var(--text-muted)" },
   projectList: { flex: 1, overflowY: "auto", padding: "4px 22px 18px" },
-  railHiddenIcon: {
-    marginLeft: "auto",
-    flexShrink: 0,
-  },
   emptyState: {
     display: "flex",
     flexDirection: "column",
@@ -241,4 +237,20 @@ export const layout = {
     zIndex: 10,
   },
   placeholderView: { flex: 1, display: "flex", alignItems: "center", justifyContent: "center" },
+  // ── RightToolbar ───────────────────────────────────────────────────────────
+  rightToolbar: {
+    width: 44,
+    flexShrink: 0,
+    background: "var(--bg-sidebar)",
+    borderLeft: "1px solid var(--border-dim)",
+    display: "flex",
+    flexDirection: "column" as const,
+    alignItems: "center",
+    paddingTop: 6,
+    paddingBottom: 8,
+    gap: 2,
+    overflow: "hidden",
+  },
+  rightToolbarDivider: { width: 20, height: 1, background: "var(--border-dim)", margin: "4px 0" },
+  rightToolbarSpacer: { flex: 1 },
 } satisfies Record<string, React.CSSProperties>;

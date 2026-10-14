@@ -1,6 +1,7 @@
 import { useMemo, useState, useCallback, useEffect, useRef } from "react";
 import type {
   Project,
+  ProjectAvatarStyle,
   Task,
   AgentType,
   PermissionMode,
@@ -26,7 +27,10 @@ import { ProjectRail } from "./ProjectRail";
 import { SettingsDialog } from "./SettingsDialog";
 import { RightToolbar } from "./RightToolbar";
 import { RunScriptsPanel } from "./RunScriptsPanel";
-import { HappySessionsPanel } from "./HappySessionsPanel";import { TodoTaskView } from "./TodoTaskView";
+import { HappySessionsPanel } from "./HappySessionsPanel";
+import { SkillStorePanel } from "./skill-hub/SkillStorePanel";
+import { dispatchOpenAppSettings } from "./app-settings/types";
+import { TodoTaskView } from "./TodoTaskView";
 import { ShellTerminalPanel, type ShellTerminalPanelHandle } from "./ShellTerminalPanel";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useToast } from "./Toast";
@@ -78,6 +82,8 @@ export function ProjectPage({
   onCommitProjectOrder,
   onOpen,
   onImportGit,
+  onToggleProjectHidden,
+  onUpdateProjectAvatar,
   themeVariant,
   themeMode,
   systemPrefersDark,
@@ -156,6 +162,8 @@ export function ProjectPage({
   onCommitProjectOrder: (draggedId: string, beforeId: string | null, visibleIds: string[]) => void;
   onOpen: () => void;
   onImportGit: () => void;
+  onToggleProjectHidden: (projectId: string) => void;
+  onUpdateProjectAvatar: (projectId: string, avatar: ProjectAvatarStyle | undefined) => void;
   themeVariant: ThemeVariant;
   themeMode: ThemeMode;
   systemPrefersDark: boolean;
@@ -260,6 +268,17 @@ export function ProjectPage({
     },
     [handleFileSelect, openRightPanel],
   );
+
+  // App 设置对话框由任务栏底部的 SidebarFooterActions 托管，任务栏折叠时它并未挂载，
+  // 直接派发事件会静默丢失；先展开任务栏，等它挂载后再派发，并限定只有本项目的宿主响应。
+  const handleOpenAppSettingsFromPanel = useCallback(() => {
+    setTaskPanelCollapsed(false);
+    requestAnimationFrame(() => dispatchOpenAppSettings(project.id));
+  }, [project.id]);
+
+  // 技能库项目自身没有「安装到本项目」的语义：若某项目在打开技能商店后才被设为 hub，
+  // 面板内容会被 hubMode 抑制，这里把它视为未打开，避免只剩一个空壳外框。
+  const effectiveRightPanel = rightPanel === "skills" && hubMode ? null : rightPanel;
 
   // 只挂载当前选中的任务的 xterm 实例，其他任务通过 snapshot 序列化后卸载。
   // 这样同时只有 1 个 WebGL context 存活，避免长时间运行后 GPU 内存累积。
@@ -463,6 +482,8 @@ export function ProjectPage({
         onCommitProjectOrder={onCommitProjectOrder}
         onOpen={onOpen}
         onImportGit={onImportGit}
+        onToggleProjectHidden={onToggleProjectHidden}
+        onUpdateProjectAvatar={onUpdateProjectAvatar}
         singleProjectMode={hubMode}
       />
       <TaskPanel
@@ -688,7 +709,7 @@ export function ProjectPage({
         )}
       </div>
 
-      {rightPanel && (
+      {effectiveRightPanel && (
         <div style={s.rightPanelWrap}>
           <div onMouseDown={handleRightResizeStart} style={s.rightPanelResizeHandle} />
           {rightPanel === "files" && (
@@ -741,11 +762,21 @@ export function ProjectPage({
               />
             </ErrorBoundary>
           )}
+          {effectiveRightPanel === "skills" && (
+            <ErrorBoundary label="技能商店">
+              <SkillStorePanel
+                projectId={project.id}
+                active={visible}
+                width={rightPanelWidth}
+                onOpenAppSettings={handleOpenAppSettingsFromPanel}
+              />
+            </ErrorBoundary>
+          )}
         </div>
       )}
 
       <RightToolbar
-        activePanel={rightPanel}
+        activePanel={effectiveRightPanel}
         activeTool={mainTool}
         onToggle={handleTogglePanel}
         onToggleTool={handleToggleMainTool}
@@ -753,6 +784,7 @@ export function ProjectPage({
         onToggleTerminal={handleToggleShellTerminal}
         onOpenSearch={() => setShowFileSearch(true)}
         onOpenSettings={() => setShowSettings(true)}
+        showSkillStore={!hubMode}
       />
 
       {showFileSearch && (

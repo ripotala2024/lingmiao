@@ -6,6 +6,7 @@ type RightPanel =
   | "git-history"
   | "happy-sessions"
   | "run-scripts"
+  | "skills"
   | null;
 // 主编辑区工具（整页 Web UI，右栏窄栏装不下，挪到主区全宽显示）
 type MainTool = "memory" | null;
