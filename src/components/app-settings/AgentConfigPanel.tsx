@@ -109,8 +109,8 @@ export function AgentConfigPanel({
         if (opusPresets.includes(opusValue)) {
           setOpusModel(opusValue);
           setOpusCustom("");
-        } else if (opusValue === "claude-opus-5") {
-          // 完整 ID 映射回简写
+        } else if (opusValue === "claude-opus-5-5" || opusValue === "claude-opus-5") {
+          // 完整 ID / 旧错误 ID 映射回简写
           setOpusModel("opus");
           setOpusCustom("");
         } else {
@@ -125,8 +125,8 @@ export function AgentConfigPanel({
         if (sonnetPresets.includes(sonnetValue)) {
           setSonnetModel(sonnetValue);
           setSonnetCustom("");
-        } else if (sonnetValue === "claude-sonnet-5") {
-          // 完整 ID 映射回简写
+        } else if (sonnetValue === "claude-sonnet-5-5" || sonnetValue === "claude-sonnet-5") {
+          // 完整 ID / 旧错误 ID 映射回简写
           setSonnetModel("sonnet");
           setSonnetCustom("");
         } else {
@@ -281,7 +281,7 @@ export function AgentConfigPanel({
     try {
       const current = await invoke<AppSettings>("load_app_settings");
       // 简写映射到完整模型 ID
-      const fullModelId = model === "opus" ? "claude-opus-5" : model;
+      const fullModelId = model === "opus" ? "claude-opus-5-5" : model;
       await invoke("save_app_settings", { settings: { ...current, claude_default_model: fullModelId } });
     } catch (e) { showToast(`保存失败: ${e}`, "error"); }
   }
@@ -314,7 +314,7 @@ export function AgentConfigPanel({
     try {
       const current = await invoke<AppSettings>("load_app_settings");
       // 简写映射到完整模型 ID
-      const fullModelId = model === "sonnet" ? "claude-sonnet-5" : model;
+      const fullModelId = model === "sonnet" ? "claude-sonnet-5-5" : model;
       await invoke("save_app_settings", { settings: { ...current, claude_sonnet_model: fullModelId } });
     } catch (e) { showToast(`保存失败: ${e}`, "error"); }
   }

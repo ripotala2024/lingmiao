@@ -56,7 +56,7 @@ fn default_claude_opus_model() -> String {
 }
 
 fn default_claude_sonnet_model() -> String {
-    "claude-sonnet-5".to_string()
+    "claude-sonnet-5-5".to_string()
 }
 
 fn default_claude_haiku_model() -> String {

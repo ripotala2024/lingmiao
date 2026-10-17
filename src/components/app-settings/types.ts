@@ -101,7 +101,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   terminal_shift_enter_newline: DEFAULT_SHIFT_ENTER_NEWLINE,
   claude_long_context_1m: false,
   claude_default_model: "opus",
-  claude_sonnet_model: "sonnet",
+  claude_sonnet_model: "claude-sonnet-5-5",
   claude_sonnet_1m: false,
   claude_haiku_model: "claude-haiku-4-5-20251001",
   claude_fable5_enabled: false,

@@ -427,7 +427,7 @@ mod tests {
     fn test_resolve_model_empty_falls_back() {
         // 空字符串回落到 fallback
         assert_eq!(resolve_model("", ALLOWED_OPUS_MODELS, DEFAULT_MODEL, false), "opus");
-        assert_eq!(resolve_model("", ALLOWED_SONNET_MODELS, "claude-sonnet-5", true), "claude-sonnet-5[1m]");
+        assert_eq!(resolve_model("", ALLOWED_SONNET_MODELS, "claude-sonnet-5-5", true), "claude-sonnet-5-5[1m]");
         assert_eq!(resolve_model("", ALLOWED_HAIKU_MODELS, "claude-haiku-4-5", false), "claude-haiku-4-5");
     }
 
