@@ -42,6 +42,7 @@ import {
   OPEN_HAPPY_LOGIN_EVENT,
   type AgentUpgradeDetail,
 } from "./app-settings/types";
+import { HAPPY_ENABLED } from "../featureFlags";
 import s from "../styles";
 
 export function ProjectPage({
@@ -745,7 +746,7 @@ export function ProjectPage({
               />
             </ErrorBoundary>
           )}
-          {rightPanel === "happy-sessions" && (
+          {HAPPY_ENABLED && rightPanel === "happy-sessions" && (
             <ErrorBoundary label="Happy 远程会话">
               <div style={{ width: rightPanelWidth, borderLeft: "1px solid var(--border-dim)" }}>
                 <HappySessionsPanel projectPath={project.path} />

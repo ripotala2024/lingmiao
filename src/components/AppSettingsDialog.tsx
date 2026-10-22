@@ -40,6 +40,7 @@ import { LingmiaoInitPanel } from "./app-settings/LingmiaoInitPanel";
 import { LingmiaoMarketplacePanel } from "./app-settings/LingmiaoMarketplacePanel";
 import { LingmiaoSettingsPanel } from "./app-settings/LingmiaoSettingsPanel";
 import { getAgentSettingsFilePath } from "./app-settings/shared";
+import { HAPPY_ENABLED } from "../featureFlags";
 import type { AgentKey, AppSettingsNavItem, NavKey, NavSection } from "./app-settings/types";
 
 const NAV_ITEMS: AppSettingsNavItem[] = [
@@ -71,6 +72,14 @@ const NAV_ITEMS: AppSettingsNavItem[] = [
   { key: "lingmiao-market", labelKey: "appSettings.lingmiao.market", section: "lingmiao", icon: Store },
   { key: "about", labelKey: "appSettings.about", section: "about", icon: Info },
 ];
+
+/**
+ * 侧边导航实际渲染的条目。happy 下线期间隐去 Happy 面板入口；
+ * `happyEnabled` 作为形参是为了让开关两态都能被测试覆盖，无需 mock 模块。
+ */
+export function visibleNavItems(happyEnabled = HAPPY_ENABLED): AppSettingsNavItem[] {
+  return happyEnabled ? NAV_ITEMS : NAV_ITEMS.filter((item) => item.key !== "happy");
+}
 
 const SECTION_ORDER: NavSection[] = ["application", "agents", "lingmiao", "community", "about"];
 
@@ -156,9 +165,11 @@ export function AppSettingsDialog({
   const activeItem = NAV_ITEMS.find((n) => n.key === activeNav)!;
   const activeLabel = t(activeItem.labelKey);
 
+  // activeItem 仍从全量 NAV_ITEMS 查（隐藏项不可被选中，查全量只为不丢兜底）。
+  const navItems = visibleNavItems();
   const sectionGroups = SECTION_ORDER.map((section) => ({
     section,
-    items: NAV_ITEMS.filter((item) => item.section === section),
+    items: navItems.filter((item) => item.section === section),
   })).filter((group) => group.items.length > 0);
 
   return (
