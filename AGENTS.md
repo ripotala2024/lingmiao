@@ -114,6 +114,14 @@ ErrorBoundary  (全局兜底)
 
 ### Happy 类型（第三种 agent）
 
+> **⚠️ 状态：自 2026-10-22 起入口暂时下线。** 开关为 `src/featureFlags.ts` 的 `HAPPY_ENABLED`（当前 `false`），门控三处用户入口：新任务 agent 选择器（`new-task/AgentPermSelector.tsx::visibleAgents`）、设置对话框 Happy 面板导航（`AppSettingsDialog.tsx::visibleNavItems`）、右栏 Happy 会话面板（`RightToolbar.tsx` + `ProjectPage.tsx`）。
+>
+> 代码、后端 14 条 happy 命令、`pty.rs` / `session.rs` 的 happy 分支、i18n 文案与测试**全部保留**；存量 happy 任务的 resume / 会话回放 / 浏览器打开照旧可用。
+>
+> **恢复清单（只有两处）**：① `HAPPY_ENABLED` 改 `true`；② 放回 `src-tauri/src/lingmiao_init.rs::NPM_PACKAGES` 里被注释的 `"happy"`。
+>
+> 以下技术说明保持有效，供恢复时参考。
+
 happy 包装 claude（透传所有 claude flag）。本地任务直 spawn `happy` PTY，进程自连 backend → web/app 可见。
 - 权限映射：ask→`--permission-mode default`，auto_edit→`acceptEdits`，full_access→`--yolo`（happy 自己的 sugar，非 claude 的 `--dangerously-skip-permissions`）。
 - 会话发现：解析 `~/.happy/logs/*.log` 的 SessionStart hook 行（不走 hook 注入/`/status`，happy 会拦截两者）。比较 cwd 时两边都做 `canonicalize` 归一化（macOS `/tmp`→`/private/tmp`）。

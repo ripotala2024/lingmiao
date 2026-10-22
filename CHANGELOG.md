@@ -1,5 +1,7 @@
 # Changelog
 
+- chore(agent): 暂时隐藏 Happy agent 的全部用户入口（新任务 agent 选择器、设置对话框 Happy 面板、右栏 Happy 会话面板），一键初始化不再预装 happy-coder。代码、后端命令、i18n 文案与测试全部保留；存量 happy 任务的恢复、会话回放、「在浏览器中打开会话」照旧可用。开关为 `src/featureFlags.ts` 的 `HAPPY_ENABLED`，改回 `true` 并放回 `lingmiao_init.rs::NPM_PACKAGES` 的 `"happy"` 即完整恢复。
+
 - feat(happy): 删除任务时同步**永久删除**对应 happy 服务端会话（`DELETE /v1/sessions/{cuid}`），web/app 同步消失、不可逆。新增 `happy_delete_session` command（对 404 幂等视为成功——会话已不存在即达成目的；仅 401 及其它非 2xx 算失败）；`deleteTasks` 对 `agent==="happy"` 且有 `happySessionId` 的任务发起删除。删除失败仅告警不阻断本地任务删除（会话可能已在别处删除）。与 archive（软隐藏、可 resume 解归档）区分：delete 后无法恢复。
 
 - fix(happy): 修复 happy 任务恢复后与原会话「完全脱节」（每次 resume 都开全新会话）的问题。**根因**：happy CLI 主入口按 `args[0]` 精确匹配 subcommand（`resume`/`auth`/…）。此前 resume 复用了 run 的 `build_happy_cmd`，会在命令最前塞包装 flag（`--yolo` 或 `--permission-mode <x>`），拼成 `happy --yolo resume <cuid>`——`args[0]` 变成 flag、匹配不上任何 subcommand，happy 遂落入默认「包装 claude」模式起一个全新会话，`<cuid>` 被丢弃。现新增专用 `build_happy_resume_cmd`，构造纯粹的 `happy resume <cuid>`（resume 紧跟 program、无任何前置 flag）；权限模式对 resume 无意义（重连既有会话，权限沿用原会话 metadata）。验证：`happy resume <cuid>` 本就走完整重连（`buildResumeLaunch` + `buildReconnectEnv` 注入 `HAPPY_RECONNECT_*`），问题纯在 nezha 传参顺序。
