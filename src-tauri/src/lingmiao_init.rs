@@ -39,7 +39,9 @@ pub const DISABLE_PLUGINS: &[&str] = &["example-skills@anthropic-agent-skills"];
 pub const NPM_PACKAGES: &[&str] = &[
     // 注：@anthropic-ai/claude-code 不再走 npm，改由 lingmiao_init_claude 走官方原生安装脚本
     "@openai/codex",
-    "happy",
+    // happy 入口已由 src/featureFlags.ts 的 HAPPY_ENABLED 整体下线，不再预装；
+    // 开关改回 true 时同步放回本行。
+    // "happy",
 ];
 
 /// ripgrep 兜底二进制锁定版本（GitHub release tag）。手动跟进升级，换取可复现 + 不被 API 限流。
@@ -1560,6 +1562,13 @@ pub async fn lingmiao_init_lsp(app: tauri::AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::is_valid_plugin_name;
+
+    #[test]
+    fn npm_packages_excludes_happy_while_hidden() {
+        use super::NPM_PACKAGES;
+        assert!(!NPM_PACKAGES.contains(&"happy"));
+        assert!(NPM_PACKAGES.contains(&"@openai/codex"));
+    }
 
     #[test]
     fn test_reject_path_traversal() {
