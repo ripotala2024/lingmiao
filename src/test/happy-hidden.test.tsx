@@ -7,9 +7,11 @@ import { HAPPY_ENABLED } from "../featureFlags";
 
 vi.mock("../i18n", () => ({ useI18n: () => ({ t: (k: string) => k }) }));
 
+// 断言一律与 HAPPY_ENABLED 联动，不把「当前是关闭态」本身锁进测试——
+// 否则恢复开关的那个 PR 会在 CI 里红，而「改一个常量即恢复」是本功能的核心承诺。
 describe("happy 下线开关", () => {
-  it("开关默认关闭", () => {
-    expect(HAPPY_ENABLED).toBe(false);
+  it("可选 agent 里是否有 happy 跟随开关（happy 已安装时）", () => {
+    expect(visibleAgents(true).includes("happy")).toBe(HAPPY_ENABLED);
   });
 
   it("开关关闭时 happy 不在可选 agent 里（即使已安装）", () => {
@@ -32,7 +34,7 @@ describe("happy 下线开关", () => {
     expect(visibleNavItems(true).map((i) => i.key)).toContain("happy");
   });
 
-  it("开关关闭时右栏工具栏无 Happy 会话按钮", () => {
+  it("右栏工具栏的 Happy 会话按钮跟随开关，其他按钮不受影响", () => {
     render(
       <RightToolbar
         activePanel={null}
@@ -45,7 +47,8 @@ describe("happy 下线开关", () => {
         onOpenSettings={() => {}}
       />,
     );
-    expect(screen.queryByTitle("toolbar.happySessions")).toBeNull();
+    expect(screen.queryByTitle("toolbar.happySessions") !== null).toBe(HAPPY_ENABLED);
     expect(screen.getByTitle("toolbar.gitChanges")).toBeTruthy();
+    expect(screen.getByTitle("toolbar.runScripts")).toBeTruthy();
   });
 });

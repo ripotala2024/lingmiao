@@ -6,7 +6,7 @@
  * 面板导航（`AppSettingsDialog.tsx`）、右栏 Happy 会话面板
  * （`RightToolbar.tsx` + `ProjectPage.tsx`）。
  *
- * 恢复清单（只有两处）：
+ * 恢复清单（只有两处，已实测两态测试全绿，无需改动任何测试）：
  * 1. 本文件 `HAPPY_ENABLED` 改为 `true`
  * 2. `src-tauri/src/lingmiao_init.rs::NPM_PACKAGES` 放回被注释的 `"happy"`
  *
@@ -14,4 +14,4 @@
  * 测试均保留不动——开关关闭时前端无调用方，这些路径自然不可达；存量 happy
  * 任务的 resume / 浏览器打开照旧可用。
  */
-export const HAPPY_ENABLED = false;
+export const HAPPY_ENABLED: boolean = false;

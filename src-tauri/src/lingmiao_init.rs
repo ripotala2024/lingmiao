@@ -1563,11 +1563,13 @@ pub async fn lingmiao_init_lsp(app: tauri::AppHandle) -> Result<(), String> {
 mod tests {
     use super::is_valid_plugin_name;
 
+    /// 只断言清单非空且含 codex。不断言「不含 happy」——后端没有 HAPPY_ENABLED
+    /// 可联动，锁死缺席会让恢复 happy 的 PR 必然 CI 红。
     #[test]
-    fn npm_packages_excludes_happy_while_hidden() {
+    fn npm_packages_lists_codex() {
         use super::NPM_PACKAGES;
-        assert!(!NPM_PACKAGES.contains(&"happy"));
         assert!(NPM_PACKAGES.contains(&"@openai/codex"));
+        assert!(!NPM_PACKAGES.is_empty());
     }
 
     #[test]

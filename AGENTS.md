@@ -116,7 +116,7 @@ ErrorBoundary  (全局兜底)
 
 > **⚠️ 状态：自 2026-10-22 起入口暂时下线。** 开关为 `src/featureFlags.ts` 的 `HAPPY_ENABLED`（当前 `false`），门控三处用户入口：新任务 agent 选择器（`new-task/AgentPermSelector.tsx::visibleAgents`）、设置对话框 Happy 面板导航（`AppSettingsDialog.tsx::visibleNavItems`）、右栏 Happy 会话面板（`RightToolbar.tsx` + `ProjectPage.tsx`）。
 >
-> 代码、后端 14 条 happy 命令、`pty.rs` / `session.rs` 的 happy 分支、i18n 文案与测试**全部保留**；存量 happy 任务的 resume / 会话回放 / 浏览器打开照旧可用。
+> 代码、`lib.rs` 注册的全部 happy 命令、`pty.rs` / `session.rs` 的 happy 分支、i18n 文案与测试**全部保留**；存量 happy 任务的 resume / 会话回放 / 浏览器打开照旧可用。
 >
 > **恢复清单（只有两处）**：① `HAPPY_ENABLED` 改 `true`；② 放回 `src-tauri/src/lingmiao_init.rs::NPM_PACKAGES` 里被注释的 `"happy"`。
 >
