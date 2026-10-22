@@ -32,6 +32,83 @@ fn home() -> Result<PathBuf, String> {
     crate::platform::home_dir().ok_or_else(|| "找不到用户目录".to_string())
 }
 
+/// 把三档模型写进 settings.json 的 `model` + 两个 `*_MODEL` env key，其余字段原样保留。
+/// 纯函数，便于单测；副作用（读写文件）留在 sync_model_fields。
+fn apply_model_fields(mut root: Value, opus: &str, sonnet: &str, haiku: &str) -> Value {
+    if !root.is_object() {
+        root = Value::Object(Map::new());
+    }
+    let obj = root.as_object_mut().unwrap();
+    obj.insert("model".to_string(), Value::String(opus.to_string()));
+
+    let env_entry = obj
+        .entry("env".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if !env_entry.is_object() {
+        *env_entry = Value::Object(Map::new());
+    }
+    let env_obj = env_entry.as_object_mut().unwrap();
+    env_obj.insert(
+        "ANTHROPIC_DEFAULT_SONNET_MODEL".to_string(),
+        Value::String(sonnet.to_string()),
+    );
+    env_obj.insert(
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL".to_string(),
+        Value::String(haiku.to_string()),
+    );
+    root
+}
+
+/// 同步阻塞函数，须在 `spawn_blocking` 中调用。
+fn sync_model_fields() -> Result<(), String> {
+    let s = crate::app_settings::load_settings_internal();
+    let opus = resolve_model(
+        &s.claude_default_model,
+        ALLOWED_OPUS_MODELS,
+        DEFAULT_MODEL,
+        s.claude_long_context_1m,
+    );
+    let sonnet = resolve_model(
+        &s.claude_sonnet_model,
+        ALLOWED_SONNET_MODELS,
+        "sonnet",
+        s.claude_sonnet_1m,
+    );
+    let haiku = resolve_model(
+        &s.claude_haiku_model,
+        ALLOWED_HAIKU_MODELS,
+        "claude-haiku-4-5-20251001",
+        false, // haiku 不支持 1M
+    );
+
+    let path = home()?.join(".claude").join("settings.json");
+    let existing: Value = if path.exists() {
+        let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        serde_json::from_str(&raw)
+            .map_err(|e| format!("settings.json 解析失败，已中止以保护原配置: {e}"))?
+    } else {
+        Value::Null
+    };
+
+    let merged = apply_model_fields(existing, &opus, &sonnet, &haiku);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let raw = serde_json::to_string_pretty(&merged).map_err(|e| e.to_string())?;
+    crate::storage::atomic_write(&path, &raw)
+}
+
+/// 设置面板切换模型 / 1M 开关后即时落盘，无需再点「一键应用灵妙配置」。
+///
+/// 与 `apply_lingmiao_claude_config` 的区别：只改模型三档字段，不触碰鉴权 env、
+/// permissions、statusLine，也不需要灵妙凭证——关掉 1M 开关即刻清掉 `[1m]` 后缀。
+#[tauri::command]
+pub async fn sync_claude_model_settings() -> Result<(), String> {
+    tokio::task::spawn_blocking(sync_model_fields)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// 从 apiConfigs 数组中选 Claude 主线路（名称含 "Claude"），取不到则取第一项
 fn pick_claude_channel(api_configs: &Value) -> Result<&Value, String> {
     let arr = api_configs.as_array().ok_or("apiConfigs 不是数组")?;
@@ -394,6 +471,58 @@ mod tests {
         let out = merge_claude_settings(json!({}), &serde_json::Map::new(), "opus[1m]");
         assert_eq!(out["model"], "opus[1m]");
         assert_eq!(out["env"]["CLAUDE_CODE_EFFORT_LEVEL"], "max");
+    }
+
+    #[test]
+    fn test_apply_model_fields_clears_1m_suffix() {
+        // 关掉 1M 开关后，旧的 opus[1m] 必须被清掉，而不是残留生效
+        let existing = json!({
+            "model": "opus[1m]",
+            "env": {
+                "ANTHROPIC_API_KEY": "sk-keep",
+                "ANTHROPIC_DEFAULT_SONNET_MODEL": "sonnet[1m]",
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-4-5-20251001"
+            },
+            "statusLine": { "type": "command" },
+            "permissions": { "allow": ["Bash"] }
+        });
+        let out = apply_model_fields(existing, "opus", "sonnet", "claude-haiku-4-5-20251001");
+        assert_eq!(out["model"], "opus");
+        assert_eq!(out["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"], "sonnet");
+        // 鉴权 / statusLine / permissions 不属于本命令职责，必须原样保留
+        assert_eq!(out["env"]["ANTHROPIC_API_KEY"], "sk-keep");
+        assert_eq!(out["statusLine"]["type"], "command");
+        assert_eq!(out["permissions"]["allow"][0], "Bash");
+    }
+
+    #[test]
+    fn test_apply_model_fields_writes_1m_suffix() {
+        let out = apply_model_fields(
+            json!({}),
+            "opus[1m]",
+            "sonnet[1m]",
+            "claude-haiku-4-5-20251001",
+        );
+        assert_eq!(out["model"], "opus[1m]");
+        assert_eq!(out["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"], "sonnet[1m]");
+        assert_eq!(
+            out["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"],
+            "claude-haiku-4-5-20251001"
+        );
+    }
+
+    #[test]
+    fn test_apply_model_fields_handles_non_object_root() {
+        // settings.json 是 null / 标量时不应 panic，退化为新建对象
+        let out = apply_model_fields(Value::Null, "opus", "sonnet", "haiku");
+        assert_eq!(out["model"], "opus");
+        assert_eq!(out["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"], "sonnet");
+    }
+
+    #[test]
+    fn test_apply_model_fields_repairs_non_object_env() {
+        let out = apply_model_fields(json!({ "env": "broken" }), "opus", "sonnet", "haiku");
+        assert_eq!(out["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "haiku");
     }
 
     #[test]

@@ -496,6 +496,7 @@ pub fn run() {
             lingmiao_apply::apply_lingmiao_claude_config,
             lingmiao_apply::apply_lingmiao_claude_config_auto,
             lingmiao_apply::apply_lingmiao_codex_config,
+            lingmiao_apply::sync_claude_model_settings,
             lingmiao_apply::repair_aib_statusline,
             dev_tools::ensure_claude_mem_running,
             dev_tools::restart_claude_mem,

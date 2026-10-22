@@ -263,6 +263,8 @@ export function AgentConfigPanel({
     modelId: string,
     setStatus: (s: "idle" | "checking" | "ok" | "error") => void,
   ) {
+    // 自定义框是逐键保存的，失焦时统一把最终值同步到 ~/.claude/settings.json
+    void syncModelSettings();
     if (!modelId.trim()) return;
     setStatus("checking");
     try {
@@ -273,17 +275,39 @@ export function AgentConfigPanel({
     }
   }
 
+  /**
+   * 把三档模型 + 1M 开关即时落到 ~/.claude/settings.json。
+   * 必须有这一步：AppSettings 只是 nezha 侧的偏好，关掉 1M 后若不同步，
+   * claude settings.json 里的 `opus[1m]` 会残留并继续生效。
+   */
+  async function syncModelSettings() {
+    try {
+      await invoke("sync_claude_model_settings");
+    } catch (e) {
+      showToast(`同步到 claude 配置失败: ${e}`, "error");
+    }
+  }
+
+  /** 读取-合并-保存 AppSettings，并同步模型字段到 claude 配置。 */
+  async function saveModelPatch(patch: Partial<AppSettings>) {
+    try {
+      const current = await invoke<AppSettings>("load_app_settings");
+      await invoke("save_app_settings", { settings: { ...current, ...patch } });
+    } catch (e) {
+      showToast(`保存失败: ${e}`, "error");
+      throw e;
+    }
+    await syncModelSettings();
+  }
+
   // Opus 档
   async function changeOpusModel(model: string) {
     setOpusModel(model);
     setOpusCustom("");
     setOpusCustomStatus("idle");
-    try {
-      const current = await invoke<AppSettings>("load_app_settings");
-      // 简写映射到完整模型 ID
-      const fullModelId = model === "opus" ? "claude-opus-5-5" : model;
-      await invoke("save_app_settings", { settings: { ...current, claude_default_model: fullModelId } });
-    } catch (e) { showToast(`保存失败: ${e}`, "error"); }
+    // 简写映射到完整模型 ID
+    const fullModelId = model === "opus" ? "claude-opus-5-5" : model;
+    await saveModelPatch({ claude_default_model: fullModelId }).catch(() => {});
   }
   async function changeOpusCustom(val: string) {
     setOpusCustom(val);
@@ -297,13 +321,9 @@ export function AgentConfigPanel({
   async function toggleOpus1m() {
     const next = !longContext1m;
     setLongContext1m(next);
-    try {
-      const current = await invoke<AppSettings>("load_app_settings");
-      await invoke("save_app_settings", { settings: { ...current, claude_long_context_1m: next } });
-    } catch (e) {
+    await saveModelPatch({ claude_long_context_1m: next }).catch(() => {
       setLongContext1m(!next);
-      showToast(`保存失败: ${e}`, "error");
-    }
+    });
   }
 
   // Sonnet 档
@@ -311,12 +331,9 @@ export function AgentConfigPanel({
     setSonnetModel(model);
     setSonnetCustom("");
     setSonnetCustomStatus("idle");
-    try {
-      const current = await invoke<AppSettings>("load_app_settings");
-      // 简写映射到完整模型 ID
-      const fullModelId = model === "sonnet" ? "claude-sonnet-5-5" : model;
-      await invoke("save_app_settings", { settings: { ...current, claude_sonnet_model: fullModelId } });
-    } catch (e) { showToast(`保存失败: ${e}`, "error"); }
+    // 简写映射到完整模型 ID
+    const fullModelId = model === "sonnet" ? "claude-sonnet-5-5" : model;
+    await saveModelPatch({ claude_sonnet_model: fullModelId }).catch(() => {});
   }
   async function changeSonnetCustom(val: string) {
     setSonnetCustom(val);
@@ -330,13 +347,9 @@ export function AgentConfigPanel({
   async function toggleSonnet1m() {
     const next = !sonnet1m;
     setSonnet1m(next);
-    try {
-      const current = await invoke<AppSettings>("load_app_settings");
-      await invoke("save_app_settings", { settings: { ...current, claude_sonnet_1m: next } });
-    } catch (e) {
+    await saveModelPatch({ claude_sonnet_1m: next }).catch(() => {
       setSonnet1m(!next);
-      showToast(`保存失败: ${e}`, "error");
-    }
+    });
   }
 
   // Haiku 档
@@ -344,13 +357,9 @@ export function AgentConfigPanel({
     setHaikuModel(model);
     setHaikuCustom("");
     setHaikuCustomStatus("idle");
-    try {
-      const current = await invoke<AppSettings>("load_app_settings");
-      // 简写映射到完整模型 ID
-      // 简写会被灵妙网关判 model_not_allowed，统一落盘完整 ID
-      const fullModelId = model === "claude-haiku-4-5" ? "claude-haiku-4-5-20251001" : model;
-      await invoke("save_app_settings", { settings: { ...current, claude_haiku_model: fullModelId } });
-    } catch (e) { showToast(`保存失败: ${e}`, "error"); }
+    // 简写会被灵妙网关判 model_not_allowed，统一落盘完整 ID
+    const fullModelId = model === "claude-haiku-4-5" ? "claude-haiku-4-5-20251001" : model;
+    await saveModelPatch({ claude_haiku_model: fullModelId }).catch(() => {});
   }
   async function changeHaikuCustom(val: string) {
     setHaikuCustom(val);
