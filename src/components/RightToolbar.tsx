@@ -3,6 +3,7 @@ import { IconButton } from "./IconButton";
 import { Blocks, Folder, Search, GitBranch, History, Settings, Terminal, Brain, Smartphone, Play } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { RightPanel, MainTool } from "../hooks/useProjectPanels";
+import { HAPPY_ENABLED } from "../featureFlags";
 import s from "../styles";
 
 export function RightToolbar({
@@ -36,9 +37,16 @@ export function RightToolbar({
     { key: "files", icon: <Folder size={17} />, title: t("toolbar.fileExplorer") },
     { key: "git-changes", icon: <GitBranch size={17} />, title: t("toolbar.gitChanges") },
     { key: "git-history", icon: <History size={17} />, title: t("toolbar.gitHistory") },
-    { key: "happy-sessions", icon: <Smartphone size={17} />, title: t("toolbar.happySessions") },
-    { key: "run-scripts", icon: <Play size={17} />, title: t("toolbar.runScripts") },
   ];
+  // happy 下线期间隐去会话面板入口（HAPPY_ENABLED=true 即恢复）。
+  if (HAPPY_ENABLED) {
+    buttons.push({
+      key: "happy-sessions",
+      icon: <Smartphone size={17} />,
+      title: t("toolbar.happySessions"),
+    });
+  }
+  buttons.push({ key: "run-scripts", icon: <Play size={17} />, title: t("toolbar.runScripts") });
   if (showSkillStore) {
     buttons.push({ key: "skills", icon: <Blocks size={17} />, title: t("toolbar.skillStore") });
   }
