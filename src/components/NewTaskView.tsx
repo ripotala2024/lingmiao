@@ -35,6 +35,7 @@ import { TaskModelSelector } from "./new-task/TaskModelSelector";
 import { useI18n } from "../i18n";
 import { findProjectByName } from "../projectName";
 import { APP_PLATFORM } from "../platform";
+import { HAPPY_ENABLED } from "../featureFlags";
 import {
   DEFAULT_SEND_SHORTCUT,
   getSendShortcutKeys,
@@ -344,8 +345,13 @@ export function NewTaskView({
     )
       .then((cfg) => {
         const defaultAgent = cfg.agent.default;
-        if (defaultAgent === "claude" || defaultAgent === "codex" || defaultAgent === "happy") {
-          setAgent(defaultAgent);
+        // happy 下线期间忽略 config 里的 happy 遗留值，保持初值 claude。
+        const agentAllowed =
+          defaultAgent === "claude" ||
+          defaultAgent === "codex" ||
+          (defaultAgent === "happy" && HAPPY_ENABLED);
+        if (agentAllowed) {
+          setAgent(defaultAgent as AgentType);
         }
         const defaultPerm = cfg.agent.default_permission_mode;
         if (defaultPerm === "ask" || defaultPerm === "auto_edit" || defaultPerm === "full_access") {
@@ -359,6 +365,12 @@ export function NewTaskView({
   // happy 未安装时不应能选；探测前默认不可用更安全。
   const [happyAvailable, setHappyAvailable] = useState(false);
   useEffect(() => {
+    // happy 下线期间不探测（省掉每次挂载的无意义 invoke）。
+    if (!HAPPY_ENABLED) {
+      setHappyAvailable(false);
+      setAgent((cur) => (cur === "happy" ? "claude" : cur));
+      return;
+    }
     invoke<boolean>("happy_available")
       .then((ok) => {
         setHappyAvailable(ok);

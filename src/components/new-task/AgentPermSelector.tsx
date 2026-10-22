@@ -15,12 +15,21 @@ import type { AgentType, PermissionMode } from "../../types";
 import { permissionModeLabel } from "../../types";
 import { useI18n } from "../../i18n";
 import s from "../../styles";
+import { HAPPY_ENABLED } from "../../featureFlags";
 import claudeLogo from "../../assets/claude.svg";
 import chatgptLogo from "../../assets/chatgpt.svg";
 import happyLogo from "../../assets/happy.svg";
 
 const AGENTS: AgentType[] = ["claude", "codex", "happy"];
 const PERMS: PermissionMode[] = ["ask", "auto_edit", "full_access"];
+
+/**
+ * 下拉里实际可选的 agent。happy 需同时满足「特性开关开启」与「本机已安装」；
+ * `happyEnabled` 作为形参是为了让开关两态都能被测试覆盖，无需 mock 模块。
+ */
+export function visibleAgents(happyAvailable: boolean, happyEnabled = HAPPY_ENABLED): AgentType[] {
+  return AGENTS.filter((item) => item !== "happy" || (happyEnabled && happyAvailable));
+}
 
 function agentLabel(agent: AgentType): string {
   if (agent === "claude") return "Claude Code";
@@ -198,7 +207,7 @@ export function AgentPermSelector({
           <Select.Portal>
             <Select.Content position="popper" sideOffset={6} style={s.toolbarMenuContent}>
               <Select.Viewport>
-                {AGENTS.filter((item) => item !== "happy" || happyAvailable).map((item) => (
+                {visibleAgents(happyAvailable).map((item) => (
                   <Select.Item
                     key={item}
                     value={item}
