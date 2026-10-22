@@ -459,7 +459,6 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "newTask.autoRoute": "Smart routing",
     "newTask.autoRouteHint":
       "Prefix the prompt with {slash} so the router picks the right skill and tier for you",
-    "newTask.quickSkillMore": "More",
     "newTask.send": "Send",
     "newTask.startTerminal": "Start Terminal",
     "newTask.newLine": "New line",
@@ -1199,7 +1198,6 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "newTask.planMode": "计划模式",
     "newTask.autoRoute": "智能路由",
     "newTask.autoRouteHint": "在提示词开头加上 {slash}，由它自动判定该走哪个技能、什么规模",
-    "newTask.quickSkillMore": "更多",
     "newTask.send": "发送",
     "newTask.startTerminal": "启动终端",
     "newTask.newLine": "换行",

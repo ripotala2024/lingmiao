@@ -1007,17 +1007,14 @@ body {
  */
 
 /* ─── 快速入口 chip / 智能路由开关 ────────────────────────────────────────────
- * 布局样式在 styles/task.ts（quickSkillChip / quickSkillMoreItem /
- * autoRouteToggle*），这里只表达 hover 等动态态——按 AGENTS.md 规范，
+ * 布局样式在 styles/task.ts（quickSkillChip / autoRouteToggle*），
+ * 这里只表达 hover 等动态态——按 AGENTS.md 规范，
  * 动态态走 CSS 选择器，不用 onMouseEnter 改内联 style。
  */
 .quick-skill-chip:hover {
   color: var(--text-primary);
   background: var(--bg-hover);
   border-color: var(--border-strong);
-}
-.quick-skill-more-item:hover {
-  background: var(--bg-hover);
 }
 /* 输入区里的智能路由标识：开关状态的可视化映射，不可编辑。
  * 视觉上做成淡底 pill，与 @文件 chip 区分（那个是 accent 色无底），
@@ -1037,6 +1034,17 @@ body {
   cursor: default;
   -webkit-user-select: none;
   user-select: none;
+}
+
+/* 「优化提示词」按钮：布局在 styles/task.ts，这里只给动态态 */
+.optimize-prompt-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.optimize-prompt-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* 未选中态 hover 提亮文字；选中态只加底色，保留主色文字与描边不被盖掉 */

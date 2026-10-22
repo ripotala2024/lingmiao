@@ -11,7 +11,6 @@ vi.mock("../i18n", () => ({
       ({
         "newTask.autoRoute": "智能路由",
         "newTask.autoRouteHint": "hint",
-        "newTask.quickSkillMore": "更多",
       })[k] ?? k,
   }),
 }));
@@ -43,29 +42,28 @@ describe("AutoRouteToggle", () => {
   });
 });
 
-describe("QuickSkillBar 常驻 + 更多", () => {
+describe("QuickSkillBar 全量平铺", () => {
   const props = {
-    projectPath: "/p",
-    autoRoute: false,
-    onPickPrompt: vi.fn(),
+    onApplyTemplate: vi.fn(),
   };
   beforeEach(() => vi.clearAllMocks());
 
-  it("chip 栏只平铺常驻项，非常驻项收进「更多」下拉", () => {
+  // 不再分「常驻 / 更多」：全部 chip 一次平铺，窄窗口靠 flex-wrap 折行
+  it("全部技能都平铺可见，没有「更多」收纳入口", () => {
     render(<QuickSkillBar agent="claude" {...props} />);
-    // 常驻项直接可见
-    expect(screen.getByText("头脑风暴")).toBeTruthy();
-    expect(screen.getByText("代码评审")).toBeTruthy();
-    // 非常驻项默认不在文档里
-    expect(screen.queryByText("深度搜索")).toBeNull();
-    expect(screen.getByText("更多")).toBeTruthy();
+    for (const sk of QUICK_SKILLS) {
+      expect(screen.getByText(sk.label), sk.id).toBeTruthy();
+    }
+    expect(screen.queryByText("更多")).toBeNull();
   });
 
-  it("展开「更多」后可见非常驻项", () => {
-    render(<QuickSkillBar agent="claude" {...props} />);
-    fireEvent.click(screen.getByText("更多"));
-    expect(screen.getByText("深度搜索")).toBeTruthy();
-    expect(screen.getByText("画技术图")).toBeTruthy();
+  it("原先收在「更多」里的技能现在可直接点击填模板", () => {
+    const onApplyTemplate = vi.fn();
+    render(<QuickSkillBar agent="claude" {...props} onApplyTemplate={onApplyTemplate} />);
+    fireEvent.click(screen.getByText("深度搜索"));
+    const [head, body] = onApplyTemplate.mock.calls[0] as [string, string];
+    expect(head).toBe("/aib-deep-search");
+    expect(body).toContain("搜索主题：");
   });
 
   it("codex 不渲染 chip 栏（技能是 claude 侧能力）", () => {
@@ -73,29 +71,47 @@ describe("QuickSkillBar 常驻 + 更多", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("autoRoute 关闭时 chip 产出的提示词带自身 slashName", () => {
-    const onPickPrompt = vi.fn();
-    render(<QuickSkillBar agent="claude" {...props} onPickPrompt={onPickPrompt} />);
+  // 点 chip 不再弹二次框，直接把技能名 + 模板写进编辑区
+  it("chip 回传自身 slashName 与模板正文", () => {
+    const onApplyTemplate = vi.fn();
+    render(<QuickSkillBar agent="claude" {...props} onApplyTemplate={onApplyTemplate} />);
     fireEvent.click(screen.getByText("头脑风暴"));
-    fireEvent.change(screen.getByLabelText("想解决的问题/想法 *"), {
-      target: { value: "做个工具" },
-    });
-    fireEvent.click(screen.getByText("填入任务"));
-    const arg = onPickPrompt.mock.calls[0][0] as string;
-    expect(arg.trim().startsWith("/superpowers-brainstorming")).toBe(true);
+    const [slashName, body] = onApplyTemplate.mock.calls[0] as [string, string];
+    expect(slashName).toBe("/superpowers-brainstorming");
+    expect(body).toContain("想解决的问题/想法：");
   });
 
-  it("autoRoute 开启时 chip 让出头部，只产出正文", () => {
-    const onPickPrompt = vi.fn();
-    render(<QuickSkillBar agent="claude" {...props} autoRoute onPickPrompt={onPickPrompt} />);
-    fireEvent.click(screen.getByText("头脑风暴"));
-    fireEvent.change(screen.getByLabelText("想解决的问题/想法 *"), {
-      target: { value: "做个工具" },
-    });
-    fireEvent.click(screen.getByText("填入任务"));
-    const arg = onPickPrompt.mock.calls[0][0] as string;
-    expect(arg.trim().startsWith("/")).toBe(false);
-    expect(arg).toContain("做个工具");
+  // 回归：此前智能路由开启时 chip 让出 slash 头，于是输入区头部仍是 `/aib:go`,
+  // 用户看不出自己选了哪个技能。点 chip 是显式选择，必须给出真实技能名。
+  it("无论智能路由开关如何，chip 都给出真实技能名（不让位给 /aib:go）", () => {
+    const onApplyTemplate = vi.fn();
+    render(<QuickSkillBar agent="claude" {...props} onApplyTemplate={onApplyTemplate} />);
+    fireEvent.click(screen.getByText("写计划"));
+    const [slashName] = onApplyTemplate.mock.calls[0] as [string, string];
+    expect(slashName).toBe("/superpowers-writing-plans");
+    expect(slashName).not.toBe(AUTO_ROUTE_SLASH);
+  });
+
+  it("点 chip 不再出现二次确认弹窗（没有「填入任务」按钮）", () => {
+    render(<QuickSkillBar agent="claude" {...props} />);
+    fireEvent.click(screen.getByText("绘图"));
+    expect(screen.queryByText("填入任务")).toBeNull();
+  });
+
+  it("悬停 chip 弹出填法气泡，列出字段与候选值", () => {
+    render(<QuickSkillBar agent="claude" {...props} />);
+    fireEvent.mouseEnter(screen.getByText("绘图"));
+    expect(screen.getByText("/draw")).toBeTruthy();
+    expect(screen.getByText(/可选 写实 \/ 动漫/)).toBeTruthy();
+  });
+
+  it("移出 chip 后气泡收起", () => {
+    render(<QuickSkillBar agent="claude" {...props} />);
+    const chip = screen.getByText("绘图");
+    fireEvent.mouseEnter(chip);
+    expect(screen.queryByText("/draw")).toBeTruthy();
+    fireEvent.mouseLeave(chip);
+    expect(screen.queryByText("/draw")).toBeNull();
   });
 });
 

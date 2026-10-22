@@ -30,7 +30,8 @@ import { SkillSelector } from "./new-task/SkillSelector";
 import { SkillMentionPopover } from "./new-task/SkillMentionPopover";
 import { QuickSkillBar } from "./new-task/QuickSkillBar";
 import { AutoRouteToggle } from "./new-task/AutoRouteToggle";
-import { AUTO_ROUTE_SLASH, stripAutoRoutePrefix } from "../config/quickSkills";
+import { OptimizePromptButton } from "./new-task/OptimizePromptButton";
+import { AUTO_ROUTE_SLASH, splitSkillHead, stripAutoRoutePrefix } from "../config/quickSkills";
 import { TaskModelSelector } from "./new-task/TaskModelSelector";
 import { CLAUDE_DEFAULT_MODEL, CLAUDE_MODELS } from "../config/claudeModels";
 import { useI18n } from "../i18n";
@@ -762,13 +763,13 @@ export function NewTaskView({
       {/* Quick skill chips */}
       <QuickSkillBar
         agent={agent}
-        projectPath={project.path}
-        autoRoute={autoRoute}
-        onPickPrompt={(prompt) => {
-          editorHandle.insertText(prompt);
+        onApplyTemplate={(slashName, body) => {
+          // 点 chip 与手选技能同理：显式选择优先于自动路由，关掉开关让 badge 让位，
+          // 首行写入真正选中的技能名（否则输入区头部仍是 /aib:go，看不出选了什么）
+          setAutoRoute(false);
+          editorHandle.setPromptBody(slashName, body);
           setIsEmpty(false);
         }}
-        optimize={handleOptimize}
       />
 
       {/* Missing context file warning */}
@@ -1005,6 +1006,21 @@ export function NewTaskView({
             />
           </>
         )}
+        <OptimizePromptButton
+          disabled={isEmpty}
+          getBody={() => {
+            // 只把正文交给优化，slash 头（技能/路由）留在本地重新拼回去，
+            // 否则优化模型可能把命令行当正文改写掉
+            const body = splitSkillHead(stripAutoRoutePrefix(editorHandle.serialize())).body;
+            return body.trim() || null;
+          }}
+          optimize={handleOptimize}
+          onOptimized={(text) => {
+            const head = splitSkillHead(stripAutoRoutePrefix(editorHandle.serialize())).head;
+            editorHandle.setPromptBody(head, text);
+            editorHandle.syncAutoRoute(autoRoute, AUTO_ROUTE_SLASH);
+          }}
+        />
       </div>
     </div>
   );

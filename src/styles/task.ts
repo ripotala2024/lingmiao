@@ -512,201 +512,68 @@ export const task = {
     padding: "1px 5px",
     outline: "none",
   },
-  // ── ComboBox ──────────────────────────────────────────────
-  /** 外层容器：relative 定位，让箭头按钮叠加在输入框右侧 */
-  comboBoxWrap: {
-    position: "relative",
-    display: "flex",
-    alignItems: "center",
-    width: "100%",
-  },
-  /** 始终可编辑的文本输入框，留出右侧箭头按钮的空间 */
-  comboBoxInput: {
-    flex: 1,
-    minWidth: 0,
-    fontSize: 13,
-    color: "var(--text-primary)",
-    background: "var(--bg-input)",
-    border: "1px solid var(--border-medium)",
-    borderRadius: 6,
-    padding: "5px 28px 5px 8px",
-    outline: "none",
-    lineHeight: 1.4,
-  },
-  /** 叠加在输入框右侧的展开箭头按钮 */
-  comboBoxArrow: {
-    position: "absolute",
-    right: 4,
-    top: "50%",
-    transform: "translateY(-50%)",
-    width: 20,
-    height: 20,
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    background: "transparent",
-    border: "none",
-    padding: 0,
-    cursor: "pointer",
-    color: "var(--text-hint)",
-    flexShrink: 0,
-  },
-  /** 下拉候选列表容器，风格与 skillInstallProjectPopoverContent 一致 */
-  comboBoxList: {
-    zIndex: 2000,
-    width: "var(--radix-popover-trigger-width)",
-    minWidth: 160,
-    maxHeight: 200,
-    overflowY: "auto",
-    background: "var(--bg-card)",
-    border: "1px solid var(--border-medium)",
+  // ─── 快捷技能填法气泡 ─────────────────────────────────────────────────────────
+  /** 悬停 chip 时的说明气泡外壳 */
+  quickSkillHintPanel: {
+    width: 280,
+    padding: "10px 12px",
     borderRadius: 8,
-    boxShadow: "var(--shadow-md)",
-    padding: "4px 0",
-  },
-  /** 单条候选项，风格与 skillInstallProjectOption 一致 */
-  comboBoxOption: {
-    padding: "6px 10px",
-    fontSize: 13,
-    color: "var(--text-primary)",
-    cursor: "pointer",
-    borderRadius: 4,
-    margin: "0 4px",
-    userSelect: "none",
-  },
-  /** 无匹配时的提示文字 */
-  comboBoxEmpty: {
-    padding: "8px 10px",
-    fontSize: 12,
-    color: "var(--text-hint)",
-    textAlign: "center",
-  },
-
-  // ─── QuickSkillDialog ────────────────────────────────────────────────────────
-  /** 弹窗卡片容器，窄于 modalBox，适合参数表单 */
-  quickSkillDialogBox: {
-    width: "min(480px, calc(100vw - 48px))",
-    maxHeight: "calc(100vh - 80px)",
-    overflowY: "auto",
-    background: "var(--bg-card)",
     border: "1px solid var(--border-medium)",
-    borderRadius: 14,
+    background: "var(--bg-card)",
     boxShadow: "var(--shadow-popover)",
-    padding: "20px 24px 20px",
+    zIndex: 2000,
+  },
+  /** 气泡内容纵向排布 */
+  quickSkillHint: {
     display: "flex",
     flexDirection: "column" as const,
-    gap: 12,
+    gap: 5,
   },
-  /** 弹窗标题行 */
-  quickSkillDialogTitle: {
-    fontSize: 15,
+  /** 气泡标题：目标技能的 slash 名 */
+  quickSkillHintTitle: {
+    fontSize: 12,
     fontWeight: 600,
-    color: "var(--text-primary)",
-    marginBottom: 4,
+    color: "var(--primary-action-bg)",
+    fontFamily: "var(--font-mono)",
   },
-  /** 单字段包装行 */
-  quickSkillField: {
+  /** 一句话填法说明 */
+  quickSkillHintDesc: {
+    fontSize: 11.5,
+    color: "var(--text-hint)",
+    marginBottom: 2,
+  },
+  /** 单个字段说明行 */
+  quickSkillHintRow: {
     display: "flex",
     flexDirection: "column" as const,
-    gap: 4,
+    gap: 1,
   },
-  /** 字段标签 */
-  quickSkillLabel: {
-    fontSize: 12.5,
+  /** 字段名 */
+  quickSkillHintLabel: {
+    fontSize: 12,
     fontWeight: 500,
     color: "var(--text-secondary)",
   },
-  /** text 类型单行输入框 */
-  quickSkillInput: {
-    padding: "6px 9px",
-    fontSize: 13,
-    color: "var(--text-primary)",
-    background: "var(--bg-input)",
-    border: "1px solid var(--border-medium)",
-    borderRadius: 7,
-    outline: "none",
-    width: "100%",
-    boxSizing: "border-box" as const,
+  /** 必填星号 */
+  quickSkillHintRequired: {
+    color: "var(--danger)",
   },
-  /** textarea 类型多行输入框 */
-  quickSkillTextarea: {
-    padding: "6px 9px",
-    fontSize: 13,
-    color: "var(--text-primary)",
-    background: "var(--bg-input)",
-    border: "1px solid var(--border-medium)",
-    borderRadius: 7,
-    outline: "none",
-    width: "100%",
-    minHeight: 72,
-    resize: "vertical" as const,
-    boxSizing: "border-box" as const,
-    fontFamily: "inherit",
-  },
-  /** 预览区标题行（含「优化提示词」按钮） */
-  quickSkillPreviewHeader: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    fontSize: 12,
-    color: "var(--text-hint)",
-    marginTop: 4,
-  },
-  /** 最终提示词预览 pre 块 */
-  quickSkillPreview: {
-    fontSize: 12,
-    color: "var(--text-secondary)",
-    background: "var(--bg-input)",
-    border: "1px solid var(--border-dim)",
-    borderRadius: 7,
-    padding: "8px 10px",
-    whiteSpace: "pre-wrap" as const,
-    wordBreak: "break-word" as const,
-    maxHeight: 120,
-    overflowY: "auto",
-    margin: 0,
-  },
-  /** 「优化提示词」按钮 */
-  quickSkillOptimizeBtn: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 4,
-    padding: "3px 8px",
+  /** 字段的含义/候选值说明 */
+  quickSkillHintValue: {
     fontSize: 11.5,
-    color: "var(--text-hint)",
-    background: "transparent",
-    border: "1px solid var(--border-dim)",
-    borderRadius: 5,
-    cursor: "pointer",
+    color: "var(--text-muted)",
+    lineHeight: 1.45,
   },
-  /** 底部操作行 */
-  quickSkillActions: {
-    display: "flex",
-    justifyContent: "flex-end",
-    gap: 8,
-    marginTop: 4,
-  },
-  /** 「填入任务」主按钮 */
-  quickSkillSubmitBtn: {
-    padding: "7px 18px",
-    fontSize: 13,
-    fontWeight: 600,
-    color: "var(--primary-action-fg)",
-    background: "var(--primary-action-bg)",
-    border: "none",
-    borderRadius: 7,
-    cursor: "pointer",
-  },
+
   // ─── QuickSkillBar ────────────────────────────────────────────────────────
-  /** 横排 chip 容器：可横向滚动，不换行 */
+  /** chip 容器：全部平铺，窄窗口自动折行（标题居中，chip 也跟着居中对齐） */
   quickSkillBar: {
     display: "flex",
     flexDirection: "row" as const,
-    flexWrap: "nowrap" as const,
+    flexWrap: "wrap" as const,
+    justifyContent: "center",
     gap: 6,
-    overflowX: "auto" as const,
     padding: "0 20px 10px",
-    scrollbarWidth: "none" as const,
   },
   /** 单个快捷技能 chip 按钮 */
   quickSkillChip: {
@@ -724,32 +591,6 @@ export const task = {
     cursor: "pointer",
     whiteSpace: "nowrap" as const,
     transition: "background 0.12s ease, color 0.12s ease, border-color 0.12s ease",
-  },
-  /** 「更多」下拉面板：收纳非常驻 chip */
-  quickSkillMorePanel: {
-    minWidth: 176,
-    padding: 4,
-    borderRadius: 8,
-    border: "1px solid var(--border-medium)",
-    background: "var(--bg-card)",
-    boxShadow: "var(--shadow-popover)",
-    zIndex: 2000,
-  },
-  /** 「更多」下拉里的单条技能 */
-  quickSkillMoreItem: {
-    display: "flex",
-    alignItems: "center",
-    gap: 8,
-    width: "100%",
-    padding: "6px 8px",
-    borderRadius: 6,
-    border: "none",
-    background: "none",
-    color: "var(--text-primary)",
-    fontSize: 12.5,
-    textAlign: "left" as const,
-    cursor: "pointer",
-    whiteSpace: "nowrap" as const,
   },
 
   // ─── 智能路由开关（launchModeBar 内，SkillSelector 左侧）─────────────────────
@@ -780,6 +621,23 @@ export const task = {
     border: "1px solid var(--primary-action-bg)",
     background: "var(--bg-card)",
     color: "var(--primary-action-bg)",
+    fontSize: 12,
+    cursor: "pointer",
+    whiteSpace: "nowrap" as const,
+    transition: "background 0.12s ease, color 0.12s ease, border-color 0.12s ease",
+  },
+
+  /** 「优化提示词」按钮（launchModeBar 内，与技能选择器同排） */
+  optimizePromptBtn: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 6,
+    height: 28,
+    padding: "0 10px",
+    borderRadius: 6,
+    border: "1px solid var(--border-medium)",
+    background: "var(--bg-card)",
+    color: "var(--text-secondary)",
     fontSize: 12,
     cursor: "pointer",
     whiteSpace: "nowrap" as const,

@@ -305,6 +305,11 @@ export interface PromptEditorHandle {
   focus: () => void;
   insertSkill: (slashName: string) => void;
   insertText: (text: string) => void;
+  /**
+   * 整段改写输入区：可选的 slash 头独占首行，正文跟在空行之后。
+   * badge 不在这里重建——调用方随后自己 `syncAutoRoute` 对齐开关（唯一数据源）。
+   */
+  setPromptBody: (head: string, body: string) => void;
   /** 让输入区里的智能路由标识与开关状态对齐（开关是唯一数据源） */
   syncAutoRoute: (enabled: boolean, slashName: string) => void;
   /** 输入区是否已有用户手选的 slash 技能（badge 不算） */
@@ -362,6 +367,34 @@ export function usePromptEditor() {
       sel?.removeAllRanges();
       sel?.addRange(after);
       // 程序化插入不触发 input 事件，手动派发以驱动 isEmpty/捕获/提及更新
+      editor.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    },
+    setPromptBody: (head: string, body: string) => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      editor.innerHTML = "";
+      const frag = document.createDocumentFragment();
+      const lines = [...(head ? [head, ""] : []), ...body.split("\n")];
+      // 首个正文行的末尾——光标落这里，用户接着就能补内容
+      let caretTarget: Text | null = null;
+      lines.forEach((line, i) => {
+        if (i > 0) frag.appendChild(document.createElement("br"));
+        const node = document.createTextNode(line);
+        frag.appendChild(node);
+        if (!caretTarget && line && (!head || i > 1)) caretTarget = node;
+      });
+      editor.appendChild(frag);
+      editor.focus();
+      const sel = window.getSelection();
+      const range = document.createRange();
+      if (caretTarget) {
+        range.setStart(caretTarget, (caretTarget as Text).length);
+      } else {
+        range.selectNodeContents(editor);
+      }
+      range.collapse(caretTarget ? true : false);
+      sel?.removeAllRanges();
+      sel?.addRange(range);
       editor.dispatchEvent(new InputEvent("input", { bubbles: true }));
     },
     insertText: (text: string) => {

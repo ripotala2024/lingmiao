@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
   QUICK_SKILLS,
-  buildFullPrompt,
+  buildSkillTemplate,
+  splitSkillHead,
   withAutoRoutePrefix,
   stripAutoRoutePrefix,
   AUTO_ROUTE_SLASH,
@@ -22,49 +23,72 @@ describe("QUICK_SKILLS 配置", () => {
     }
   });
 
-  it("静态下拉字段（有 options）都配了推荐默认值", () => {
+  it("带候选值的字段都配了推荐默认值，且默认值在候选里", () => {
     for (const s of QUICK_SKILLS) {
       for (const f of s.fields) {
-        if (f.type === "combobox" && f.options && f.options.length > 0) {
-          expect(f.defaultValue, `${s.id}.${f.key} 缺少 defaultValue`).toBeTruthy();
-          // 默认值必须是候选之一
+        if (f.options && f.options.length > 0) {
+          expect(f.defaultValue, `${s.id}.${f.label} 缺少 defaultValue`).toBeTruthy();
           expect(f.options).toContain(f.defaultValue);
+        }
+      }
+    }
+  });
+
+  it("必填字段不预填默认值（预填会让人以为已填好直接发出去）", () => {
+    for (const s of QUICK_SKILLS) {
+      for (const f of s.fields) {
+        if (f.required && f.label !== "对比基础分支") {
+          expect(f.defaultValue, `${s.id}.${f.label}`).toBeUndefined();
         }
       }
     }
   });
 });
 
-describe("buildFullPrompt", () => {
+// 模板直接落进编辑区，用户就地补内容——不再经过二次表单
+describe("buildSkillTemplate", () => {
   const draw = QUICK_SKILLS.find((s) => s.id === "draw")!;
 
-  it("空字段跳过，仅拼非空", () => {
-    const body = draw.buildPrompt({ desc: "橘猫", style: "", ratio: "16:9" });
-    expect(body).toContain("橘猫");
-    expect(body).toContain("16:9");
-    expect(body).not.toContain("风格");
+  it("一行一个字段，标签在前冒号在后", () => {
+    const lines = buildSkillTemplate(draw).split("\n");
+    expect(lines).toHaveLength(draw.fields.length);
+    expect(lines[0]).toBe("画面描述：");
   });
 
-  it("正文非空时开头是 slashName", () => {
-    const full = buildFullPrompt(draw, { desc: "橘猫" });
-    expect(full.startsWith("/draw")).toBe(true);
-    expect(full).toContain("橘猫");
+  it("有默认值的字段预填上默认值，省掉一次输入", () => {
+    const tpl = buildSkillTemplate(draw);
+    expect(tpl).toContain("风格：写实");
+    expect(tpl).toContain("尺寸比例：1:1");
   });
 
-  it("正文为空时返回空串（不残留孤立 slashName）", () => {
-    expect(buildFullPrompt(draw, {})).toBe("");
+  it("每个技能的模板都非空且覆盖全部字段标签", () => {
+    for (const s of QUICK_SKILLS) {
+      const tpl = buildSkillTemplate(s);
+      expect(tpl.trim(), s.id).not.toBe("");
+      for (const f of s.fields) expect(tpl, `${s.id}.${f.label}`).toContain(f.label);
+    }
+  });
+});
+
+// 优化提示词只能改正文，slash 头要原样留住，否则命令会被模型改写掉
+describe("splitSkillHead", () => {
+  it("独占一行的 slash 头被拆出来", () => {
+    expect(splitSkillHead("/draw\n\n画面描述：橘猫")).toEqual({
+      head: "/draw",
+      body: "画面描述：橘猫",
+    });
   });
 
-  // 智能路由开启时 chip 必须让出 slash 头，否则 `/aib:go` 与 `/draw` 双头堆叠，
-  // 第二个只会被当纯文本，绕一层才回到同一目标技能。
-  it("autoRoute 开启时省略 slashName，只留正文", () => {
-    const full = buildFullPrompt(draw, { desc: "橘猫" }, { autoRoute: true });
-    expect(full.startsWith("/")).toBe(false);
-    expect(full).toContain("橘猫");
+  it("无 slash 头时 head 为空、body 保留全文", () => {
+    expect(splitSkillHead("画面描述：橘猫")).toEqual({ head: "", body: "画面描述：橘猫" });
   });
 
-  it("autoRoute 开启且正文为空时仍返回空串", () => {
-    expect(buildFullPrompt(draw, {}, { autoRoute: true })).toBe("");
+  it("首行是 `/draw 橘猫` 混排时整体算正文，不腰斩用户的一行提示词", () => {
+    expect(splitSkillHead("/draw 橘猫")).toEqual({ head: "", body: "/draw 橘猫" });
+  });
+
+  it("只有 slash 头没正文 → body 为空", () => {
+    expect(splitSkillHead("/gstack-review")).toEqual({ head: "/gstack-review", body: "" });
   });
 });
 
@@ -129,19 +153,18 @@ describe("withAutoRoutePrefix", () => {
   });
 });
 
-describe("chip 分组：常驻 + 更多", () => {
-  it("常驻 5 个，其余收进更多，且总数不变", () => {
-    const primary = QUICK_SKILLS.filter((s) => s.primary);
-    const overflow = QUICK_SKILLS.filter((s) => !s.primary);
-    expect(primary).toHaveLength(5);
-    expect(overflow.length).toBeGreaterThan(0);
-    expect(primary.length + overflow.length).toBe(QUICK_SKILLS.length);
+// chip 栏全量平铺（窄窗口靠 CSS flex-wrap 折行），配置侧不再有分组字段
+describe("chip 不再分组", () => {
+  it("配置里没有残留的 primary 分组字段", () => {
+    for (const s of QUICK_SKILLS) {
+      expect(s, s.id).not.toHaveProperty("primary");
+    }
   });
 
-  it("常驻项是高频五项", () => {
-    const ids = QUICK_SKILLS.filter((s) => s.primary).map((s) => s.id);
-    expect(new Set(ids)).toEqual(
-      new Set(["brainstorm", "writing-plans", "debugging", "draw", "review"]),
-    );
+  it("每个 chip 都有图标名与中文标签（平铺后全部直接可见，缺一个就会露出来）", () => {
+    for (const s of QUICK_SKILLS) {
+      expect(s.icon.trim(), s.id).not.toBe("");
+      expect(s.label.trim(), s.id).not.toBe("");
+    }
   });
 });
