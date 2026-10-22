@@ -51,7 +51,11 @@ export function withAutoRoutePrefix(text: string, enabled: boolean): string {
 export function stripAutoRoutePrefix(text: string): string {
   const trimmed = text.trimStart();
   if (!trimmed.startsWith(AUTO_ROUTE_SLASH)) return text.trim();
-  return trimmed.slice(AUTO_ROUTE_SLASH.length).trim();
+  // 必须是完整的一段：技能头同样以 `/aib:` 开头，裸 startsWith 会把未来的
+  // `/aib:go-deep` 腰斩成 `-deep`。后面只能跟空白或字符串结束。
+  const rest = trimmed.slice(AUTO_ROUTE_SLASH.length);
+  if (rest && !/^\s/.test(rest)) return text.trim();
+  return rest.trim();
 }
 
 /**
@@ -84,7 +88,7 @@ export const QUICK_SKILLS: QuickSkill[] = [
     id: "brainstorm",
     label: "头脑风暴",
     icon: "Lightbulb",
-    slashName: "/superpowers-brainstorming",
+    slashName: "/aib:superpowers-brainstorming",
     fields: [
       { label: "想解决的问题/想法", required: true, hint: "一句话说清想做什么" },
       { label: "约束条件", hint: "时间、技术栈、不能动的部分" },
@@ -95,7 +99,7 @@ export const QUICK_SKILLS: QuickSkill[] = [
     id: "writing-plans",
     label: "写计划",
     icon: "ListChecks",
-    slashName: "/superpowers-writing-plans",
+    slashName: "/aib:superpowers-writing-plans",
     fields: [
       { label: "目标", required: true, hint: "这次要达成什么" },
       { label: "涉及模块/文件", hint: "可用 @ 引用具体文件" },
@@ -105,7 +109,7 @@ export const QUICK_SKILLS: QuickSkill[] = [
     id: "debugging",
     label: "系统调试",
     icon: "Bug",
-    slashName: "/superpowers-systematic-debugging",
+    slashName: "/aib:superpowers-systematic-debugging",
     fields: [
       { label: "错误现象", required: true, hint: "报错信息原文最好" },
       { label: "复现步骤", hint: "从哪一步开始能稳定复现" },
@@ -116,7 +120,7 @@ export const QUICK_SKILLS: QuickSkill[] = [
     id: "tdd",
     label: "TDD 开发",
     icon: "FlaskConical",
-    slashName: "/superpowers-test-driven-development",
+    slashName: "/aib:superpowers-test-driven-development",
     fields: [
       { label: "要实现的功能", required: true },
       { label: "验收标准", hint: "测试要覆盖的边界条件" },
@@ -126,7 +130,7 @@ export const QUICK_SKILLS: QuickSkill[] = [
     id: "draw",
     label: "绘图",
     icon: "Image",
-    slashName: "/draw",
+    slashName: "/aib:draw",
     fields: [
       { label: "画面描述", required: true, hint: "主体 + 场景 + 氛围" },
       {
@@ -146,7 +150,7 @@ export const QUICK_SKILLS: QuickSkill[] = [
     id: "diagram",
     label: "画技术图",
     icon: "Network",
-    slashName: "/aib-diagram-design",
+    slashName: "/aib:aib-diagram-design",
     fields: [
       { label: "要表达的内容", required: true },
       {
@@ -160,7 +164,7 @@ export const QUICK_SKILLS: QuickSkill[] = [
     id: "deep-search",
     label: "深度搜索",
     icon: "Search",
-    slashName: "/aib-deep-search",
+    slashName: "/aib:aib-deep-search",
     fields: [
       { label: "搜索主题", required: true },
       { label: "深度", defaultValue: "标准", options: ["快速", "标准", "深度递归"] },
@@ -170,7 +174,7 @@ export const QUICK_SKILLS: QuickSkill[] = [
     id: "review",
     label: "代码评审",
     icon: "ScanSearch",
-    slashName: "/gstack-review",
+    slashName: "/aib:gstack-review",
     fields: [
       { label: "对比基础分支", required: true, defaultValue: "main", hint: "本地分支名" },
       { label: "关注点", hint: "想重点看的风险，如并发、权限" },

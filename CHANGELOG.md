@@ -1,5 +1,7 @@
 # Changelog
 
+- fix(new-task): 快捷技能标签的 slash 名补上 `aib:` 插件前缀（`/aib:superpowers-brainstorming`）。此前缺前缀的 `/superpowers-brainstorming` 匹配不到任何技能，点了没反应——slash 命令实际格式是 `/{plugin}:{name}`，与 `AUTO_ROUTE_SLASH`（`/aib:go`）同源。顺带收紧 `stripAutoRoutePrefix` 的边界判定：技能头与路由头同以 `/aib:` 开头，裸 `startsWith` 会把将来的 `/aib:go-deep` 腰斩成 `-deep`。
+
 - feat(agent): 新建任务可按**单个任务**指定模型、思考深度与 1M 上下文，全部以 CLI 参数传入（`--model` / `--effort`），不写 `~/.claude/settings.json`，与设置面板里那套「三档模型 + 1M 开关」的全局默认互不干扰（命令行优先级更高）。候选模型为**代码内固定表**（`src/config/claudeModels.ts`，15 条：Claude opus/sonnet/haiku 四档 + grok / gpt / deepseek / glm 各线路），不走网关 `/v1/models`——该端点是 OpenAI 兼容接口，既不含 Claude 模型也漏掉 deepseek / glm。**默认即 `claude-opus-5-5`**，取消「智能体默认」这一档，未选等于显式传 opus-5-5。1M 按 Claude 的 `<model>[1m]` 后缀约定编码（非独立 flag），除 haiku 两档外全部支持；因此不新增 Task 字段、随 `task.model` 一起持久化，resume / fork 自动沿用，切到 haiku 时自动去掉后缀。Codex 的任务模型配置（手填 + 本地 RPC 一次性初始化）保持不变。
 
 - feat(new-task): 快捷技能标签改为「点一下直接填」——不再弹二次参数框，点击后技能头与字段模板直接写入下方编辑区，光标落在首个待填字段，用户就地改。悬停标签弹出填法气泡（逐字段说明含义、必填标记、候选值），用不上的行直接删。原弹窗里的「优化提示词」独立成编辑区下方按钮，只改正文、保住 slash 头不被模型改写。移除 `QuickSkillDialog` 与仅供它使用的 `ComboBox`。

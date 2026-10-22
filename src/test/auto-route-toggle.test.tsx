@@ -62,7 +62,7 @@ describe("QuickSkillBar 全量平铺", () => {
     render(<QuickSkillBar agent="claude" {...props} onApplyTemplate={onApplyTemplate} />);
     fireEvent.click(screen.getByText("深度搜索"));
     const [head, body] = onApplyTemplate.mock.calls[0] as [string, string];
-    expect(head).toBe("/aib-deep-search");
+    expect(head).toBe("/aib:aib-deep-search");
     expect(body).toContain("搜索主题：");
   });
 
@@ -77,7 +77,7 @@ describe("QuickSkillBar 全量平铺", () => {
     render(<QuickSkillBar agent="claude" {...props} onApplyTemplate={onApplyTemplate} />);
     fireEvent.click(screen.getByText("头脑风暴"));
     const [slashName, body] = onApplyTemplate.mock.calls[0] as [string, string];
-    expect(slashName).toBe("/superpowers-brainstorming");
+    expect(slashName).toBe("/aib:superpowers-brainstorming");
     expect(body).toContain("想解决的问题/想法：");
   });
 
@@ -88,7 +88,7 @@ describe("QuickSkillBar 全量平铺", () => {
     render(<QuickSkillBar agent="claude" {...props} onApplyTemplate={onApplyTemplate} />);
     fireEvent.click(screen.getByText("写计划"));
     const [slashName] = onApplyTemplate.mock.calls[0] as [string, string];
-    expect(slashName).toBe("/superpowers-writing-plans");
+    expect(slashName).toBe("/aib:superpowers-writing-plans");
     expect(slashName).not.toBe(AUTO_ROUTE_SLASH);
   });
 
@@ -101,7 +101,7 @@ describe("QuickSkillBar 全量平铺", () => {
   it("悬停 chip 弹出填法气泡，列出字段与候选值", () => {
     render(<QuickSkillBar agent="claude" {...props} />);
     fireEvent.mouseEnter(screen.getByText("绘图"));
-    expect(screen.getByText("/draw")).toBeTruthy();
+    expect(screen.getByText("/aib:draw")).toBeTruthy();
     expect(screen.getByText(/可选 写实 \/ 动漫/)).toBeTruthy();
   });
 
@@ -109,9 +109,9 @@ describe("QuickSkillBar 全量平铺", () => {
     render(<QuickSkillBar agent="claude" {...props} />);
     const chip = screen.getByText("绘图");
     fireEvent.mouseEnter(chip);
-    expect(screen.queryByText("/draw")).toBeTruthy();
+    expect(screen.queryByText("/aib:draw")).toBeTruthy();
     fireEvent.mouseLeave(chip);
-    expect(screen.queryByText("/draw")).toBeNull();
+    expect(screen.queryByText("/aib:draw")).toBeNull();
   });
 });
 
@@ -123,10 +123,12 @@ describe("智能路由 slash 名与 aib 插件实际形态一致", () => {
 
   // go 的意图路由表覆盖了这些目标技能，chip 的 slashName 必须仍是合法 slash 命令，
   // 这样关闭智能路由时仍可直接命中
-  it("每个 chip 的 slashName 都是合法 slash 命令", () => {
+  //
+  // 回归：此前只校验「以 / 开头、不含空格」，漏掉了 `aib:` 插件前缀——
+  // `/superpowers-brainstorming` 过了测试却匹配不到任何技能，点了没反应。
+  it("每个 chip 的 slashName 都带 aib: 插件前缀", () => {
     for (const sk of QUICK_SKILLS) {
-      expect(sk.slashName.startsWith("/"), `${sk.id}`).toBe(true);
-      expect(sk.slashName.includes(" "), `${sk.id}`).toBe(false);
+      expect(sk.slashName, `${sk.id}`).toMatch(/^\/aib:[a-z0-9-]+$/);
     }
   });
 });

@@ -110,9 +110,15 @@ describe("stripAutoRoutePrefix", () => {
   });
 
   it("正文里另有 slash 命令时不误剥", () => {
-    expect(stripAutoRoutePrefix("/superpowers-brainstorming\n\n想法")).toBe(
-      "/superpowers-brainstorming\n\n想法",
+    expect(stripAutoRoutePrefix("/aib:superpowers-brainstorming\n\n想法")).toBe(
+      "/aib:superpowers-brainstorming\n\n想法",
     );
+  });
+
+  // 技能头与路由头同以 `/aib:` 开头，裸 startsWith 会把 `/aib:go-deep` 腰斩成 `-deep`
+  it("只认完整的 /aib:go 一段，同前缀的技能名不被腰斩", () => {
+    expect(stripAutoRoutePrefix("/aib:go-deep\n\n正文")).toBe("/aib:go-deep\n\n正文");
+    expect(stripAutoRoutePrefix("/aib:gostack\n\n正文")).toBe("/aib:gostack\n\n正文");
   });
 
   it("只剥开头一个，正文中间出现同名字符串不动", () => {
