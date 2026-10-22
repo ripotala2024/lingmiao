@@ -100,6 +100,10 @@ pub struct AgentModelOption {
         skip_serializing_if = "Option::is_none"
     )]
     pub default_reasoning_effort: Option<String>,
+    /// 该模型是否支持 1M 上下文（Claude 把 1M 编码成 `<model>[1m]` 后缀，
+    /// 不是独立 flag）。只影响任务级选择器是否渲染 1M 开关。
+    #[serde(rename = "supports1m", default)]
+    pub supports_1m: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
@@ -547,6 +551,7 @@ fn normalize_model_options(models: Vec<AgentModelOption>) -> Result<Vec<AgentMod
             label,
             reasoning_efforts,
             default_reasoning_effort,
+            supports_1m: option.supports_1m,
         });
     }
     Ok(normalized)
@@ -852,6 +857,7 @@ fn parse_codex_model_option(value: &Value) -> Option<AgentModelOption> {
         label,
         reasoning_efforts,
         default_reasoning_effort,
+        supports_1m: false,
     })
 }
 
@@ -1452,6 +1458,7 @@ mod model_catalog_tests {
             label: Some("  Production  ".to_string()),
             reasoning_efforts: vec!["low".to_string(), "high".to_string()],
             default_reasoning_effort: None,
+            supports_1m: false,
         }])
         .expect("provider model should be accepted");
 
@@ -1469,6 +1476,7 @@ mod model_catalog_tests {
             label: None,
             reasoning_efforts: vec![],
             default_reasoning_effort: None,
+            supports_1m: false,
         };
         assert!(normalize_model_options(vec![duplicate.clone(), duplicate]).is_err());
         assert!(normalize_model_options(vec![AgentModelOption {
@@ -1476,7 +1484,33 @@ mod model_catalog_tests {
             label: None,
             reasoning_efforts: vec![],
             default_reasoning_effort: None,
+            supports_1m: false,
         }])
         .is_err());
+    }
+
+    #[test]
+    fn preserves_the_1m_capability_flag_through_normalization() {
+        // supports_1m 决定任务选择器是否渲染 1M 开关，normalize 不能把它吃掉
+        let normalized = normalize_model_options(vec![
+            AgentModelOption {
+                model: "opus".to_string(),
+                label: Some("Opus".to_string()),
+                reasoning_efforts: vec!["max".to_string()],
+                default_reasoning_effort: None,
+                supports_1m: true,
+            },
+            AgentModelOption {
+                model: "haiku".to_string(),
+                label: None,
+                reasoning_efforts: vec![],
+                default_reasoning_effort: None,
+                supports_1m: false,
+            },
+        ])
+        .expect("models should normalize");
+
+        assert!(normalized[0].supports_1m);
+        assert!(!normalized[1].supports_1m);
     }
 }

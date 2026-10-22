@@ -381,6 +381,16 @@ export const panels = {
     flexShrink: 0,
     color: "var(--text-muted)",
   },
+  taskModelCompact1m: {
+    flexShrink: 0,
+    padding: "0 5px",
+    borderRadius: 4,
+    background: "var(--bg-hover)",
+    color: "var(--text-muted)",
+    fontSize: 11,
+    fontWeight: 600,
+    letterSpacing: 0.2,
+  },
   taskModelCompactChevron: {
     flexShrink: 0,
     color: "var(--text-hint)",

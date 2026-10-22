@@ -32,6 +32,7 @@ import { QuickSkillBar } from "./new-task/QuickSkillBar";
 import { AutoRouteToggle } from "./new-task/AutoRouteToggle";
 import { AUTO_ROUTE_SLASH, stripAutoRoutePrefix } from "../config/quickSkills";
 import { TaskModelSelector } from "./new-task/TaskModelSelector";
+import { CLAUDE_DEFAULT_MODEL, CLAUDE_MODELS } from "../config/claudeModels";
 import { useI18n } from "../i18n";
 import { findProjectByName } from "../projectName";
 import { APP_PLATFORM } from "../platform";
@@ -57,6 +58,12 @@ interface ImagePreviewData {
   mimeType: string;
   byteLength: number;
 }
+
+/**
+ * Claude 的候选模型是固定表（见 config/claudeModels.ts 里写死的原因），
+ * 不走 AppSettings 的 catalog，所以这里包成一个常量对象复用。
+ */
+const CLAUDE_MODEL_CATALOG = { models: CLAUDE_MODELS, initialized: true };
 
 function imageMimeFromName(name: string): string | null {
   const ext = name.split(".").pop()?.toLowerCase();
@@ -169,7 +176,12 @@ export function NewTaskView({
 
   const [agent, setAgent] = useState<AgentType>(initialDraft?.agent ?? "claude");
   const [permMode, setPermMode] = useState<PermissionMode>(initialDraft?.permMode ?? "full_access");
-  const [model, setModel] = useState<string | undefined>(initialDraft?.model);
+  // claude 没有「智能体默认」档：初始即显式选中 opus-5-5，随任务以 --model 传入
+  const [model, setModel] = useState<string | undefined>(
+    initialDraft?.model ?? ((initialDraft?.agent ?? "claude") === "claude"
+      ? CLAUDE_DEFAULT_MODEL
+      : undefined),
+  );
   const [reasoningEffort, setReasoningEffort] = useState<string | undefined>(
     initialDraft?.reasoningEffort,
   );
@@ -935,19 +947,19 @@ export function NewTaskView({
           modelSelector={
             <TaskModelSelector
               catalog={
-                agent === "claude"
-                  ? appSettings.claude_model_catalog
-                  : appSettings.codex_model_catalog
+                agent === "claude" ? CLAUDE_MODEL_CATALOG : appSettings.codex_model_catalog
               }
               model={model}
               reasoningEffort={reasoningEffort}
+              defaultModel={agent === "claude" ? CLAUDE_DEFAULT_MODEL : undefined}
               onSetModel={setModel}
               onSetReasoningEffort={setReasoningEffort}
             />
           }
           onSetAgent={(nextAgent) => {
             if (nextAgent !== agent) {
-              setModel(undefined);
+              // 换 agent 后旧模型 ID 不再适用；claude 回落到固定默认而非「无」
+              setModel(nextAgent === "claude" ? CLAUDE_DEFAULT_MODEL : undefined);
               setReasoningEffort(undefined);
             }
             setAgent(nextAgent);

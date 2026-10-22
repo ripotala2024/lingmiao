@@ -46,6 +46,11 @@ export interface AgentModelOption {
   label?: string;
   reasoningEfforts: string[];
   defaultReasoningEffort?: string;
+  /**
+   * 该模型是否支持 1M 上下文。Claude 把 1M 编码成 `<model>[1m]` 后缀而非独立
+   * flag，所以这里只决定任务级选择器是否渲染 1M 开关。
+   */
+  supports1m?: boolean;
 }
 
 export interface AgentModelCatalog {

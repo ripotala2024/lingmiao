@@ -1,5 +1,7 @@
 # Changelog
 
+- feat(agent): 新建任务可按**单个任务**指定模型、思考深度与 1M 上下文，全部以 CLI 参数传入（`--model` / `--effort`），不写 `~/.claude/settings.json`，与设置面板里那套「三档模型 + 1M 开关」的全局默认互不干扰（命令行优先级更高）。候选模型为**代码内固定表**（`src/config/claudeModels.ts`，15 条：Claude opus/sonnet/haiku 四档 + grok / gpt / deepseek / glm 各线路），不走网关 `/v1/models`——该端点是 OpenAI 兼容接口，既不含 Claude 模型也漏掉 deepseek / glm。**默认即 `claude-opus-5-5`**，取消「智能体默认」这一档，未选等于显式传 opus-5-5。1M 按 Claude 的 `<model>[1m]` 后缀约定编码（非独立 flag），除 haiku 两档外全部支持；因此不新增 Task 字段、随 `task.model` 一起持久化，resume / fork 自动沿用，切到 haiku 时自动去掉后缀。Codex 的任务模型配置（手填 + 本地 RPC 一次性初始化）保持不变。
+
 - chore(agent): 暂时隐藏 Happy agent 的全部用户入口（新任务 agent 选择器、设置对话框 Happy 面板、右栏 Happy 会话面板），一键初始化不再预装 happy-coder。代码、后端命令、i18n 文案与测试全部保留；存量 happy 任务的恢复、会话回放、「在浏览器中打开会话」照旧可用。开关为 `src/featureFlags.ts` 的 `HAPPY_ENABLED`，改回 `true` 并放回 `lingmiao_init.rs::NPM_PACKAGES` 的 `"happy"` 即完整恢复。
 
 - feat(happy): 删除任务时同步**永久删除**对应 happy 服务端会话（`DELETE /v1/sessions/{cuid}`），web/app 同步消失、不可逆。新增 `happy_delete_session` command（对 404 幂等视为成功——会话已不存在即达成目的；仅 401 及其它非 2xx 算失败）；`deleteTasks` 对 `agent==="happy"` 且有 `happySessionId` 的任务发起删除。删除失败仅告警不阻断本地任务删除（会话可能已在别处删除）。与 archive（软隐藏、可 resume 解归档）区分：delete 后无法恢复。

@@ -396,7 +396,8 @@ export function AgentConfigPanel({
         {!editing && (
           <>
             <AgentPathSection agentKey={agentKey} />
-            <AgentModelCatalogSection agentKey={agentKey} />
+            {/* Claude 的任务模型是固定表（见 config/claudeModels.ts），无需配置 */}
+            {agentKey !== "claude" && <AgentModelCatalogSection agentKey={agentKey} />}
 
             <div style={s.agentConfigDivider} />
 

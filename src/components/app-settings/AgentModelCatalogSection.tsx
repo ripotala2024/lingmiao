@@ -26,6 +26,7 @@ function serializeModels(models: AgentModelOption[]): string {
       label: model.label?.trim() || undefined,
       reasoningEfforts: model.reasoningEfforts.map((effort) => effort.trim()).filter(Boolean),
       defaultReasoningEffort: model.defaultReasoningEffort,
+      supports1m: model.supports1m ?? false,
     })),
   );
 }
