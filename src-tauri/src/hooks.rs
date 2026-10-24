@@ -10,6 +10,23 @@
 //!   按字符串切片完整保留。
 //! - hook 脚本依靠 NEZHA_TASK_ID + NEZHA_EVENT_DIR 环境变量守卫;用户手动跑
 //!   agent 时 hook 立即 exit 0,无任何副作用。
+//!
+//! ## 为什么这里还有 nezha 字样(2026-10 命名清理的保留清单)
+//!
+//! 项目已改名「灵妙」,但以下四类标识符的**值**刻意保留旧名——它们已经写进了
+//! 用户机器上的文件,改值等于和存量安装失联。设计依据见
+//! `docs/superpowers/specs/2026-10-24-nezha-rename-cleanup-design.md` §3.1 / §4.2,
+//! 护栏见 `src/test/legacy-name-residue.test.ts`。
+//!
+//! | 保留项 | 位置 | 改了会怎样 |
+//! |---|---|---|
+//! | `NEZHA_TASK_ID` / `NEZHA_EVENT_DIR` / `NEZHA_AGENT` | `lingmiao-hook.mjs`、`pty.rs` | 存量 hook 收不到 task id,任务状态回传断链 |
+//! | `_nezha_managed` (`NEZHA_MARKER_FIELD`) | 本文件常量区 | 认不出旧版注入用户 settings.json 的条目,无法清理 |
+//! | `# >>> nezha-managed-begin` / `-end` (`CODEX_BEGIN` / `CODEX_END`) | 本文件常量区 | 用户 `~/.codex/config.toml` 里的旧块永远留着,新块追加在后面 |
+//! | `identifier = "com.hanshutx.nezha"` | `tauri.conf.json` | 应用数据目录、通知权限、keychain 条目全部换位置,等于用户数据丢失 |
+//!
+//! 另有两类不在本文件:`config.rs` / `storage.rs` 的 legacy 迁移路径(删了老用户
+//! 读不到配置与项目列表)、`notification.rs` 的 `nezha.hanshutx.com`(真实外部端点)。
 
 use std::fs;
 use std::path::{Path, PathBuf};
