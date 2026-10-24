@@ -1,7 +1,7 @@
 //! Hooks 注入与卸载。
 //!
 //! 设计:
-//! - 共享 mjs 脚本 `~/.nezha/hooks/nezha-hook.mjs`
+//! - 共享 mjs 脚本 `~/.lingmiao/hooks/nezha-hook.mjs`
 //! - Claude:解析 `~/.claude/settings.json`,在每个 event 的数组里追加一个
 //!   带 `_nezha_managed: "1"` 字段的对象。Claude 对未知字段 ignore,我们靠
 //!   这个 marker 实现幂等升级与精确卸载。
@@ -76,8 +76,12 @@ fn home_dir() -> Result<PathBuf, String> {
     crate::platform::home_dir().ok_or_else(|| "Cannot find home directory".to_string())
 }
 
+/// 2026-06 改名漏改过这两个目录:hooks 落 `~/.nezha/hooks`、settings 落
+/// `~/.lingmiao/settings.json`,两者分居。现统一复用 `storage::lingmiao_dir()`。
+/// 旧目录**不删**——老用户的 `~/.codex/config.toml` 里 marker 块可能仍指向
+/// `~/.nezha/hooks` 下的脚本,而 node 缺失时 `ensure_installed` 早退不会重写该块。
 pub fn hooks_dir() -> Result<PathBuf, String> {
-    Ok(home_dir()?.join(".nezha").join("hooks"))
+    Ok(crate::storage::lingmiao_dir()?.join("hooks"))
 }
 
 pub fn script_path() -> Result<PathBuf, String> {
@@ -85,7 +89,7 @@ pub fn script_path() -> Result<PathBuf, String> {
 }
 
 pub fn events_root() -> Result<PathBuf, String> {
-    Ok(home_dir()?.join(".nezha").join("events"))
+    Ok(crate::storage::lingmiao_dir()?.join("events"))
 }
 
 pub fn events_dir_for(task_id: &str) -> Result<PathBuf, String> {
@@ -134,7 +138,7 @@ pub fn write_hook_script() -> Result<PathBuf, String> {
 
 // ── Claude (命令行 --settings) ───────────────────────────────────────────────
 
-/// Nezha 自有的 Claude hooks 配置文件路径(~/.nezha/hooks/claude-settings.json)。
+/// Nezha 自有的 Claude hooks 配置文件路径(~/.lingmiao/hooks/claude-settings.json)。
 /// Claude 任务启动时通过 `--settings <此路径>` 传入,完全不修改用户的
 /// ~/.claude/settings.json。配置是静态的(node + 脚本路径),写一次复用。
 pub fn nezha_claude_settings_path() -> Result<PathBuf, String> {
@@ -681,6 +685,31 @@ pub async fn uninstall_hooks() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── 路径归位(2026-10 命名清理)──────────────────────────────────────────
+
+    #[test]
+    fn hooks_and_events_dirs_live_under_lingmiao() {
+        let hooks = hooks_dir().unwrap();
+        assert!(hooks.ends_with("hooks"));
+        assert!(hooks.parent().unwrap().ends_with(".lingmiao"));
+        let events = events_root().unwrap();
+        assert!(events.ends_with("events"));
+        assert!(events.parent().unwrap().ends_with(".lingmiao"));
+    }
+
+    #[test]
+    fn hook_paths_never_reference_legacy_dir() {
+        // 旧目录不可被新代码触碰(既不读也不删):老用户的 ~/.codex/config.toml 可能
+        // 仍指向 ~/.nezha/hooks 下的脚本,node 缺失时 ensure_installed 早退不重写。
+        for p in [
+            hooks_dir().unwrap(),
+            script_path().unwrap(),
+            events_root().unwrap(),
+        ] {
+            assert!(!p.to_string_lossy().contains(".nezha"));
+        }
+    }
 
     // ── Claude settings 构造(命令行 --settings 模式)────────────────────────
 

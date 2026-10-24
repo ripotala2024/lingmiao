@@ -251,7 +251,7 @@ pub fn run() {
 
     // Windows: 单实例守卫必须作为第一个插件注册。关闭到托盘后进程仍常驻,用户从开始
     // 菜单/桌面图标再次打开会启动第二个完整后端实例——两套 fs_watcher/event_watcher/
-    // hook watcher 对同一批 ~/.nezha 文件并发运行,导致通知重复、tasks.json 被
+    // hook watcher 对同一批 ~/.lingmiao 文件并发运行,导致通知重复、tasks.json 被
     // last-writer-wins 写坏。第二个实例通过此回调把已有窗口唤回并聚焦后自动退出。
     // macOS 由 LaunchServices 天然单实例,无需此守卫。
     #[cfg(target_os = "windows")]
