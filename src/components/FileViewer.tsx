@@ -21,6 +21,7 @@ import { githubDark, githubLight } from "@uiw/codemirror-theme-github";
 import { solarizedLight } from "@uiw/codemirror-theme-solarized";
 import { ImagePreviewPane } from "./file-viewer/ImagePreviewPane";
 import { MarkdownPreviewContent } from "./file-viewer/MarkdownPreviewContent";
+import { dirNameOf, resolveMarkdownAssetUrls } from "./file-viewer/markdownAssets";
 import { useLanguageExtension } from "./file-viewer/languageExtensions";
 import type { OpenFileTab } from "../hooks/useProjectPanels";
 import type { ThemeVariant } from "../types";
@@ -36,7 +37,10 @@ type TocEntry = { depth: number; text: string; id: string };
 
 // Render markdown to sanitized HTML and extract a table of contents in a single
 // pass, so heading ids in the HTML and the TOC anchors are guaranteed to match.
-function renderMarkdownWithToc(content: string): { html: string; toc: TocEntry[] } {
+function renderMarkdownWithToc(
+  content: string,
+  markdownDir: string,
+): { html: string; toc: TocEntry[] } {
   const used = new Set<string>();
   const toc: TocEntry[] = [];
   const instance = new Marked({
@@ -61,7 +65,10 @@ function renderMarkdownWithToc(content: string): { html: string; toc: TocEntry[]
     },
   });
   const html = instance.parse(content, { async: false }) as string;
-  return { html: DOMPurify.sanitize(html), toc };
+  // Sanitize first, rewrite asset URLs after: DOMPurify's default URI allowlist has
+  // no `asset:` scheme and would strip the sources we just resolved.
+  const safe = DOMPurify.sanitize(html);
+  return { html: resolveMarkdownAssetUrls(safe, markdownDir, toAssetPreviewUrl), toc };
 }
 
 function isPreviewableImageFile(fileName: string): boolean {
@@ -248,8 +255,11 @@ function FilePreviewPane({
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
   const showMarkdownPreview = isMarkdown && previewMode && content !== null;
   const { html: markdownHtml, toc } = useMemo(
-    () => (isMarkdown && content !== null ? renderMarkdownWithToc(content) : { html: "", toc: [] }),
-    [isMarkdown, content],
+    () =>
+      isMarkdown && content !== null
+        ? renderMarkdownWithToc(content, dirNameOf(filePath))
+        : { html: "", toc: [] },
+    [isMarkdown, content, filePath],
   );
 
   const jumpToHeading = (id: string) => {

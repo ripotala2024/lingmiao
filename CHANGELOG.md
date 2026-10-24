@@ -1,5 +1,7 @@
 # Changelog
 
+- fix(markdown): 修复 markdown 预览里图片一律空白（只剩 alt 文字与边框）的问题。**根因有两层**：① 预览 HTML 直接 `dangerouslySetInnerHTML` 进主文档，`<img src="docs/images/logo.png">` 这种相对路径会按 webview origin（dev 下 `http://localhost:1420`、打包后 `tauri://localhost`）解析，自然 404——HTML 预览走 iframe + `toAssetPreviewUrl` 所以一直是好的，markdown 这条路缺了同样的转换；② `tauri.conf.json` 的 CSP `img-src 'self' data: blob:` 既不含 `asset:` 也不含 `https:`，即使改对了 URL 也会被拦，远程 badge 图（shields.io / Product Hunt）同样被这条挡住。现新增 `file-viewer/markdownAssets.ts`，在 DOMPurify 之后把本地 `<img>` 按「markdown 文件所在目录」解析成绝对路径再转 `asset://`（顺序不能反——DOMPurify 默认 URI 允许表没有 `asset:` 协议，先转会被整条剥掉），并把 `img-src` 放开到 `asset: http://asset.localhost https:`。相对路径支持 `./` / `../` 折叠、`%20` 单次解码、查询串与 fragment 剥离；绝对路径按**文件系统路径**而非 GitHub 式仓库根相对解析（本地预览没有仓库根概念）；remote / `data:` / 协议相对 / 锚点引用原样放过；一并清掉相对 `srcset`，否则它会盖掉刚修好的 `src`。
+
 - fix(hooks): 修复 hook 目录与应用数据目录**分居**的问题。2026-06 改名漏改了 `hooks_dir()` / `events_root()`：hooks 与自有 claude-settings 落在 `~/.nezha/hooks`，而 `app_settings` 等模块走 `~/.lingmiao`。实测用户机器上 `~/.lingmiao/hooks` 里是 6 月的陈旧副本，真正生效的是旧目录。现统一复用 `storage::lingmiao_dir()`。两个目录里的文件都是瞬态的（脚本与 settings 每次启动 `atomic_write` 覆写、events 根目录启动时清空重建），故无需迁移；**旧目录保留不删**——老用户的 `~/.codex/config.toml` 里 marker 块可能仍指向旧路径，而 node 缺失时 `ensure_installed` 早退不会重写该块，此时删旧目录会让 hook 彻底失效且无任何报错。
 
 - fix(terminal): 修复在设置里改「插入换行组合键」后，运行中的终端不生效、必须重启应用的问题。`TerminalView` 用裸字面量 `"nezha:app-settings-changed"` 注册监听，而所有 dispatch 侧发的是常量 `APP_SETTINGS_CHANGED_EVENT`（`"lingmiao:app-settings-changed"`），事件名不匹配。现统一走常量导入。
