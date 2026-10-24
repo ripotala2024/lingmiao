@@ -18,13 +18,13 @@ describe("Markdown preview links", () => {
   it("opens HTTP links with the system default browser", () => {
     render(
       <MarkdownPreviewContent
-        html={'<p><a href="https://example.com/docs?q=nezha"><strong>Docs</strong></a></p>'}
+        html={'<p><a href="https://example.com/docs?q=lingmiao"><strong>Docs</strong></a></p>'}
         onJump={vi.fn()}
       />,
     );
 
     expect(fireEvent.click(screen.getByRole("link", { name: "Docs" }))).toBe(false);
-    expect(openUrl).toHaveBeenCalledWith("https://example.com/docs?q=nezha");
+    expect(openUrl).toHaveBeenCalledWith("https://example.com/docs?q=lingmiao");
   });
 
   it("keeps heading links inside the Markdown preview", () => {

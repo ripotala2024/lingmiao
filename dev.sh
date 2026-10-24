@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Nezha 本地开发管理脚本：管理 `pnpm tauri dev` 的生命周期
+# 灵妙本地开发管理脚本：管理 `pnpm tauri dev` 的生命周期
 # 运行态文件放 .dev/（已 gitignore）
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -137,7 +137,7 @@ cmd_icon() {
 
 usage() {
   cat <<EOF
-Nezha 开发管理脚本
+灵妙开发管理脚本
 
 用法：./dev.sh <命令>
 

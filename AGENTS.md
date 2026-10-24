@@ -1,8 +1,8 @@
-# Nezha — AGENTS.md
+# 灵妙 — AGENTS.md
 
 ## 项目概述
 
-Nezha 是一款面向 AI 编程智能体（Claude Code、Codex、Happy）的桌面任务管理器，提供多项目工作区、实时终端输出、会话自动发现、权限感知执行、Git 集成和用量分析等核心功能。
+灵妙是一款面向 AI 编程智能体（Claude Code、Codex、Happy）的桌面任务管理器，提供多项目工作区、实时终端输出、会话自动发现、权限感知执行、Git 集成和用量分析等核心功能。
 
 **技术栈：** React 19 + TypeScript + Vite（前端） · Tauri 2 + Rust（桌面壳） · xterm.js（终端） · Shiki（语法高亮）
 
@@ -91,10 +91,10 @@ ErrorBoundary  (全局兜底)
 | `fs_watcher.rs` | 文件树的 fs 事件监听（`watch_dir` / `unwatch_dir`）：按「项目根 + 可见展开目录」挂**非递归** watch，防抖合并后按目录 emit `fs-changed`；watcher 不可用时前端回退固定间隔轮询。**禁止改成对项目根递归 watch**——Linux inotify 会给 node_modules 数万子目录各挂一个 watch 撞 `max_user_watches` 上限 |
 | `git.rs` | 完整 Git 集成：状态 / 分支 / 日志 / 差异 / 暂存 / 提交 / 推送 / 拉取 / `generate_commit_message`，以及 worktree 系列（`create_task_worktree` / `merge_task_worktree` / `remove_task_worktree` / `worktree_diff_stats`） |
 | `analytics.rs` | 解析会话 JSONL 获取 token / 工具调用指标（`read_session_metrics`，供 RunningView 轮询） |
-| `config.rs` | 项目级 `.nezha/config.toml` 管理（`init_project_config` / `read_project_config` / `write_project_config` / `read_agent_config_file` / `write_agent_config_file` / `get_agent_config_file_path`） |
+| `config.rs` | 项目级 `.lingmiao/config.toml` 管理（`init_project_config` / `read_project_config` / `write_project_config` / `read_agent_config_file` / `write_agent_config_file` / `get_agent_config_file_path`） |
 | `app_settings.rs` | 应用级智能体路径、版本、UI 偏好（`load_app_settings` / `save_app_settings` / `save_agent_paths` / `save_send_shortcut` / `save_shift_enter_newline` / `save_claude_force_default_tui` / `save_terminal_scrollback` / `detect_agent_paths` / `detect_agent_versions_for_settings` / `get_system_fonts`） |
-| `hooks.rs` + `nezha-hook.mjs` | Claude Code / Codex 的 hook 集成（能力探测、注入、事件回传、`regenerate_claude_settings`） |
-| `event_watcher.rs` | 监听 `.nezha/events/<taskId>/events.jsonl`，把 hook 事件回投到前端 |
+| `hooks.rs` + `lingmiao-hook.mjs` | Claude Code / Codex 的 hook 集成（能力探测、注入、事件回传、`regenerate_claude_settings`） |
+| `event_watcher.rs` | 监听 `~/.lingmiao/events/<taskId>/events.jsonl`，把 hook 事件回投到前端 |
 | `notification.rs` | 系统通知发送（任务状态 / attention） |
 | `agent_assist.rs` | 智能体辅助调用：headless 命令生成任务名、commit message 等 |
 | `subprocess.rs` | 子进程通用封装（带超时 / kill_on_drop） |
@@ -171,8 +171,8 @@ interface Task {
 ```
 
 **持久化存储（基于文件，非 localStorage）：**
-- `~/.nezha/projects.json` — Project[]
-- `~/.nezha/projects/<projectId>/tasks.json` — Task[]（每个项目独立一个文件）
+- `~/.lingmiao/projects.json` — Project[]
+- `~/.lingmiao/projects/<projectId>/tasks.json` — Task[]（每个项目独立一个文件）
 - 主题及 UI 偏好存储于 localStorage
 
 > 修改 Task 数据结构时，**必须同步更新 `types.ts`（TypeScript）和 `storage.rs` 中的 `Task` 结构体（Rust）**——否则新字段在序列化时会被静默丢弃。
@@ -181,7 +181,7 @@ interface Task {
 
 ## 项目配置
 
-每个项目首次打开时会自动创建 `.nezha/config.toml`（由 `init_project_config` 触发）：
+每个项目首次打开时会自动创建 `.lingmiao/config.toml`（由 `init_project_config` 触发）：
 
 ```toml
 [agent]
@@ -194,9 +194,9 @@ commit_prompt = "..."              # generate_commit_message 使用的提示词
 commit_message_timeout_secs = 60   # 生成 commit message 的超时秒数（headless 调用上限）
 ```
 
-> 智能体版本号（Claude Code / Codex）统一由应用级 `app_settings`（`~/.nezha/settings.json` + 带缓存的全局探测）管理，**不再存于项目 config.toml**；hook 能力判断（`hooks::usable_for`）一律走全局探测。
+> 智能体版本号（Claude Code / Codex）统一由应用级 `app_settings`（`~/.lingmiao/settings.json` + 带缓存的全局探测）管理，**不再存于项目 config.toml**；hook 能力判断（`hooks::usable_for`）一律走全局探测。
 
-附加到任务的图片会保存至 `.nezha/attachments/<taskId>/`，其路径会被追加到提示词末尾，以便智能体通过文件工具读取。任务完成后附件会被自动清理。
+附加到任务的图片会保存至 `.lingmiao/attachments/<taskId>/`，其路径会被追加到提示词末尾，以便智能体通过文件工具读取。任务完成后附件会被自动清理。
 
 ---
 
@@ -311,7 +311,7 @@ commit_message_timeout_secs = 60   # 生成 commit message 的超时秒数（hea
 
 ### 提交前流程（issue-first，硬性要求）
 
-**在动手写代码 / 开 PR 之前，先在 GitHub 开 issue 作为提案，等 maintainer 明确批复（label `accepted` 或评论确认）后再开 PR。** 这是 nezha 的硬性流程，不是建议——绕过流程直接开 PR 的会被关掉，无论代码质量如何。
+**在动手写代码 / 开 PR 之前，先在 GitHub 开 issue 作为提案，等 maintainer 明确批复（label `accepted` 或评论确认）后再开 PR。** 这是上游 nezha 的硬性流程，不是建议——绕过流程直接开 PR 的会被关掉，无论代码质量如何。
 
 提案 issue 必须写清楚（请用 issue 模板）：
 
@@ -332,7 +332,7 @@ commit_message_timeout_secs = 60   # 生成 commit message 的超时秒数（hea
 
 - **改前 vs 改后对照**：上下或并排放置，标注差异。
 - **多状态覆盖**：默认 / hover / focus / 选中 / 禁用 / 加载中 / 空态 / 错误态——凡是改动会影响到的状态都要给一张。
-- **暗色 + 亮色主题各一张**（nezha 支持 `dark` / `midnight` / `light` / `eyecare` 四种主题，至少覆盖暗色和亮色各一）。
+- **暗色 + 亮色主题各一张**（灵妙支持 `dark` / `midnight` / `light` / `eyecare` 四种主题，至少覆盖暗色和亮色各一）。
 - **动效 / 交互**：用 GIF 或短屏幕录制（≤10s），静态截图无法表达过渡 / hover / 拖拽行为。
 - **响应式**：如果改动涉及面板可缩放区域，附窄 / 宽两种尺寸的截图。
 - **截图里如出现私有项目名、token、邮箱等敏感信息，请打码再贴**。
@@ -383,7 +383,7 @@ commit_message_timeout_secs = 60   # 生成 commit message 的超时秒数（hea
 
 **改数据 schema 前：**
 - [ ] `types.ts` 和 `storage.rs` Task 结构体同步更新，否则新字段静默丢失
-- [ ] 字段重命名写迁移——`~/.nezha/` 是用户数据，不能静默损坏
+- [ ] 字段重命名写迁移——`~/.lingmiao/` 是用户数据，不能静默损坏
 
 ---
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Nezha 本地打包脚本：封装前端 / 桌面 app 的构建
+# 灵妙本地打包脚本：封装前端 / 桌面 app 的构建
 # 与 dev.sh 同源风格；Rust 侧统一走 stable 工具链（默认 nightly 会因 pathfinder_simd 编译失败）
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -65,7 +65,7 @@ cmd_dmg() {
 
 usage() {
   cat <<EOF
-Nezha 本地打包脚本
+灵妙本地打包脚本
 
 用法：./build.sh <命令> [-- 透传给 tauri build 的参数]
 

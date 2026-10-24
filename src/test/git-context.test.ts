@@ -14,11 +14,11 @@ describe("resolveProjectGitContext", () => {
     expect(
       resolveProjectGitContext("/workspace", "/workspace/web", {
         worktreeRepo: "/workspace/api",
-        worktreePath: "/workspace/.nezha/worktrees/task-1",
+        worktreePath: "/workspace/.lingmiao/worktrees/task-1",
       }),
     ).toEqual({
       displayedRepoPath: "/workspace/api",
-      commandRepoPath: "/workspace/.nezha/worktrees/task-1",
+      commandRepoPath: "/workspace/.lingmiao/worktrees/task-1",
       selectionLocked: true,
     });
   });
@@ -27,7 +27,7 @@ describe("resolveProjectGitContext", () => {
     expect(
       resolveProjectGitContext("/workspace", "/workspace/web", {
         worktreeRepo: "/workspace/api",
-        worktreePath: "/workspace/.nezha/worktrees/task-1",
+        worktreePath: "/workspace/.lingmiao/worktrees/task-1",
         worktreeDiscarded: true,
       }),
     ).toEqual({
@@ -40,11 +40,11 @@ describe("resolveProjectGitContext", () => {
   it("keeps legacy worktree tasks compatible with the project repository", () => {
     expect(
       resolveProjectGitContext("/workspace", "/workspace/web", {
-        worktreePath: "/workspace/.nezha/worktrees/legacy-task",
+        worktreePath: "/workspace/.lingmiao/worktrees/legacy-task",
       }),
     ).toEqual({
       displayedRepoPath: "/workspace",
-      commandRepoPath: "/workspace/.nezha/worktrees/legacy-task",
+      commandRepoPath: "/workspace/.lingmiao/worktrees/legacy-task",
       selectionLocked: true,
     });
   });

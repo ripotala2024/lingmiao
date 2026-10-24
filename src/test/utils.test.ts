@@ -17,7 +17,7 @@ describe("shortenPath", () => {
   });
 
   it("用户名包含点和连字符时正确处理", () => {
-    expect(shortenPath("/Users/xxxx/workspace/nezha")).toBe("~/workspace/nezha");
+    expect(shortenPath("/Users/xxxx/workspace/lingmiao")).toBe("~/workspace/lingmiao");
   });
 
   it("非 /Users/ 路径保持不变", () => {
