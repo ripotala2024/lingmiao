@@ -29,6 +29,7 @@ import {
   unregisterActiveTerminal,
 } from "./terminalShared";
 import { attachLinuxIMEFix, attachMacWebKitShiftInputFix } from "./terminalInputFix";
+import { APP_SETTINGS_CHANGED_EVENT } from "./app-settings/types";
 import { readDragPayload, toProjectRelative, formatTerminalRef } from "./file-explorer/dragUtils";
 import "@xterm/xterm/css/xterm.css";
 
@@ -407,8 +408,8 @@ export function TerminalView({
         });
     }
     loadNewlineShortcut();
-    window.addEventListener("nezha:app-settings-changed", loadNewlineShortcut);
-    return () => window.removeEventListener("nezha:app-settings-changed", loadNewlineShortcut);
+    window.addEventListener(APP_SETTINGS_CHANGED_EVENT, loadNewlineShortcut);
+    return () => window.removeEventListener(APP_SETTINGS_CHANGED_EVENT, loadNewlineShortcut);
   }, []);
 
   useEffect(() => {
