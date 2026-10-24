@@ -30,6 +30,11 @@ const ALLOWED = new Set([
   "src/components/git-view/GitFileBrowser.tsx",
   "src/hooks/useGitRoots.ts",
 
+  // 描述上述契约与迁移的文档 / 注释：提到旧名是为了解释它为何保留
+  "knowledge/references/agent-hooks-support.md", // NEZHA_* 变量与 marker 的说明
+  "src-tauri/src/lib.rs", // ~/.nezha → ~/.lingmiao 全局迁移的调用点注释
+  "src/utils/legacyStorage.ts", // 旧 localStorage key 回落的模块说明
+
   // 指代上游仓库 hanshuaikang/nezha 的事实陈述（spec §4.5 / §4.6）
   "src/i18n.tsx", // appSettings.starHint
   "src/components/app-settings/thanks-data.ts", // 贡献者数据来源 + 官网
