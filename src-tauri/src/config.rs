@@ -111,6 +111,17 @@ fn migrate_legacy_project_dir(project_path: &str) {
     let _ = fs::remove_dir(&legacy); // 已空则清理，非空保留供核对
 }
 
+/// 解析一份已读到内存的 config.toml。
+///
+/// 这里**不能**退化成 `unwrap_or_default()`：解析失败时静默返回默认值，会让设置面板
+/// 用默认值填满表单，用户以为自己的配置没保存上、重填一遍点保存，
+/// `write_project_config` 就把磁盘上那份原文件连带没显示出来的字段一起冲掉。
+/// 报错换来的是设置面板打不开，但用户本来就得去编辑器改 TOML，
+/// 而 toml 的错误自带行列号，比一片默认值有用。
+fn parse_project_config(raw: &str, config_path: &Path) -> Result<ProjectConfig, String> {
+    toml::from_str(raw).map_err(|e| format!("{} 解析失败：{e}", config_path.display()))
+}
+
 /// Creates `.lingmiao/config.toml` in the project directory if it doesn't already exist.
 /// Also ensures `.lingmiao/attachments/` exists.
 /// Returns the parsed config.
@@ -128,9 +139,7 @@ pub fn init_project_config(project_path: String) -> Result<ProjectConfig, String
     }
 
     let raw = fs::read_to_string(&config_path).map_err(|e| e.to_string())?;
-    let config: ProjectConfig = toml::from_str(&raw).unwrap_or_default();
-
-    Ok(config)
+    parse_project_config(&raw, &config_path)
 }
 
 /// Reads `.lingmiao/config.toml` from the project directory.
@@ -142,8 +151,7 @@ pub fn read_project_config(project_path: String) -> Result<ProjectConfig, String
         return Ok(ProjectConfig::default());
     }
     let raw = fs::read_to_string(&config_path).map_err(|e| e.to_string())?;
-    let config: ProjectConfig = toml::from_str(&raw).unwrap_or_default();
-    Ok(config)
+    parse_project_config(&raw, &config_path)
 }
 
 /// Writes updated config to `.lingmiao/config.toml`, creating the directory if needed.
@@ -221,6 +229,141 @@ pub fn get_script_command(project_path: String, script_name: String) -> Result<S
         ));
     }
     Ok(cmd.clone())
+}
+
+#[cfg(test)]
+mod project_config_parse_tests {
+    use super::*;
+    use std::fs;
+
+    /// 建一个带 .lingmiao/config.toml 的临时项目目录，内容为 raw。
+    fn project_with_config(tag: &str, raw: &str) -> std::path::PathBuf {
+        let proj = std::env::temp_dir().join(format!(
+            "lingmiao_cfg_{}_{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&proj);
+        let dir = proj.join(".lingmiao");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("config.toml"), raw).unwrap();
+        proj
+    }
+
+    #[test]
+    fn reads_complete_config() {
+        let proj = project_with_config(
+            "complete",
+            "[agent]\ndefault = \"codex\"\ndefault_permission_mode = \"ask\"\nprompt_prefix = \"请用中文回答\"\n\n[git]\ncommit_prompt = \"p\"\ncommit_message_timeout_secs = 42\n",
+        );
+
+        let cfg = read_project_config(proj.to_str().unwrap().to_string()).unwrap();
+
+        assert_eq!(cfg.agent.default, "codex");
+        assert_eq!(cfg.agent.default_permission_mode, "ask");
+        assert_eq!(cfg.agent.prompt_prefix, "请用中文回答");
+        assert_eq!(cfg.git.commit_prompt, "p");
+        assert_eq!(cfg.git.commit_message_timeout_secs, 42);
+        fs::remove_dir_all(&proj).ok();
+    }
+
+    #[test]
+    fn syntax_error_surfaces_instead_of_defaults() {
+        // 少一个收尾引号：典型手改打错
+        let proj = project_with_config("syntax", "[agent]\nprompt_prefix = \"oops\n");
+
+        let err = read_project_config(proj.to_str().unwrap().to_string())
+            .expect_err("语法错误必须冒出来，不能静默回落默认值");
+
+        assert!(
+            err.contains("config.toml"),
+            "错误消息要带文件路径，用户才知道去哪改：{err}"
+        );
+        fs::remove_dir_all(&proj).ok();
+    }
+
+    #[test]
+    fn missing_required_field_surfaces_instead_of_defaults() {
+        // 只写 prompt_prefix：缺 agent.default 与整个 [git] 段
+        let proj = project_with_config("missing", "[agent]\nprompt_prefix = \"请用中文回答\"\n");
+
+        let err = read_project_config(proj.to_str().unwrap().to_string()).expect_err(
+            "缺必填字段必须报错；静默返回默认值会让设置面板把用户原文件覆盖掉",
+        );
+
+        assert!(
+            err.contains("config.toml"),
+            "错误消息要带文件路径：{err}"
+        );
+        fs::remove_dir_all(&proj).ok();
+    }
+
+    #[test]
+    fn missing_file_still_returns_default() {
+        let proj = std::env::temp_dir().join(format!(
+            "lingmiao_cfg_absent_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&proj);
+        fs::create_dir_all(&proj).unwrap();
+
+        let cfg = read_project_config(proj.to_str().unwrap().to_string())
+            .expect("文件不存在是正常路径（新项目未初始化），不该报错");
+
+        assert_eq!(cfg.agent.default, "claude");
+        assert!(cfg.scripts.is_empty());
+        fs::remove_dir_all(&proj).ok();
+    }
+
+    #[test]
+    fn init_surfaces_parse_error_on_existing_broken_file() {
+        // init_project_config 不会覆盖已存在的 config.toml，所以坏文件会被读到
+        let proj = project_with_config("init_broken", "[agent]\nprompt_prefix = \"oops\n");
+
+        let err = init_project_config(proj.to_str().unwrap().to_string())
+            .expect_err("打开项目时也必须暴露解析失败");
+
+        assert!(err.contains("config.toml"), "{err}");
+        fs::remove_dir_all(&proj).ok();
+    }
+
+    #[test]
+    fn broken_config_leaves_file_untouched() {
+        // 最该钉住的回归：读失败之后磁盘上的原文件必须原样保留，
+        // 后端不得以任何形式把默认值写回去。
+        let raw = "[agent]\nprompt_prefix = \"oops\n";
+        let proj = project_with_config("untouched", raw);
+        let path = proj.join(".lingmiao").join("config.toml");
+
+        let _ = read_project_config(proj.to_str().unwrap().to_string());
+        let _ = init_project_config(proj.to_str().unwrap().to_string());
+
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            raw,
+            "用户原文件被改写了"
+        );
+        fs::remove_dir_all(&proj).ok();
+    }
+
+    #[test]
+    fn default_config_template_parses() {
+        // 防劣化：内置模板本身必须能被自己的解析器读回来，
+        // 否则新项目第一次打开就会报解析失败。
+        let proj = std::env::temp_dir().join(format!(
+            "lingmiao_cfg_template_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&proj);
+        fs::create_dir_all(&proj).unwrap();
+
+        let cfg = init_project_config(proj.to_str().unwrap().to_string())
+            .expect("内置 DEFAULT_CONFIG 必须可解析");
+
+        assert_eq!(cfg.agent.default, "claude");
+        assert_eq!(cfg.agent.default_permission_mode, "full_access");
+        fs::remove_dir_all(&proj).ok();
+    }
 }
 
 #[cfg(test)]

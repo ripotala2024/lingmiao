@@ -1024,8 +1024,10 @@ pub async fn run_task(
             .map_err(|e| e.to_string())??
     };
 
-    // 若配置了项目级 prompt_prefix，则拼接到提示词前
-    let config = crate::config::read_project_config(project_path.clone()).unwrap_or_default();
+    // 若配置了项目级 prompt_prefix，则拼接到提示词前。
+    // 配置解析失败时宁可拒绝启动：吞掉错误会让 prompt_prefix 无声失效，
+    // 任务照常跑但少了用户要求的前缀，比直接报错更难发现。
+    let config = crate::config::read_project_config(project_path.clone())?;
     let base_prompt = if config.agent.prompt_prefix.is_empty() {
         prompt.clone()
     } else {
