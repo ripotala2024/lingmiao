@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use crate::storage::{atomic_write, nezha_dir};
+use crate::storage::{atomic_write, lingmiao_dir};
 use crate::TaskManager;
 
 use parking_lot::Mutex;
@@ -787,7 +787,7 @@ fn catalog_mut<'a>(
 }
 
 fn save_settings_unlocked(settings: AppSettings) -> Result<AppSettings, String> {
-    let dir = nezha_dir()?;
+    let dir = lingmiao_dir()?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = settings_path()?;
     let normalized = normalize_settings(settings);
@@ -1036,7 +1036,7 @@ pub async fn save_terminal_copy_on_select(enabled: bool) -> Result<AppSettings, 
         let mut settings = load_settings_unlocked();
         settings.terminal_copy_on_select = enabled;
 
-        let dir = nezha_dir()?;
+        let dir = lingmiao_dir()?;
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = settings_path()?;
         let normalized = normalize_settings(settings);

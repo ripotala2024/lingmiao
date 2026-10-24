@@ -236,10 +236,10 @@ fn setup_env(cmd: &mut CommandBuilder) {
     cmd.env("COLORTERM", "truecolor");
 }
 
-/// 注入 Nezha hook 守卫所需的环境变量。
+/// 注入 灵妙 hook 守卫所需的环境变量。
 /// hook 脚本依靠 NEZHA_TASK_ID + NEZHA_EVENT_DIR 同时存在才工作,
-/// 用户在 Nezha 之外手动跑 agent 时这些变量缺失,脚本立即 exit 0。
-fn setup_nezha_env(cmd: &mut CommandBuilder, task_id: &str, agent: &str) {
+/// 用户在 灵妙 之外手动跑 agent 时这些变量缺失,脚本立即 exit 0。
+fn setup_hook_env(cmd: &mut CommandBuilder, task_id: &str, agent: &str) {
     if let Ok(dir) = crate::hooks::events_dir_for(task_id) {
         cmd.env("NEZHA_TASK_ID", task_id);
         cmd.env("NEZHA_EVENT_DIR", dir.to_string_lossy().as_ref());
@@ -811,7 +811,7 @@ fn spawn_fork_task_process(
             build_claude_cmd(&agent_bin, permission_mode, model, reasoning_effort);
         append_fork_session_args(&mut command, false, source_session_id);
         if claude_pass_settings {
-            if let Ok(path) = crate::hooks::nezha_claude_settings_path() {
+            if let Ok(path) = crate::hooks::lingmiao_claude_settings_path() {
                 if path.exists() {
                     command.arg("--settings");
                     command.arg(path.to_string_lossy().as_ref());
@@ -823,7 +823,7 @@ fn spawn_fork_task_process(
     command.cwd(project_path);
     setup_env(&mut command);
     if use_hooks {
-        setup_nezha_env(&mut command, task_id, agent);
+        setup_hook_env(&mut command, task_id, agent);
     }
     for (key, value) in &launch.extra_env {
         command.env(key, value);
@@ -1095,7 +1095,7 @@ pub async fn run_task(
             .unwrap_or(false)
     };
     // Claude 是否要传 --settings:hook 可信 或 (force_default_tui 开启且 Claude
-    // 版本支持 tui 字段) 任一为真即需要。判断逻辑与 hooks::nezha_claude_settings_needed
+    // 版本支持 tui 字段) 任一为真即需要。判断逻辑与 hooks::lingmiao_claude_settings_needed
     // 保持一致,使文件状态与命令行参数同步。
     let claude_pass_settings = !is_codex
         && (use_hooks
@@ -1126,8 +1126,8 @@ pub async fn run_task(
             model.as_deref(),
             reasoning_effort.as_deref(),
         );
-        // Codex 对非 managed 的 command hook 默认要求 trust,Nezha 注入的是新 hash 会被
-        // skip;由 Nezha 注入、来源可信,这里免 trust 直接运行。必须在 `--`/prompt 之前。
+        // Codex 对非 managed 的 command hook 默认要求 trust,灵妙 注入的是新 hash 会被
+        // skip;由 灵妙 注入、来源可信,这里免 trust 直接运行。必须在 `--`/prompt 之前。
         if use_hooks {
             c.arg("--dangerously-bypass-hook-trust");
         }
@@ -1150,12 +1150,12 @@ pub async fn run_task(
             c.arg("--session-id");
             c.arg(sid);
         }
-        // Claude:通过 `--settings <Nezha 自有文件>` 一并注入 hooks(可信时)与
+        // Claude:通过 `--settings <灵妙 自有文件>` 一并注入 hooks(可信时)与
         // tui:"default"(force_default_tui 开启时)。用户 ~/.claude/settings.json 中
         // 未提及的 key 保留;`tui` 是有意覆盖,见 build_claude_settings_value 注释。
         // 守卫文件存在性:防御上游 save_* 漏调 regenerate 导致路径过时的边角场景。
         if claude_pass_settings {
-            if let Ok(p) = crate::hooks::nezha_claude_settings_path() {
+            if let Ok(p) = crate::hooks::lingmiao_claude_settings_path() {
                 if p.exists() {
                     c.arg("--settings");
                     c.arg(p.to_string_lossy().as_ref());
@@ -1171,7 +1171,7 @@ pub async fn run_task(
     cmd.cwd(&project_path);
     setup_env(&mut cmd);
     if use_hooks {
-        setup_nezha_env(&mut cmd, &task_id, &agent);
+        setup_hook_env(&mut cmd, &task_id, &agent);
     }
     for (key, value) in &launch.extra_env {
         cmd.env(key, value);
@@ -1472,7 +1472,7 @@ pub async fn resume_task(
             model.as_deref(),
             reasoning_effort.as_deref(),
         );
-        // Nezha 注入的 hook 默认未信任会被 Codex skip;来源可信,免 trust 直接运行。
+        // 灵妙 注入的 hook 默认未信任会被 Codex skip;来源可信,免 trust 直接运行。
         if use_hooks {
             c.arg("--dangerously-bypass-hook-trust");
         }
@@ -1492,7 +1492,7 @@ pub async fn resume_task(
         c.arg(&session_id);
         // 同 run_task:hooks + force_default_tui 共用 --settings 通道。
         if claude_pass_settings {
-            if let Ok(p) = crate::hooks::nezha_claude_settings_path() {
+            if let Ok(p) = crate::hooks::lingmiao_claude_settings_path() {
                 if p.exists() {
                     c.arg("--settings");
                     c.arg(p.to_string_lossy().as_ref());
@@ -1516,7 +1516,7 @@ pub async fn resume_task(
     cmd.cwd(resume_cwd.as_deref().unwrap_or(&project_path));
     setup_env(&mut cmd);
     if use_hooks {
-        setup_nezha_env(&mut cmd, &task_id, &agent);
+        setup_hook_env(&mut cmd, &task_id, &agent);
     }
     for (key, value) in &launch.extra_env {
         cmd.env(key, value);
