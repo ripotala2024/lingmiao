@@ -17,10 +17,12 @@ import {
   gitFileVirtualRowStyle,
 } from "../../styles/git-diff";
 import { getGitStatusColor, getGitStatusLabel, load, save } from "../../utils";
+import { loadWithLegacyKey } from "../../utils/legacyStorage";
 
 export type GitFileViewMode = "tree" | "list";
 
-export const GIT_FILE_VIEW_MODE_KEY = "nezha.git.fileViewMode";
+export const GIT_FILE_VIEW_MODE_KEY = "lingmiao.git.fileViewMode";
+const LEGACY_GIT_FILE_VIEW_MODE_KEY = "nezha.git.fileViewMode";
 const GIT_FILE_BROWSER_OVERSCAN = 8;
 const GIT_FILE_BROWSER_AUTO_COLLAPSE_FILE_COUNT = 25;
 const TREE_NODE_COLLATOR = new Intl.Collator(undefined, {
@@ -97,9 +99,14 @@ function normalizeGitFileViewMode(value: unknown): GitFileViewMode {
 }
 
 export function useGitFileViewMode(storageKey = GIT_FILE_VIEW_MODE_KEY) {
-  const [mode, setMode] = useState<GitFileViewMode>(() =>
-    normalizeGitFileViewMode(load<GitFileViewMode>(storageKey, "tree")),
-  );
+  const [mode, setMode] = useState<GitFileViewMode>(() => {
+    // 仅默认 key 需要回落；调用方传了自定义 key 就按它自己的语义读。
+    const stored =
+      storageKey === GIT_FILE_VIEW_MODE_KEY
+        ? loadWithLegacyKey<GitFileViewMode>(storageKey, LEGACY_GIT_FILE_VIEW_MODE_KEY, "tree")
+        : load<GitFileViewMode>(storageKey, "tree");
+    return normalizeGitFileViewMode(stored);
+  });
 
   useEffect(() => {
     save(storageKey, mode);

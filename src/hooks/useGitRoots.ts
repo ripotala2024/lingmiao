@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { GitRoot } from "../types";
-import { load, save } from "../utils";
+import { save } from "../utils";
+import { loadWithLegacyKey } from "../utils/legacyStorage";
 
-const STORAGE_PREFIX = "nezha.gitRoot.";
+const STORAGE_PREFIX = "lingmiao.gitRoot.";
+const LEGACY_STORAGE_PREFIX = "nezha.gitRoot.";
 const FS_CHANGED_EVENT = "fs-changed";
 
 interface UseGitRoots {
@@ -67,7 +69,11 @@ export function useGitRoots(projectId: string, projectPath: string, active = tru
       const result = await invoke<GitRoot[]>("discover_git_roots", { projectPath });
       if (refreshSequenceRef.current !== sequence) return;
       setRoots(result);
-      const saved = load<string | null>(STORAGE_PREFIX + projectId, null);
+      const saved = loadWithLegacyKey<string | null>(
+        STORAGE_PREFIX + projectId,
+        LEGACY_STORAGE_PREFIX + projectId,
+        null,
+      );
       const validSaved = saved && result.some((r) => r.path === saved) ? saved : null;
       const next = validSaved ?? result[0]?.path ?? null;
       setSelectedPath(next);
