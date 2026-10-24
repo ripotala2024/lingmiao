@@ -1,6 +1,6 @@
 import type { AppPlatform } from "../platform";
 
-export const FILE_TREE_POINTER_DRAG_EVENT = "nezha:file-tree-pointer-drag";
+export const FILE_TREE_POINTER_DRAG_EVENT = "lingmiao:file-tree-pointer-drag";
 
 export interface FileTreePointerDragDetail {
   type: "start" | "move" | "drop" | "cancel";

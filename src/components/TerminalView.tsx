@@ -30,7 +30,12 @@ import {
 } from "./terminalShared";
 import { attachLinuxIMEFix, attachMacWebKitShiftInputFix } from "./terminalInputFix";
 import { APP_SETTINGS_CHANGED_EVENT } from "./app-settings/types";
-import { readDragPayload, toProjectRelative, formatTerminalRef } from "./file-explorer/dragUtils";
+import {
+  readDragPayload,
+  toProjectRelative,
+  formatTerminalRef,
+  LINGMIAO_FILE_MIME,
+} from "./file-explorer/dragUtils";
 import "@xterm/xterm/css/xterm.css";
 
 interface ImagePreviewData {
@@ -476,12 +481,12 @@ export function TerminalView({
   return (
     <div
       ref={containerRef}
-      className="nezha-xterm-host"
+      className="lingmiao-xterm-host"
       onDragOver={
         projectPath
           ? (e) => {
               if (
-                e.dataTransfer.types.includes("application/x-nezha-file") ||
+                e.dataTransfer.types.includes(LINGMIAO_FILE_MIME) ||
                 e.dataTransfer.types.includes("Files")
               ) {
                 e.preventDefault();

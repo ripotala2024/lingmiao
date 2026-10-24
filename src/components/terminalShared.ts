@@ -376,7 +376,7 @@ function waitForFontReady(fontFamily: string, fontSize: number): Promise<void> {
   const primary = primaryFontFamily(fontFamily);
   const spec = primary ? `${fontSize}px "${primary}"` : null;
 
-  // nezha 用的都是系统字体，fonts.load 不会触发网络下载——仅 spec 字符串
+  // 灵妙用的都是系统字体，fonts.load 不会触发网络下载——仅 spec 字符串
   // 解析失败时 reject（开发者拼接 bug），warn 出来便于排查。
   const load = spec
     ? fonts.load(spec).catch((err) => {
@@ -572,13 +572,13 @@ export function attachTerminalScrollbarAutoHide(term: Terminal, container: HTMLE
   const hideAfterScroll = () => {
     clearScrollHideTimer();
     scrollHideTimer = ownerWindow.setTimeout(() => {
-      container.classList.remove("nezha-xterm-scrolling");
+      container.classList.remove("lingmiao-xterm-scrolling");
       scrollHideTimer = null;
     }, 700);
   };
 
   const handleScroll = () => {
-    container.classList.add("nezha-xterm-scrolling");
+    container.classList.add("lingmiao-xterm-scrolling");
     hideAfterScroll();
   };
 
@@ -586,7 +586,7 @@ export function attachTerminalScrollbarAutoHide(term: Terminal, container: HTMLE
 
   return () => {
     clearScrollHideTimer();
-    container.classList.remove("nezha-xterm-scrolling");
+    container.classList.remove("lingmiao-xterm-scrolling");
     scrollDisposable.dispose();
   };
 }
