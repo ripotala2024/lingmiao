@@ -17,9 +17,11 @@ describe("terminal reacts to the shared app-settings event", () => {
   // 失配的本质是「同一个事件名在不同文件取了不同值」。只盯 TerminalView 挡不住
   // 下一处复制粘贴，所以扫全库：app-settings-changed 这个事件名只许有一种写法。
   it("no file hardcodes a divergent app-settings event name", () => {
+    const SELF = "src/test/terminal-settings-event.test.ts";
     const files = execFileSync("git", ["ls-files", "src"], { encoding: "utf8" })
       .split("\n")
-      .filter((f) => /\.(ts|tsx)$/.test(f));
+      // 排除本文件：上面的用例必须写出旧字面量才能钉住回归，否则自扫自己
+      .filter((f) => /\.(ts|tsx)$/.test(f) && f !== SELF);
     const offenders = files.flatMap((file) => {
       const matches = readFileSync(file, "utf8").match(/"[\w-]+:app-settings-changed"/g) ?? [];
       return matches
