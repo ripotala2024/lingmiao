@@ -161,7 +161,7 @@ fn build_tray_menu(
 /// I18nProvider 挂载后会立即通过 update_tray_menu 覆盖为实际语言,
 /// 兜底文案仅在 webview 加载完成前的短暂窗口(或前端加载失败时)可见。
 #[cfg(target_os = "windows")]
-const TRAY_FALLBACK_LABELS: (&str, &str) = ("Show Nezha", "Quit");
+const TRAY_FALLBACK_LABELS: (&str, &str) = ("Show LingMiao", "Quit");
 
 /// 前端在语言初始化/切换时调用(见 src/i18n.tsx 的 language effect),
 /// 用当前语言文案重建 Windows 托盘菜单;其他平台为 no-op。
@@ -204,7 +204,7 @@ fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let menu = build_tray_menu(app, TRAY_FALLBACK_LABELS.0, TRAY_FALLBACK_LABELS.1)?;
 
     let mut builder = TrayIconBuilder::with_id("main")
-        .tooltip("Nezha")
+        .tooltip("灵妙")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -286,7 +286,7 @@ pub fn run() {
             // 安装 hook 脚本与用户级配置注入(失败不阻塞启动,前端可查询状态)。
             // 结果写入缓存,供 run_task/resume_task 的 hook 信任检查零阻塞读取。
             // 之后再跑一次 regenerate:即使 hooks 不可用(如未装 node),只要用户开启
-            // force_default_tui 也能保证 Nezha settings 文件按 AppSettings 状态落盘,
+            // force_default_tui 也能保证灵妙 settings 文件按 AppSettings 状态落盘,
             // 避免 pty.rs 把 --settings 指向不存在的路径。
             std::thread::spawn(|| {
                 crate::hooks::cache_status(crate::hooks::ensure_installed());
@@ -336,7 +336,7 @@ pub fn run() {
                 api.prevent_close();
             }
             // Windows: 点关闭按钮(X)时隐藏窗口到托盘而非退出;
-            // 从托盘图标左键点击或右键菜单「显示 Nezha」唤回,「退出」才真正结束进程。
+            // 从托盘图标左键点击或右键菜单「显示灵妙」唤回,「退出」才真正结束进程。
             #[cfg(target_os = "windows")]
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let _ = window.hide();

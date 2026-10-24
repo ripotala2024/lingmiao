@@ -307,7 +307,7 @@ pub struct StatuslineRepair {
 ///
 /// 必须与 aib 插件 `hooks/aib-statusline/setup.mjs::buildCommand` 完全一致
 /// （`node "<pluginRoot>/bin/aib-statusline.mjs"`），否则两侧会互相覆盖：
-/// nezha 写一版、下个会话 hook 再改回去，settings.json 反复抖动。
+/// 灵妙写一版、下个会话 hook 再改回去，settings.json 反复抖动。
 fn build_statusline_command(plugin_root: &std::path::Path) -> String {
     let launcher = plugin_root.join("bin").join("aib-statusline.mjs");
     format!("node \"{}\"", launcher.to_string_lossy())

@@ -227,10 +227,10 @@ pub(crate) fn rg_release_asset(is_windows: bool, arch: &str) -> Option<(String, 
     }
 }
 
-/// 兜底二进制放置目录。mac=~/.local/bin，win=~/.nezha/bin。home 作参数便于单测。
+/// 兜底二进制放置目录。mac=~/.local/bin，win=~/.lingmiao/bin。home 作参数便于单测。
 pub(crate) fn rg_bin_dir(home: &std::path::Path, is_windows: bool) -> std::path::PathBuf {
     if is_windows {
-        home.join(".nezha").join("bin")
+        home.join(".lingmiao").join("bin")
     } else {
         home.join(".local").join("bin")
     }
@@ -247,14 +247,18 @@ pub(crate) fn rg_shell_rc(shell: &str, home: &std::path::Path) -> std::path::Pat
     }
 }
 
-/// 追加进 rc 的 PATH 行，带 nezha 标记便于回溯。
+/// 追加进 rc 的 PATH 行，带 lingmiao 标记便于回溯。
 pub(crate) fn rg_path_export_line(bin_dir: &str) -> String {
-    format!("export PATH=\"{bin_dir}:$PATH\" # added by nezha")
+    format!("export PATH=\"{bin_dir}:$PATH\" # added by lingmiao")
 }
 
-/// rc 内容是否还需要写入该行（幂等：已含则不写）。
+/// 改名前写入 rc 的旧标记。老用户的 rc 里是这一行，其 PATH 已生效——
+/// 不识别它会导致每次兜底安装都追加一行 export，把用户 rc 越写越长。
+const RG_LEGACY_RC_MARKER: &str = "# added by nezha";
+
+/// rc 内容是否还需要写入该行（幂等：已含新行或旧标记行则不写）。
 pub(crate) fn rg_rc_needs_line(existing: &str, line: &str) -> bool {
-    !existing.contains(line)
+    !existing.contains(line) && !existing.contains(RG_LEGACY_RC_MARKER)
 }
 
 /// 市场 add 结果判定：成功，或 stderr 表明市场已存在，均视为 ok（claude CLI 无非交互 marketplace update）。
@@ -1634,7 +1638,7 @@ mod tests {
     #[test]
     fn test_sweep_orphans_under_scoped() {
         use std::fs;
-        let tmp = std::env::temp_dir().join(format!("nezha_sweep_{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("lingmiao_sweep_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         // cache/m1/p1/v_old/.orphaned_at（孤儿）, cache/m1/p1/v_active（激活、无标记）
         let old = tmp.join("m1").join("p1").join("v_old");
@@ -1950,9 +1954,9 @@ mod tests {
         // mac: ~/.local/bin
         let d = super::rg_bin_dir(home, false);
         assert!(d.ends_with(".local/bin"));
-        // win: ~/.nezha/bin
+        // win: ~/.lingmiao/bin
         let d = super::rg_bin_dir(home, true);
-        assert!(d.ends_with(".nezha/bin"));
+        assert!(d.ends_with(".lingmiao/bin"));
     }
 
     #[test]
@@ -1968,13 +1972,23 @@ mod tests {
     fn test_rg_path_export_line_and_idempotency() {
         let line = super::rg_path_export_line("/home/u/.local/bin");
         assert!(line.contains("/home/u/.local/bin"));
-        assert!(line.contains("# added by nezha"));
+        assert!(line.contains("# added by lingmiao"));
 
         // 已含该行 → 不需再写
         let existing = format!("export A=1\n{line}\n");
         assert!(!super::rg_rc_needs_line(&existing, &line));
         // 不含 → 需要写
         assert!(super::rg_rc_needs_line("export A=1\n", &line));
+    }
+
+    #[test]
+    fn rg_rc_line_is_idempotent_against_legacy_marker() {
+        let line = super::rg_path_export_line("/home/u/.local/bin");
+        assert!(line.contains("# added by lingmiao"));
+        // 老用户 rc 里是旧标记行:PATH 已生效,重复追加只会污染 rc
+        let legacy_rc = "export PATH=\"/home/u/.local/bin:$PATH\" # added by nezha\n";
+        assert!(!super::rg_rc_needs_line(legacy_rc, &line));
+        assert!(super::rg_rc_needs_line("", &line));
     }
 
     #[test]
