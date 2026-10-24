@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/images/logo.png" alt="Nezha Logo" width="150" />
+  <img src="docs/images/logo.png" alt="灵妙 Logo" width="150" />
 </p>
 
-<h1 align="center">哪吒(Nezha): 三头六臂，并发编程</h1>
+<h1 align="center">灵妙(LingMiao): 三头六臂，并发编程</h1>
 
 <p align="center">
   专为 AI 编程量身打造的轻量级跨平台IDE 
@@ -35,26 +35,26 @@
 </div>
 
 <p align="center">
-  <img src="docs/images/index.gif" alt="Nezha 产品图" width="80%" />
+  <img src="docs/images/index.gif" alt="灵妙 产品图" width="80%" />
 </p>
 
-Nezha 是一款专为 AI 编程打造的跨平台轻量级 IDE。它把多项目管理、任务生命周期追踪、原生终端体验、Skill 管理、Git Worktree、会话回放、代码浏览和完整 Git 工作流整合到同一个界面里，让你不必在终端、编辑器、Git 工具和会话记录之间来回切换。只需要通过鼠标点击，就可以瞬间切换到不同的项目或任务。安装包只有 7M 大小。
+灵妙是一款专为 AI 编程打造的跨平台轻量级 IDE。它把多项目管理、任务生命周期追踪、原生终端体验、Skill 管理、Git Worktree、会话回放、代码浏览和完整 Git 工作流整合到同一个界面里，让你不必在终端、编辑器、Git 工具和会话记录之间来回切换。只需要通过鼠标点击，就可以瞬间切换到不同的项目或任务。安装包只有 7M 大小。
 
 
 [**English Documentation**](./README_EN.md)
 
-## 为什么是 Nezha
+## 为什么是灵妙
 
 传统的 IDE 和 VS Code 这样的编辑器本质上是以开发者为核心设计的，在古法编程时代，插件系统，重构，变量联想等诸多功能都是为了提升效率而设计的。而现在人写的代码越来越少, AI 写的代码越来越多，写代码本身开始变成一件可以并行的事情，这在以前是不敢想象的事情，但是人的注意力是有限的，如何快速跟踪多个项目的任务，就是哪吒想要解决的事情。
 
 哪吒以 Agent 优先设计，内置终端直接集成原生 Claude Code 和 Codex。并在此之上集成 任务系统，Git, Git Worktree, 终端和代码编辑器。使得对于轻度需求无需打开笨重的 IDE 即可完成任务下发，代码 Review，代码提交等操作的闭环，而且不会打断你在其他项目进行中的工作。
 
 
-## 安装 Nezha
-在使用哪吒之前你需要先安装好 Claude Code / Codex, 初次安装会遇到"“NeZha”已损坏，无法打开。 你应该将它移到废纸篓。"。这是由于安装包未签名导致的，执行以下语句即可:
+## 安装灵妙
+在使用灵妙之前你需要先安装好 Claude Code / Codex, 初次安装会遇到"“灵妙”已损坏，无法打开。 你应该将它移到废纸篓。"。这是由于安装包未签名导致的，执行以下语句即可:
 
 ``` bash
-xattr -rd com.apple.quarantine /Applications/nezha.app
+xattr -rd com.apple.quarantine /Applications/灵妙.app
 ```
 
 ## 核心功能
@@ -81,7 +81,7 @@ xattr -rd com.apple.quarantine /Applications/nezha.app
 </p>
 
 ### 📊 会话管理
-在之前终端的会话一旦结束就只能 resume 才能看到，而在 Nezha 中, 会话结束之后会自动可视化会话内容, 方便你回顾，你还可以置顶重要的会话
+在之前终端的会话一旦结束就只能 resume 才能看到，而在灵妙中, 会话结束之后会自动可视化会话内容, 方便你回顾，你还可以置顶重要的会话
 
 <p align="center">
   <img src="docs/images/task.png" alt="任务视图" width="90%" />
@@ -116,7 +116,7 @@ xattr -rd com.apple.quarantine /Applications/nezha.app
 
 ## 🙏 鸣谢
 
-Nezha 的诞生离不开以下优秀的开源项目，向它们致敬：
+灵妙的诞生离不开以下优秀的开源项目，向它们致敬：
 
 - [Tauri](https://github.com/tauri-apps/tauri) - 构建更小、更快、更安全的桌面应用
 - [React](https://github.com/facebook/react) - 构建用户界面的 JavaScript 库

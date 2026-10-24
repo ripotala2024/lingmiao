@@ -14,7 +14,8 @@ import { ListTree, RotateCcw } from "lucide-react";
 import s from "../styles";
 import { useToast } from "./Toast";
 import { useI18n } from "../i18n";
-import { load, save } from "../utils";
+import { save } from "../utils";
+import { loadWithLegacyKey } from "../utils/legacyStorage";
 import { writeClipboardText } from "./file-explorer/clipboard";
 import { FileExplorerContextMenu } from "./file-explorer/ContextMenu";
 import { CreateInputRow } from "./file-explorer/CreateInputRow";
@@ -43,7 +44,8 @@ import {
   updateNode,
 } from "./file-explorer/treeUtils";
 
-const COMPACT_EMPTY_FOLDERS_KEY = "nezha.fileExplorer.compactEmptyFolders";
+const COMPACT_EMPTY_FOLDERS_KEY = "lingmiao.fileExplorer.compactEmptyFolders";
+const LEGACY_COMPACT_EMPTY_FOLDERS_KEY = "nezha.fileExplorer.compactEmptyFolders";
 
 function setIconButtonHoverStyle(element: HTMLElement, active: boolean, hovering: boolean) {
   if (active) {
@@ -74,7 +76,7 @@ export function FileExplorer({
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [compactEmptyFolders, setCompactEmptyFolders] = useState(() =>
-    load(COMPACT_EMPTY_FOLDERS_KEY, false),
+    loadWithLegacyKey(COMPACT_EMPTY_FOLDERS_KEY, LEGACY_COMPACT_EMPTY_FOLDERS_KEY, false),
   );
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(500);

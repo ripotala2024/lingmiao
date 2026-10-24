@@ -1,7 +1,7 @@
 // 文件树拖拽工具：拖拽载荷读写 + 绝对/相对路径转换 + 终端注入格式化。
 // 拖拽源（TreeItem）与两处落点（PromptEditor、TerminalView）共用。
 
-export const NEZHA_FILE_MIME = "application/x-nezha-file";
+export const LINGMIAO_FILE_MIME = "application/x-lingmiao-file";
 
 export interface DragPayload {
   path: string;
@@ -14,14 +14,14 @@ export function setDragPayload(
   node: { path: string; name: string; is_dir: boolean },
 ): void {
   const payload: DragPayload = { path: node.path, name: node.name, isDir: node.is_dir };
-  e.dataTransfer.setData(NEZHA_FILE_MIME, JSON.stringify(payload));
+  e.dataTransfer.setData(LINGMIAO_FILE_MIME, JSON.stringify(payload));
   // 兜底：拖到外部编辑器等非本应用落点时仍可用裸路径
   e.dataTransfer.setData("text/plain", node.path);
   e.dataTransfer.effectAllowed = "copy";
 }
 
 export function readDragPayload(e: React.DragEvent): DragPayload | null {
-  const raw = e.dataTransfer.getData(NEZHA_FILE_MIME);
+  const raw = e.dataTransfer.getData(LINGMIAO_FILE_MIME);
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as DragPayload;

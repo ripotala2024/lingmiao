@@ -22,6 +22,7 @@ dist-ssr
 *.sln
 *.sw?
 .lingmiao
+# 改名前的项目级目录：老用户仓库里可能还有，忽略它仍有意义（config.rs 会就地迁移）
 .nezha
 .claude/*
 !.claude/skills/

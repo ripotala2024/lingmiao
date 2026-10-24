@@ -9,7 +9,7 @@ vi.mock("../i18n", () => ({ useI18n: () => ({ t: (k: string) => k }) }));
 
 beforeEach(() => invokeMock.mockReset());
 
-const PROJECT = "/Users/dev/nezha";
+const PROJECT = "/Users/dev/lingmiao";
 
 function makeSession(over: Partial<HappySession> = {}): HappySession {
   return {
@@ -43,7 +43,7 @@ describe("HappySessionsPanel", () => {
   it("title 为 null 时回退「项目名 · 短id」", async () => {
     mockList([makeSession({ id: "cmq6abcdef", title: null })]);
     render(<HappySessionsPanel projectPath={PROJECT} />);
-    await waitFor(() => expect(screen.getByText("nezha · cmq6ab")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("lingmiao · cmq6ab")).toBeTruthy());
   });
 
   it("仅本项目过滤：隐藏其它项目会话，全部模式显示", async () => {

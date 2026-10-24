@@ -25,6 +25,7 @@ import { useLanguageExtension } from "./file-viewer/languageExtensions";
 import type { OpenFileTab } from "../hooks/useProjectPanels";
 import type { ThemeVariant } from "../types";
 import { useI18n } from "../i18n";
+import { readWithLegacyKey } from "../utils/legacyStorage";
 
 function isMarkdownFile(fileName: string): boolean {
   const ext = fileName.split(".").pop()?.toLowerCase();
@@ -147,7 +148,8 @@ type ImagePreviewData = {
   byteLength: number;
 };
 
-const TOC_OPEN_STORAGE_KEY = "nezha:md-toc-open";
+const TOC_OPEN_STORAGE_KEY = "lingmiao:md-toc-open";
+const LEGACY_TOC_OPEN_STORAGE_KEY = "nezha:md-toc-open";
 
 function MarkdownToc({
   toc,
@@ -160,12 +162,8 @@ function MarkdownToc({
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState<boolean>(() => {
-    try {
-      const stored = window.localStorage.getItem(TOC_OPEN_STORAGE_KEY);
-      return stored === null ? false : stored === "1";
-    } catch {
-      return false;
-    }
+    const stored = readWithLegacyKey(TOC_OPEN_STORAGE_KEY, LEGACY_TOC_OPEN_STORAGE_KEY);
+    return stored === null ? false : stored === "1";
   });
   const minDepth = useMemo(() => Math.min(...toc.map((entry) => entry.depth)), [toc]);
 

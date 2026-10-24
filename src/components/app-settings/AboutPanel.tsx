@@ -5,7 +5,7 @@ import { useI18n } from "../../i18n";
 import s from "../../styles";
 import appLogo from "../../assets/app-logo.png";
 
-const GITHUB_REPO_URL = "https://github.com/hanshuaikang/nezha";
+const GITHUB_REPO_URL = "https://github.com/ripotala2024/lingmiao";
 
 export function AboutPanel() {
   const { t } = useI18n();
@@ -38,7 +38,7 @@ export function AboutPanel() {
       >
         <img
           src={appLogo}
-          alt="NeZha logo"
+          alt="LingMiao logo"
           style={{
             width: 64,
             height: 64,

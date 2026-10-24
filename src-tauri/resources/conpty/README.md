@@ -35,11 +35,11 @@ VS Code / wezterm 均采用同一方案：随应用侧载新版 `conpty.dll` + `
      起来的情况）→ `FreeLibrary` 卸载，同样回退系统版。注意自检是冒烟测试，
      使用与 portable-pty 相同的 flags 走一次真实 host 拉起，但**不能证明**后续
      会话稳定（host 起来后再崩的场景拦不住，此类问题由下面两层兜底）；
-   - 预加载/自检挂死 → crash-loop 标记（`~/.nezha/.conpty-preload-inflight`，
+   - 预加载/自检挂死 → crash-loop 标记（`~/.lingmiao/.conpty-preload-inflight`，
      内容为「应用版本 + dll 长度」指纹）：下次启动检测到残留标记且指纹一致即
      跳过侧载，最多损失一次「首个任务无法启动」的会话。应用升级（dll 随包更新，
      指纹必变）或用户切换设置开关会清除标记、自动重试；
-   - 手动兜底 → 设置「通用 → 内置 ConPTY」开关，或 `~/.nezha/settings.json`
+   - 手动兜底 → 设置「通用 → 内置 ConPTY」开关，或 `~/.lingmiao/settings.json`
      设 `"use_sideloaded_conpty": false`，重启后生效。
 
 ## 二进制来源（vendor 入库）
@@ -100,6 +100,6 @@ c46dcd04f52b97f6a8cf53e8f547c85a821660bed18de2b3344afcd4a8389ad6  x64/conpty.dll
 `Microsoft.Windows.Console.ConPTY.<version>.nupkg`（MIT License）。完整许可证
 文本见本目录 [LICENSE](./LICENSE)，第三方声明见 [NOTICE.md](./NOTICE.md)——
 两个文件会随本目录一起打入 Windows 安装包，满足 MIT 再分发的署名要求
-（nezha 本体为 GPLv3，MIT 与之兼容）。
+（灵妙本体为 GPLv3，MIT 与之兼容）。
 升级时两个文件必须成对更新到同一版本，只更新其一可能导致崩溃
 （参考 [wezterm/wezterm#7774](https://github.com/wezterm/wezterm/issues/7774)）。

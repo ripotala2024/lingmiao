@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use crate::storage::{atomic_write, nezha_dir};
+use crate::storage::{atomic_write, lingmiao_dir};
 use crate::TaskManager;
 
 use parking_lot::Mutex;
@@ -767,7 +767,7 @@ pub async fn save_agent_paths(claude_path: String, codex_path: String) -> Result
         };
         clear_cached_versions();
         // 路径变化会改写 claude_version_gte 的判定结果(tui 字段是否写入),需要重新生成
-        // Nezha 自有 settings 文件,否则下次启动任务会拿到与新路径版本不匹配的旧文件。
+        // 灵妙自有 settings 文件,否则下次启动任务会拿到与新路径版本不匹配的旧文件。
         crate::hooks::regenerate_claude_settings()?;
         Ok::<AppSettings, String>(normalized)
     })
@@ -787,7 +787,7 @@ fn catalog_mut<'a>(
 }
 
 fn save_settings_unlocked(settings: AppSettings) -> Result<AppSettings, String> {
-    let dir = nezha_dir()?;
+    let dir = lingmiao_dir()?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = settings_path()?;
     let normalized = normalize_settings(settings);
@@ -1036,7 +1036,7 @@ pub async fn save_terminal_copy_on_select(enabled: bool) -> Result<AppSettings, 
         let mut settings = load_settings_unlocked();
         settings.terminal_copy_on_select = enabled;
 
-        let dir = nezha_dir()?;
+        let dir = lingmiao_dir()?;
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = settings_path()?;
         let normalized = normalize_settings(settings);

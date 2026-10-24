@@ -1,7 +1,7 @@
 //! Hooks 注入与卸载。
 //!
 //! 设计:
-//! - 共享 mjs 脚本 `~/.nezha/hooks/nezha-hook.mjs`
+//! - 共享 mjs 脚本 `~/.lingmiao/hooks/lingmiao-hook.mjs`
 //! - Claude:解析 `~/.claude/settings.json`,在每个 event 的数组里追加一个
 //!   带 `_nezha_managed: "1"` 字段的对象。Claude 对未知字段 ignore,我们靠
 //!   这个 marker 实现幂等升级与精确卸载。
@@ -10,6 +10,23 @@
 //!   按字符串切片完整保留。
 //! - hook 脚本依靠 NEZHA_TASK_ID + NEZHA_EVENT_DIR 环境变量守卫;用户手动跑
 //!   agent 时 hook 立即 exit 0,无任何副作用。
+//!
+//! ## 为什么这里还有 nezha 字样(2026-10 命名清理的保留清单)
+//!
+//! 项目已改名「灵妙」,但以下四类标识符的**值**刻意保留旧名——它们已经写进了
+//! 用户机器上的文件,改值等于和存量安装失联。设计依据见
+//! `docs/superpowers/specs/2026-10-24-nezha-rename-cleanup-design.md` §3.1 / §4.2,
+//! 护栏见 `src/test/legacy-name-residue.test.ts`。
+//!
+//! | 保留项 | 位置 | 改了会怎样 |
+//! |---|---|---|
+//! | `NEZHA_TASK_ID` / `NEZHA_EVENT_DIR` / `NEZHA_AGENT` | `lingmiao-hook.mjs`、`pty.rs` | 存量 hook 收不到 task id,任务状态回传断链 |
+//! | `_nezha_managed` (`NEZHA_MARKER_FIELD`) | 本文件常量区 | 认不出旧版注入用户 settings.json 的条目,无法清理 |
+//! | `# >>> nezha-managed-begin` / `-end` (`CODEX_BEGIN` / `CODEX_END`) | 本文件常量区 | 用户 `~/.codex/config.toml` 里的旧块永远留着,新块追加在后面 |
+//! | `identifier = "com.hanshutx.nezha"` | `tauri.conf.json` | 应用数据目录、通知权限、keychain 条目全部换位置,等于用户数据丢失 |
+//!
+//! 另有两类不在本文件:`config.rs` / `storage.rs` 的 legacy 迁移路径(删了老用户
+//! 读不到配置与项目列表)、`notification.rs` 的 `nezha.hanshutx.com`(真实外部端点)。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,12 +44,18 @@ use crate::storage::atomic_write;
 const CODEX_HOOK_MIN_VERSION: &str = "0.131.0";
 const CLAUDE_HOOK_MIN_VERSION: &str = "2.1.87";
 /// Claude settings.json 中 `tui` 字段引入版本(v2.1.110+ 才识别)。低于此版本时
-/// 不在 Nezha settings 文件里写 tui 字段、也不在命令行传 --settings,避免向旧版
+/// 不在 灵妙 settings 文件里写 tui 字段、也不在命令行传 --settings,避免向旧版
 /// Claude 投喂未知 key 触发严格校验报错。
 pub const CLAUDE_TUI_MIN_VERSION: &str = "2.1.110";
 
-const HOOK_SCRIPT: &str = include_str!("nezha-hook.mjs");
+const HOOK_SCRIPT: &str = include_str!("lingmiao-hook.mjs");
 
+// ── 外部契约:以下三个标识符的**值**已写进用户的全局配置,一律冻结 ─────────────
+// - `_nezha_managed`:旧版本注入用户 ~/.claude/settings.json 的条目靠它识别,
+//   改值 → 认不出自己注入的 hook → 重复注入或无法清理(见 is_managed_entry)
+// - Codex 块标记:包裹用户 ~/.codex/config.toml 里的注入区域,改值 → 旧块永远
+//   留在用户配置里,新块追加在后面
+// 常量**名**同样保留 NEZHA 字样,与其值一致;改名只会让名与值割裂。
 const NEZHA_MARKER_FIELD: &str = "_nezha_managed";
 
 const CODEX_BEGIN: &str = "# >>> nezha-managed-begin (do not edit; managed by Nezha) >>>";
@@ -76,16 +99,20 @@ fn home_dir() -> Result<PathBuf, String> {
     crate::platform::home_dir().ok_or_else(|| "Cannot find home directory".to_string())
 }
 
+/// 2026-06 改名漏改过这两个目录:hooks 落 `~/.nezha/hooks`、settings 落
+/// `~/.lingmiao/settings.json`,两者分居。现统一复用 `storage::lingmiao_dir()`。
+/// 旧目录**不删**——老用户的 `~/.codex/config.toml` 里 marker 块可能仍指向
+/// `~/.nezha/hooks` 下的脚本,而 node 缺失时 `ensure_installed` 早退不会重写该块。
 pub fn hooks_dir() -> Result<PathBuf, String> {
-    Ok(home_dir()?.join(".nezha").join("hooks"))
+    Ok(crate::storage::lingmiao_dir()?.join("hooks"))
 }
 
 pub fn script_path() -> Result<PathBuf, String> {
-    Ok(hooks_dir()?.join("nezha-hook.mjs"))
+    Ok(hooks_dir()?.join("lingmiao-hook.mjs"))
 }
 
 pub fn events_root() -> Result<PathBuf, String> {
-    Ok(home_dir()?.join(".nezha").join("events"))
+    Ok(crate::storage::lingmiao_dir()?.join("events"))
 }
 
 pub fn events_dir_for(task_id: &str) -> Result<PathBuf, String> {
@@ -134,10 +161,10 @@ pub fn write_hook_script() -> Result<PathBuf, String> {
 
 // ── Claude (命令行 --settings) ───────────────────────────────────────────────
 
-/// Nezha 自有的 Claude hooks 配置文件路径(~/.nezha/hooks/claude-settings.json)。
+/// 灵妙 自有的 Claude hooks 配置文件路径(~/.lingmiao/hooks/claude-settings.json)。
 /// Claude 任务启动时通过 `--settings <此路径>` 传入,完全不修改用户的
 /// ~/.claude/settings.json。配置是静态的(node + 脚本路径),写一次复用。
-pub fn nezha_claude_settings_path() -> Result<PathBuf, String> {
+pub fn lingmiao_claude_settings_path() -> Result<PathBuf, String> {
     Ok(hooks_dir()?.join("claude-settings.json"))
 }
 
@@ -157,7 +184,7 @@ fn hook_command(script: &str) -> String {
     format!("node \"{}\"", script)
 }
 
-/// 构造 Nezha 自有 Claude settings 值。
+/// 构造 灵妙 自有 Claude settings 值。
 ///
 /// - `include_hooks=true`:写入 hooks(数组型,Claude 会跨来源 merge + 按 command 去重),
 ///   不覆盖用户配置。
@@ -187,7 +214,7 @@ fn build_claude_settings_value(
     Value::Object(root)
 }
 
-/// 写入 Nezha 自有 Claude settings 文件。用 serde_json 序列化——Windows 路径里的
+/// 写入 灵妙 自有 Claude settings 文件。用 serde_json 序列化——Windows 路径里的
 /// 反斜杠会被正确转义;且传给 Claude 的是纯文件路径,不经历命令行字符串转义,
 /// 跨平台(含 Windows CreateProcess)安全。
 fn write_claude_settings(
@@ -198,29 +225,29 @@ fn write_claude_settings(
 ) -> Result<PathBuf, String> {
     let dir = hooks_dir()?;
     fs::create_dir_all(&dir).map_err(|e| format!("create {}: {}", dir.display(), e))?;
-    let path = nezha_claude_settings_path()?;
+    let path = lingmiao_claude_settings_path()?;
     let value = build_claude_settings_value(node_path, script, include_hooks, force_default_tui);
     let raw = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
     atomic_write(&path, &raw)?;
     Ok(path)
 }
 
-/// 当前 Nezha 自有 settings 文件是否需要存在。两个来源任一为真就需要:
+/// 当前 灵妙 自有 settings 文件是否需要存在。两个来源任一为真就需要:
 /// hook 链路可用 或 (AppSettings 开启 force_default_tui 且 Claude 版本支持 tui 字段)。
-fn nezha_claude_settings_needed() -> (bool, bool) {
+fn lingmiao_claude_settings_needed() -> (bool, bool) {
     let hooks_ok = usable_for("claude");
     let force_tui = crate::app_settings::load_settings_internal().claude_force_default_tui
         && crate::app_settings::claude_version_gte(CLAUDE_TUI_MIN_VERSION);
     (hooks_ok, force_tui)
 }
 
-/// 按当前 AppSettings + hook 状态重新生成 Nezha 自有 settings 文件;两者都不需要
+/// 按当前 AppSettings + hook 状态重新生成 灵妙 自有 settings 文件;两者都不需要
 /// 时删除文件,让 `--settings` 不再传入(`pty.rs` 看到路径不存在就跳过)。
 /// 在 `app_settings::save_*` 与 `install_hooks` / `uninstall_hooks` 之后调用,
 /// 保证文件内容与开关状态同步。
 pub fn regenerate_claude_settings() -> Result<(), String> {
-    let (include_hooks, force_default_tui) = nezha_claude_settings_needed();
-    let path = nezha_claude_settings_path()?;
+    let (include_hooks, force_default_tui) = lingmiao_claude_settings_needed();
+    let path = lingmiao_claude_settings_path()?;
     if !include_hooks && !force_default_tui {
         if path.exists() {
             let _ = fs::remove_file(&path);
@@ -239,7 +266,7 @@ pub fn regenerate_claude_settings() -> Result<(), String> {
 // 现版本走命令行 `--settings`,不再写用户 settings.json;以下函数仅用于清理
 // 旧版本曾注入用户 settings.json 的 `_nezha_managed` 条目。
 
-fn is_nezha_managed(value: &Value) -> bool {
+fn is_managed_entry(value: &Value) -> bool {
     value
         .as_object()
         .and_then(|obj| obj.get(NEZHA_MARKER_FIELD))
@@ -247,7 +274,7 @@ fn is_nezha_managed(value: &Value) -> bool {
         .is_some()
 }
 
-/// 从 settings JSON 对象上移除 Nezha hooks。
+/// 从 settings JSON 对象上移除 灵妙 hooks。
 fn uninject_claude_value(mut root: Value) -> Value {
     let Some(root_obj) = root.as_object_mut() else {
         return root;
@@ -262,7 +289,7 @@ fn uninject_claude_value(mut root: Value) -> Value {
         .collect();
     for key in event_keys {
         if let Some(arr) = hooks.get_mut(&key).and_then(|v| v.as_array_mut()) {
-            arr.retain(|entry| !is_nezha_managed(entry));
+            arr.retain(|entry| !is_managed_entry(entry));
         }
     }
     // 不删除空数组也不删除 hooks 对象本身,保留用户既有结构
@@ -324,7 +351,7 @@ fn toml_quote(s: &str) -> String {
     out
 }
 
-/// 将 Nezha 块写入(或更新)指定 TOML 内容。
+/// 将 灵妙 块写入(或更新)指定 TOML 内容。
 fn inject_codex_text(existing: &str, node_path: &str, script: &str) -> String {
     let block = build_codex_block(node_path, script);
     if let (Some(begin), Some(end)) = (existing.find(CODEX_BEGIN), existing.find(CODEX_END)) {
@@ -363,7 +390,7 @@ fn inject_codex_text(existing: &str, node_path: &str, script: &str) -> String {
     out
 }
 
-/// 从 TOML 内容里移除 Nezha 块。
+/// 从 TOML 内容里移除 灵妙 块。
 fn uninject_codex_text(existing: &str) -> String {
     let (Some(begin), Some(end)) = (existing.find(CODEX_BEGIN), existing.find(CODEX_END)) else {
         return existing.to_string();
@@ -409,7 +436,7 @@ fn inject_codex_config_at(path: &Path, node_path: &str, script: &str) -> Result<
     let updated = inject_codex_text(&existing, node_path, script);
     // 校验合法 TOML
     toml::from_str::<toml::Value>(&updated)
-        .map_err(|e| format!("Nezha-injected TOML parse error: {}", e))?;
+        .map_err(|e| format!("灵妙-injected TOML parse error: {}", e))?;
     atomic_write(path, &updated)
 }
 
@@ -530,7 +557,7 @@ pub fn ensure_installed() -> HookInstallStatus {
     };
     status.script_path = script.clone();
 
-    // Claude:命令行 --settings 模式——把 hooks 写进 Nezha 自有文件,启动任务时通过
+    // Claude:命令行 --settings 模式——把 hooks 写进 灵妙 自有文件,启动任务时通过
     // `--settings <path>` 传入,完全不修改用户的 ~/.claude/settings.json。
     // force_default_tui 由 AppSettings 控制,跟 hooks 共用同一份 settings 文件;
     // 但仅当 Claude 版本 ≥ CLAUDE_TUI_MIN_VERSION 才写 tui 字段,避免旧版严格校验报错。
@@ -560,7 +587,7 @@ pub fn ensure_installed() -> HookInstallStatus {
     status
 }
 
-/// 卸载 Nezha 注入的 hooks(不删除脚本本身)。
+/// 卸载 灵妙 注入的 hooks(不删除脚本本身)。
 pub fn uninstall() -> Result<(), String> {
     // Claude:settings 文件由 regenerate 按 AppSettings 决定——若 force_default_tui
     // 仍开启则保留 tui 字段、移除 hooks 字段;否则删文件。同时清理旧版本可能残留在
@@ -596,13 +623,13 @@ pub fn current_status() -> HookInstallStatus {
             .unwrap_or_default(),
         ..Default::default()
     };
-    // Claude 命令行模式:Nezha 自有 settings 文件 *且* 文件含 hooks 字段才算就绪——
+    // Claude 命令行模式:灵妙 自有 settings 文件 *且* 文件含 hooks 字段才算就绪——
     // force_default_tui 单独开启时文件存在但只含 tui 字段,不视为 hook 已安装。
-    if let Ok(p) = nezha_claude_settings_path() {
+    if let Ok(p) = lingmiao_claude_settings_path() {
         status.claude_installed = claude_settings_has_hooks(&p);
     }
     if let Ok(p) = codex_config_path() {
-        status.codex_installed = codex_config_has_nezha(&p);
+        status.codex_installed = codex_config_has_managed_block(&p);
     }
     status
 }
@@ -620,7 +647,7 @@ fn claude_settings_has_hooks(path: &Path) -> bool {
         .is_some_and(|h| !h.is_empty())
 }
 
-fn codex_config_has_nezha(path: &Path) -> bool {
+fn codex_config_has_managed_block(path: &Path) -> bool {
     let Ok(raw) = fs::read_to_string(path) else {
         return false;
     };
@@ -682,6 +709,51 @@ pub async fn uninstall_hooks() -> Result<(), String> {
 mod tests {
     use super::*;
 
+    // ── 外部契约冻结 ────────────────────────────────────────────────────────
+
+    #[test]
+    fn external_hook_contract_values_are_frozen() {
+        // 已注入用户 ~/.codex/config.toml 与历史 settings.json 的标识符,改值会让
+        // 应用认不出自己注入的 hook(重复注入 / 无法清理),或让存量 hook 脚本
+        // 收不到 task id(状态回传断链)。改名收益低、风险实在,一律冻结。
+        assert_eq!(NEZHA_MARKER_FIELD, "_nezha_managed");
+        assert!(CODEX_BEGIN.contains("nezha-managed-begin"));
+        assert_eq!(CODEX_END, "# <<< nezha-managed-end <<<");
+        assert!(HOOK_SCRIPT.contains("NEZHA_TASK_ID"));
+        assert!(HOOK_SCRIPT.contains("NEZHA_EVENT_DIR"));
+        assert!(HOOK_SCRIPT.contains("NEZHA_AGENT"));
+    }
+
+    #[test]
+    fn hook_script_lands_with_the_new_file_name() {
+        assert!(script_path().unwrap().ends_with("lingmiao-hook.mjs"));
+    }
+
+    // ── 路径归位(2026-10 命名清理)──────────────────────────────────────────
+
+    #[test]
+    fn hooks_and_events_dirs_live_under_lingmiao() {
+        let hooks = hooks_dir().unwrap();
+        assert!(hooks.ends_with("hooks"));
+        assert!(hooks.parent().unwrap().ends_with(".lingmiao"));
+        let events = events_root().unwrap();
+        assert!(events.ends_with("events"));
+        assert!(events.parent().unwrap().ends_with(".lingmiao"));
+    }
+
+    #[test]
+    fn hook_paths_never_reference_legacy_dir() {
+        // 旧目录不可被新代码触碰(既不读也不删):老用户的 ~/.codex/config.toml 可能
+        // 仍指向 ~/.nezha/hooks 下的脚本,node 缺失时 ensure_installed 早退不重写。
+        for p in [
+            hooks_dir().unwrap(),
+            script_path().unwrap(),
+            events_root().unwrap(),
+        ] {
+            assert!(!p.to_string_lossy().contains(".nezha"));
+        }
+    }
+
     // ── Claude settings 构造(命令行 --settings 模式)────────────────────────
 
     #[test]
@@ -723,24 +795,24 @@ mod tests {
         // 保证 Windows 路径是合法 JSON。
         let v = build_claude_settings_value(
             r"C:\node.exe",
-            r"C:\hooks\nezha-hook.mjs",
+            r"C:\hooks\lingmiao-hook.mjs",
             true,
             false,
         );
         let raw = serde_json::to_string(&v).unwrap();
-        assert!(raw.contains(r"C:\\hooks\\nezha-hook.mjs"));
+        assert!(raw.contains(r"C:\\hooks\\lingmiao-hook.mjs"));
         // 回环解析得到原始命令
         let parsed: Value = serde_json::from_str(&raw).unwrap();
         let cmd = parsed["hooks"]["SessionStart"][0]["hooks"][0]["command"]
             .as_str()
             .unwrap();
-        assert_eq!(cmd, "node \"C:\\hooks\\nezha-hook.mjs\"");
+        assert_eq!(cmd, "node \"C:\\hooks\\lingmiao-hook.mjs\"");
     }
 
     // ── Claude 旧版注入清理(迁移)────────────────────────────────────────────
 
     #[test]
-    fn claude_uninject_removes_nezha_only() {
+    fn claude_uninject_removes_managed_only() {
         // 模拟旧版本注入后的 settings:用户条目 + 带 marker 的 nezha 条目
         let injected = serde_json::json!({
             "hooks": {
@@ -754,7 +826,7 @@ mod tests {
         // Stop 数组里应只剩用户的条目
         let stop = restored["hooks"]["Stop"].as_array().unwrap();
         assert_eq!(stop.len(), 1);
-        assert!(!is_nezha_managed(&stop[0]));
+        assert!(!is_managed_entry(&stop[0]));
     }
 
     #[test]
@@ -851,7 +923,7 @@ command = \"echo user-stop\"\n";
 
     #[test]
     fn codex_inject_file_round_trip() {
-        let tmp = std::env::temp_dir().join(format!("nezha-codex-{}.toml", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("lingmiao-codex-{}.toml", std::process::id()));
         let _ = fs::remove_file(&tmp);
 
         inject_codex_config_at(&tmp, "/node", "/script.mjs").expect("inject");

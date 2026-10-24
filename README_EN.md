@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/images/logo.png" alt="Nezha Logo" width="150" />
+  <img src="docs/images/logo.png" alt="LingMiao Logo" width="150" />
 </p>
 
-<h1 align="center">Nezha: Three Heads, Six Arms — Programming in Parallel</h1>
+<h1 align="center">LingMiao: Three Heads, Six Arms — Programming in Parallel</h1>
 
 <p align="center">
 A lightweight cross-platform IDE purpose-built for AI coding.
@@ -35,26 +35,26 @@ A lightweight cross-platform IDE purpose-built for AI coding.
 </div>
 
 <p align="center">
-  <img src="docs/images/index.gif" alt="Nezha Product Showcase" width="80%" />
+  <img src="docs/images/index.gif" alt="LingMiao Product Showcase" width="80%" />
 </p>
 
-Nezha is a lightweight cross-platform IDE purpose-built for AI coding. It brings multi-project management, task lifecycle tracking, a native terminal experience, session playback, code browsing, and a complete Git workflow into a single interface — so you no longer need to switch back and forth between the terminal, editor, Git client, and session logs. A few mouse clicks are all it takes to jump between projects or tasks. The installer is just 7MB.
+LingMiao is a lightweight cross-platform IDE purpose-built for AI coding. It brings multi-project management, task lifecycle tracking, a native terminal experience, session playback, code browsing, and a complete Git workflow into a single interface — so you no longer need to switch back and forth between the terminal, editor, Git client, and session logs. A few mouse clicks are all it takes to jump between projects or tasks. The installer is just 7MB.
 
 [**中文文档 (Chinese Documentation)**](./README.md)
 
-## Why Nezha?
+## Why LingMiao?
 
-Traditional IDEs and editors like VS Code are fundamentally built around the human developer. In the era of manual programming, features such as plugin ecosystems, refactoring tools, and variable autocomplete were all designed to boost individual productivity. But today, humans write less code while AI writes more. Coding itself is becoming inherently parallel — something that was unimaginable before. Human attention, however, remains limited. Quickly tracking tasks across multiple projects is precisely the problem Nezha sets out to solve.
+Traditional IDEs and editors like VS Code are fundamentally built around the human developer. In the era of manual programming, features such as plugin ecosystems, refactoring tools, and variable autocomplete were all designed to boost individual productivity. But today, humans write less code while AI writes more. Coding itself is becoming inherently parallel — something that was unimaginable before. Human attention, however, remains limited. Quickly tracking tasks across multiple projects is precisely the problem LingMiao sets out to solve.
 
-Nezha is designed with an Agent-First philosophy. Its built-in terminal directly integrates native Claude Code and Codex, and on top of that it incorporates a task system, Git, Git Worktree, terminal, and code editor. For lighter workflows you no longer need to fire up a heavyweight IDE — you can close the loop on task dispatch, code review, and commits without interrupting your in-progress work on other projects.
+LingMiao is designed with an Agent-First philosophy. Its built-in terminal directly integrates native Claude Code and Codex, and on top of that it incorporates a task system, Git, Git Worktree, terminal, and code editor. For lighter workflows you no longer need to fire up a heavyweight IDE — you can close the loop on task dispatch, code review, and commits without interrupting your in-progress work on other projects.
 
 
-## Installing Nezha
+## Installing LingMiao
 
-Before using Nezha, make sure Claude Code / Codex is already installed. On the first launch you may see *"“NeZha” is damaged and can’t be opened. You should move it to the Trash."* This is caused by the installer being unsigned. Resolve it with the following command:
+Before using LingMiao, make sure Claude Code / Codex is already installed. On the first launch you may see *"“灵妙” is damaged and can’t be opened. You should move it to the Trash."* This is caused by the installer being unsigned. Resolve it with the following command:
 
 ``` bash
-xattr -rd com.apple.quarantine /Applications/nezha.app
+xattr -rd com.apple.quarantine /Applications/灵妙.app
 ```
 
 ## Core Features
@@ -82,7 +82,7 @@ Use the left-hand project sidebar to instantly toggle between multiple workspace
 
 ### 📊 Session Management
 
-In a traditional terminal, a session disappears the moment it ends — the only way to revisit it is to resume. In Nezha, sessions are automatically visualized once they finish, making it easy to look back through them. You can also pin important sessions for quick access.
+In a traditional terminal, a session disappears the moment it ends — the only way to revisit it is to resume. In LingMiao, sessions are automatically visualized once they finish, making it easy to look back through them. You can also pin important sessions for quick access.
 
 <p align="center">
   <img src="docs/images/task.png" alt="Task View" width="90%" />
@@ -116,7 +116,7 @@ One-click branch creation, AI-generated Git messages, a dedicated code review vi
 
 ## 🙏 Acknowledgments
 
-Nezha would not exist without the following outstanding open-source projects. Our deepest thanks to all of them:
+LingMiao would not exist without the following outstanding open-source projects. Our deepest thanks to all of them:
 
 - [Tauri](https://github.com/tauri-apps/tauri) — Build smaller, faster, and more secure desktop applications.
 - [React](https://github.com/facebook/react) — The JavaScript library for building user interfaces.

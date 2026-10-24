@@ -9,7 +9,7 @@ import { useI18n, pluralKey } from "../i18n";
 import s from "../styles";
 
 /** 任何位置触发该 CustomEvent 都会在 App 根挂载看板全屏浮层（见 App.tsx 的监听器）。 */
-export const OPEN_KANBAN_VIEW_EVENT = "nezha:open-kanban-view";
+export const OPEN_KANBAN_VIEW_EVENT = "lingmiao:open-kanban-view";
 
 /** 看板上每列最多渲染多少卡片，超出折叠为 "+N more"。 */
 const COLUMN_LIMIT = 5;

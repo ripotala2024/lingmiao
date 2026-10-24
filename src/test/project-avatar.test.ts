@@ -16,7 +16,7 @@ function project(id: string, name: string, path = `/repo/${name}`) {
 
 describe("initialsCandidates", () => {
   it("单词名取前两字，备选前三字", () => {
-    expect(initialsCandidates("nezha")).toEqual(["NE", "NEZ"]);
+    expect(initialsCandidates("lingmiao")).toEqual(["LI", "LIN"]);
   });
 
   it("多词名取各词首字母，备选依次加长", () => {
@@ -48,8 +48,8 @@ describe("hashString", () => {
 
 describe("resolveProjectAppearances", () => {
   it("没撞名的项目保留自然缩写", () => {
-    const result = resolveProjectAppearances([project("1", "nezha"), project("2", "alpha-beta")]);
-    expect(result.get("1")?.label).toBe("NE");
+    const result = resolveProjectAppearances([project("1", "lingmiao"), project("2", "alpha-beta")]);
+    expect(result.get("1")?.label).toBe("LI");
     expect(result.get("2")?.label).toBe("AB");
   });
 
@@ -89,7 +89,7 @@ describe("resolveProjectAppearances", () => {
   it("结果不依赖传入顺序（拖拽排序不改颜色 / 缩写）", () => {
     const a = project("1", "aftership-core");
     const b = project("2", "aftership-cli");
-    const c = project("3", "nezha");
+    const c = project("3", "lingmiao");
     const forward = resolveProjectAppearances([a, b, c]);
     const reversed = resolveProjectAppearances([c, b, a]);
     for (const id of ["1", "2", "3"]) {
@@ -98,7 +98,7 @@ describe("resolveProjectAppearances", () => {
   });
 
   it("新增项目不会改变已有项目的分配", () => {
-    const base = [project("1", "nezha", "/a"), project("2", "alpha", "/b")];
+    const base = [project("1", "lingmiao", "/a"), project("2", "alpha", "/b")];
     const before = resolveProjectAppearances(base);
     const after = resolveProjectAppearances([...base, project("3", "gamma", "/c")]);
     expect(after.get("1")).toEqual(before.get("1"));
@@ -108,15 +108,15 @@ describe("resolveProjectAppearances", () => {
 
 describe("resolveSingleProjectAppearance", () => {
   it("脱离 Provider 时也能给出合法结果", () => {
-    const result = resolveSingleProjectAppearance(project("1", "nezha"));
-    expect(result.label).toBe("NE");
+    const result = resolveSingleProjectAppearance(project("1", "lingmiao"));
+    expect(result.label).toBe("LI");
     expect(PROJECT_AVATAR_COLORS).toContain(result.color);
   });
 });
 
 describe("自定义外观", () => {
   it("自定义颜色优先，且自动项会避开它", () => {
-    const custom = { ...project("1", "nezha", "/a"), avatar: { color: "red" as const } };
+    const custom = { ...project("1", "lingmiao", "/a"), avatar: { color: "red" as const } };
     const other = project("2", "alpha", "/b");
     const result = resolveProjectAppearances([custom, other]);
     expect(result.get("1")?.color).toBe("red");
@@ -124,31 +124,31 @@ describe("自定义外观", () => {
   });
 
   it("自定义缩写 / emoji 直接生效，autoLabel 仍给出自然缩写", () => {
-    const withLabel = { ...project("1", "nezha"), avatar: { label: "NZ" } };
+    const withLabel = { ...project("1", "lingmiao"), avatar: { label: "NZ" } };
     const withEmoji = { ...project("2", "alpha-beta"), avatar: { emoji: "🚀" } };
     const result = resolveProjectAppearances([withLabel, withEmoji]);
     expect(result.get("1")?.label).toBe("NZ");
-    expect(result.get("1")?.autoLabel).toBe("NE");
+    expect(result.get("1")?.autoLabel).toBe("LI");
     expect(result.get("2")?.emoji).toBe("🚀");
     expect(result.get("2")?.autoLabel).toBe("AB");
   });
 
   it("自动缩写会避开别的项目的自定义缩写", () => {
-    const pinned = { ...project("1", "zeta", "/z"), avatar: { label: "NE" } };
-    const auto = project("2", "nezha", "/n");
+    const pinned = { ...project("1", "zeta", "/z"), avatar: { label: "LI" } };
+    const auto = project("2", "lingmiao", "/n");
     const result = resolveProjectAppearances([pinned, auto]);
-    expect(result.get("2")?.label).toBe("NEZ");
+    expect(result.get("2")?.label).toBe("LIN");
   });
 
   it("emoji 项目保留的自定义缩写不会占用自动缩写", () => {
     const withEmoji = {
       ...project("1", "zeta", "/z"),
-      avatar: { label: "NE", emoji: "🚀" },
+      avatar: { label: "LI", emoji: "🚀" },
     };
-    const auto = project("2", "nezha", "/n");
+    const auto = project("2", "lingmiao", "/n");
     const result = resolveProjectAppearances([withEmoji, auto]);
     expect(result.get("1")?.emoji).toBe("🚀");
-    expect(result.get("2")?.label).toBe("NE");
+    expect(result.get("2")?.label).toBe("LI");
   });
 });
 
@@ -176,9 +176,9 @@ describe("normalizeProjectAvatar", () => {
       normalizeProjectAvatar({
         color: "not-a-color" as never,
         emoji: " 👨‍👩‍👧 rocket ",
-        label: "  nezha ",
+        label: "  lingmiao ",
       }),
-    ).toEqual({ emoji: "👨‍👩‍👧", label: "nez" });
+    ).toEqual({ emoji: "👨‍👩‍👧", label: "lin" });
     expect(normalizeProjectAvatar({ label: "哪吒三太子" })).toEqual({ label: "哪吒" });
   });
 

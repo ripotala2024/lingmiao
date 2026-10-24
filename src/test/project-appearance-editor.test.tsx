@@ -6,8 +6,8 @@ import { I18nProvider } from "../i18n";
 
 const project = {
   id: "project-1",
-  name: "nezha",
-  path: "/workspace/nezha",
+  name: "lingmiao",
+  path: "/workspace/lingmiao",
   lastOpenedAt: 1,
 };
 
@@ -28,8 +28,8 @@ describe("ProjectAppearanceEditor", () => {
 
     // 拼音组合中:受控值原样回显(超过 3 个字母也不能截断,否则组合被打断)
     fireEvent.compositionStart(input);
-    fireEvent.change(input, { target: { value: "nezha" } });
-    expect(input).toHaveValue("nezha");
+    fireEvent.change(input, { target: { value: "lingmiao" } });
+    expect(input).toHaveValue("lingmiao");
     expect(onChange).not.toHaveBeenCalled();
 
     // 选字上屏:compositionend 时归一化 + 提交
@@ -41,9 +41,9 @@ describe("ProjectAppearanceEditor", () => {
   it("非组合输入按显示宽度截断到 3 个字母", () => {
     const { onChange } = renderEditor();
     const input = screen.getByRole("textbox", { name: "Initials" });
-    fireEvent.change(input, { target: { value: "nezha" } });
-    expect(onChange).toHaveBeenCalledWith({ label: "nez" });
-    expect(input).toHaveValue("nez");
+    fireEvent.change(input, { target: { value: "lingmiao" } });
+    expect(onChange).toHaveBeenCalledWith({ label: "lin" });
+    expect(input).toHaveValue("lin");
   });
 
   it("emoji 框同样等待组合结束，只保留一个字符", () => {

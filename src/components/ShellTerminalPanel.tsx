@@ -345,7 +345,7 @@ const ShellTerminalInstance = forwardRef<ShellTerminalInstanceHandle, {
     return (
       <div
         ref={containerRef}
-        className="nezha-xterm-host nezha-shell-xterm-host"
+        className="lingmiao-xterm-host lingmiao-shell-xterm-host"
         style={{
           position: "absolute",
           inset: 0,

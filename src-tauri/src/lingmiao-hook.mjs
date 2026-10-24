@@ -1,7 +1,10 @@
 #!/usr/bin/env node
-// Nezha hook bridge — managed by the Nezha desktop app.
+// 灵妙 hook bridge — managed by the 灵妙 desktop app.
 // 仅在 NEZHA_TASK_ID + NEZHA_EVENT_DIR 同时存在时收集事件,
 // 其它场景(用户手动启动 claude/codex)直接退出,零副作用。
+//
+// 变量名保留 NEZHA_ 前缀:这是已注入用户全局 Claude/Codex 配置的契约,
+// 改名会让存量 hook 收不到 task id,任务状态回传直接断链。
 
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";

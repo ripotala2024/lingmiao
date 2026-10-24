@@ -1,5 +1,13 @@
 # Changelog
 
+- fix(hooks): 修复 hook 目录与应用数据目录**分居**的问题。2026-06 改名漏改了 `hooks_dir()` / `events_root()`：hooks 与自有 claude-settings 落在 `~/.nezha/hooks`，而 `app_settings` 等模块走 `~/.lingmiao`。实测用户机器上 `~/.lingmiao/hooks` 里是 6 月的陈旧副本，真正生效的是旧目录。现统一复用 `storage::lingmiao_dir()`。两个目录里的文件都是瞬态的（脚本与 settings 每次启动 `atomic_write` 覆写、events 根目录启动时清空重建），故无需迁移；**旧目录保留不删**——老用户的 `~/.codex/config.toml` 里 marker 块可能仍指向旧路径，而 node 缺失时 `ensure_installed` 早退不会重写该块，此时删旧目录会让 hook 彻底失效且无任何报错。
+
+- fix(terminal): 修复在设置里改「插入换行组合键」后，运行中的终端不生效、必须重启应用的问题。`TerminalView` 用裸字面量 `"nezha:app-settings-changed"` 注册监听，而所有 dispatch 侧发的是常量 `APP_SETTINGS_CHANGED_EVENT`（`"lingmiao:app-settings-changed"`），事件名不匹配。现统一走常量导入。
+
+- refactor: 清理 2026-06 改名遗留的 nezha 命名——内部函数名与常量、`nezha-hook.mjs` → `lingmiao-hook.mjs`、CSS class 前缀、DnD MIME、window 自定义事件名、localStorage key、用户可见文案与文档。localStorage 的 6 个 key 带旧值回落（新 key 优先，缺失时读旧 key 并就地搬迁），其中 `rail-projects-ordered` 是一次性迁移哨兵，丢了会让 rail 排序迁移重跑、打乱用户手排顺序；`rg_rc_needs_line` 同时识别 rc 里的旧 `# added by nezha` 标记，避免每次兜底安装都追加一行 export。
+
+  **刻意保留的 nezha 字样**（改了会破坏兼容或变成假信息，各处均有就地注释）：`tauri.conf.json` 的 `identifier`（改了等于用户数据与通知权限全部换位置）、`NEZHA_TASK_ID` / `NEZHA_EVENT_DIR` / `NEZHA_AGENT` 环境变量与 `_nezha_managed` / Codex 块标记（已注入用户全局配置的契约，改名会让应用认不出自己注入的 hook、或让存量 hook 收不到 task id）、`config.rs` 的项目级 `.nezha` legacy 迁移路径与 `storage.rs` 的 `~/.nezha` → `~/.lingmiao` 全局迁移（删了老用户配置与项目列表读不到）、`notification.rs` 的 `nezha.hanshutx.com`（真实外部服务端点）、README badge 与致谢里指向上游 `hanshuaikang/nezha` 的链接（事实陈述）。
+
 - fix(new-task): 快捷技能标签的 slash 名补上 `aib:` 插件前缀（`/aib:superpowers-brainstorming`）。此前缺前缀的 `/superpowers-brainstorming` 匹配不到任何技能，点了没反应——slash 命令实际格式是 `/{plugin}:{name}`，与 `AUTO_ROUTE_SLASH`（`/aib:go`）同源。顺带收紧 `stripAutoRoutePrefix` 的边界判定：技能头与路由头同以 `/aib:` 开头，裸 `startsWith` 会把将来的 `/aib:go-deep` 腰斩成 `-deep`。
 
 - feat(agent): 新建任务可按**单个任务**指定模型、思考深度与 1M 上下文，全部以 CLI 参数传入（`--model` / `--effort`），不写 `~/.claude/settings.json`，与设置面板里那套「三档模型 + 1M 开关」的全局默认互不干扰（命令行优先级更高）。候选模型为**代码内固定表**（`src/config/claudeModels.ts`，15 条：Claude opus/sonnet/haiku 四档 + grok / gpt / deepseek / glm 各线路），不走网关 `/v1/models`——该端点是 OpenAI 兼容接口，既不含 Claude 模型也漏掉 deepseek / glm。**默认即 `claude-opus-5-5`**，取消「智能体默认」这一档，未选等于显式传 opus-5-5。1M 按 Claude 的 `<model>[1m]` 后缀约定编码（非独立 flag），除 haiku 两档外全部支持；因此不新增 Task 字段、随 `task.model` 一起持久化，resume / fork 自动沿用，切到 haiku 时自动去掉后缀。Codex 的任务模型配置（手填 + 本地 RPC 一次性初始化）保持不变。

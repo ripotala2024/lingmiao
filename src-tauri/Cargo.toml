@@ -4,7 +4,7 @@ version = "0.5.0-3"
 authors = ["hanshuaikang"]
 edition = "2021"
 default-run = "lingmiao"
-documentation = "https://github.com/hanshuaikang/nezha"
+documentation = "https://github.com/ripotala2024/lingmiao"
 readme = "../README.md"
 keywords = ["tauri", "desktop", "ai", "agent", "productivity"]
 categories = ["gui", "development-tools"]
@@ -49,7 +49,7 @@ hmac = "0.12"
 rand = "0.8"
 
 # 仅 Windows:关闭到托盘后进程常驻,需单实例守卫防止再次打开图标时启动重复后端
-# (两套 watcher/hook 抢写同一批 ~/.nezha 文件)。
+# (两套 watcher/hook 抢写同一批 ~/.lingmiao 文件)。
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-single-instance = "2"
 

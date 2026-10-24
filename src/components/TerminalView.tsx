@@ -29,7 +29,13 @@ import {
   unregisterActiveTerminal,
 } from "./terminalShared";
 import { attachLinuxIMEFix, attachMacWebKitShiftInputFix } from "./terminalInputFix";
-import { readDragPayload, toProjectRelative, formatTerminalRef } from "./file-explorer/dragUtils";
+import { APP_SETTINGS_CHANGED_EVENT } from "./app-settings/types";
+import {
+  readDragPayload,
+  toProjectRelative,
+  formatTerminalRef,
+  LINGMIAO_FILE_MIME,
+} from "./file-explorer/dragUtils";
 import "@xterm/xterm/css/xterm.css";
 
 interface ImagePreviewData {
@@ -407,8 +413,8 @@ export function TerminalView({
         });
     }
     loadNewlineShortcut();
-    window.addEventListener("nezha:app-settings-changed", loadNewlineShortcut);
-    return () => window.removeEventListener("nezha:app-settings-changed", loadNewlineShortcut);
+    window.addEventListener(APP_SETTINGS_CHANGED_EVENT, loadNewlineShortcut);
+    return () => window.removeEventListener(APP_SETTINGS_CHANGED_EVENT, loadNewlineShortcut);
   }, []);
 
   useEffect(() => {
@@ -475,12 +481,12 @@ export function TerminalView({
   return (
     <div
       ref={containerRef}
-      className="nezha-xterm-host"
+      className="lingmiao-xterm-host"
       onDragOver={
         projectPath
           ? (e) => {
               if (
-                e.dataTransfer.types.includes("application/x-nezha-file") ||
+                e.dataTransfer.types.includes(LINGMIAO_FILE_MIME) ||
                 e.dataTransfer.types.includes("Files")
               ) {
                 e.preventDefault();

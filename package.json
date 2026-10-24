@@ -4,13 +4,13 @@
   "version": "0.5.0-3",
   "description": "An Agent-First Application For Vibe Coding",
   "author": "Hanshuaikang",
-  "homepage": "https://github.com/hanshuaikang/nezha",
+  "homepage": "https://github.com/ripotala2024/lingmiao",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hanshuaikang/nezha.git"
+    "url": "git+https://github.com/ripotala2024/lingmiao.git"
   },
   "bugs": {
-    "url": "https://github.com/hanshuaikang/nezha/issues"
+    "url": "https://github.com/ripotala2024/lingmiao/issues"
   },
   "type": "module",
   "scripts": {
@@ -73,6 +73,7 @@
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.1",
+    "@types/node": "22.14.0",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.1",

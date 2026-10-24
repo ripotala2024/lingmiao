@@ -28,6 +28,7 @@ import {
 import { DEFAULT_UI_FONT, getDefaultMonoFont, isAutoDefaultMonoFont } from "./types";
 import type { FontFamily, ProjectAvatarStyle } from "./types";
 import { quoteFontName } from "./utils/fonts";
+import { readWithLegacyKey } from "./utils/legacyStorage";
 import { WelcomePage } from "./components/WelcomePage";
 import { ProjectPage } from "./components/ProjectPage";
 import { GitImportDialog } from "./components/GitImportDialog";
@@ -127,7 +128,10 @@ function persistProjectTasksQuietly(projectId: string, allTasks: Task[]) {
 // 老用户首次升级到拖拽排序版本时,把 projects 数组按 id 升序排一次并落盘,
 // 让上来看到的 rail 顺序和旧版本(railProjects useMemo 里的 sort)一致。
 // 之后用户拖拽产生的顺序由 projects 数组本身承载,不再排序。
-const RAIL_PROJECTS_ORDERED_KEY = "nezha:rail-projects-ordered";
+const RAIL_PROJECTS_ORDERED_KEY = "lingmiao:rail-projects-ordered";
+const LEGACY_RAIL_PROJECTS_ORDERED_KEY = "nezha:rail-projects-ordered";
+const ATTENTION_BADGE_KEY = "lingmiao:attentionBadge";
+const LEGACY_ATTENTION_BADGE_KEY = "nezha:attentionBadge";
 
 function isProjectsIdAscending(projects: Project[]): boolean {
   for (let i = 1; i < projects.length; i++) {
@@ -271,7 +275,7 @@ function getInitialTaskDisplayWindow(): TaskDisplayWindow {
 
 function getInitialAttentionBadge(): boolean {
   // 默认开启:项目栏显示待确认任务数量角标;关闭后回退为黄色小圆点
-  return localStorage.getItem("nezha:attentionBadge") !== "0";
+  return readWithLegacyKey(ATTENTION_BADGE_KEY, LEGACY_ATTENTION_BADGE_KEY) !== "0";
 }
 
 function getInitialFontFamily(key: string, fallback: FontFamily): FontFamily {
@@ -492,7 +496,7 @@ function App() {
   }, [taskDisplayWindow]);
 
   useEffect(() => {
-    localStorage.setItem("nezha:attentionBadge", attentionBadge ? "1" : "0");
+    localStorage.setItem(ATTENTION_BADGE_KEY, attentionBadge ? "1" : "0");
   }, [attentionBadge]);
 
   useEffect(() => {
@@ -535,7 +539,8 @@ function App() {
       // id 升序(老版本 handleOpen 把新项目插到首位,所以多半是降序),
       // 重排成 id 升序并落盘,与旧版 railProjects 的视觉顺序保持一致。
       // 之后顺序由用户拖拽决定,不再触发此分支。
-      const alreadyOrdered = localStorage.getItem(RAIL_PROJECTS_ORDERED_KEY) === "1";
+      const alreadyOrdered =
+        readWithLegacyKey(RAIL_PROJECTS_ORDERED_KEY, LEGACY_RAIL_PROJECTS_ORDERED_KEY) === "1";
       const projectsForState =
         alreadyOrdered || isProjectsIdAscending(loadedProjects)
           ? loadedProjects
@@ -787,7 +792,7 @@ function App() {
       immediate: boolean;
       launchMode: "local" | "worktree";
       baseBranch: string;
-      /** 任务关联的 git 根（worktree 创建于此目录的 .nezha/worktrees）。
+      /** 任务关联的 git 根（worktree 创建于此目录的 .lingmiao/worktrees）。
        *  缺省时回落 project.path，向后兼容老调用方。 */
       repoPath?: string;
     },

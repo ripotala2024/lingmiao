@@ -1313,7 +1313,7 @@ fn find_claude_session_in_sibling_dirs(main_dir: &Path, session_id: &str) -> Opt
 }
 
 /// 解析存量 `claudeSessionPath` 的真实落点。历史上任务在 worktree 里跑时，Claude
-/// 按进程 cwd 把 jsonl 写进 `<主仓编码>--claude-worktrees-<name>` 兄弟目录，但 nezha
+/// 按进程 cwd 把 jsonl 写进 `<主仓编码>--claude-worktrees-<name>` 兄弟目录，但灵妙
 /// 却把 sessionPath 记成主仓编码目录下的路径（从不存在）。原路径存在则直接返回；
 /// 否则取文件名 uuid，按 sibling 目录扫描回退到真实文件。
 ///

@@ -105,10 +105,6 @@ pub(crate) fn lingmiao_dir() -> Result<PathBuf, String> {
     Ok(home.join(".lingmiao"))
 }
 
-pub(crate) fn nezha_dir() -> Result<PathBuf, String> {
-    lingmiao_dir()
-}
-
 fn projects_path() -> Result<PathBuf, String> {
     Ok(lingmiao_dir()?.join("projects.json"))
 }

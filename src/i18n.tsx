@@ -13,7 +13,8 @@ interface I18nContextValue {
 
 const LANGUAGE_STORAGE_KEY = "lingmiao:language";
 
-const translations: Record<AppLanguage, Record<string, string>> = {
+/** 导出仅供测试校验 en/zh 对称性与文案约定；运行时请用 `useI18n().t`。 */
+export const translations: Record<AppLanguage, Record<string, string>> = {
   en: {
     "appSettings.title": "App Settings",
     "appSettings.section.application": "Application",
@@ -31,17 +32,17 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "appSettings.about": "About",
     "appSettings.thanks": "Thanks",
     "appSettings.thanks.contributorsTitle": "Code Contributors",
-    "appSettings.thanks.contributorsDesc": "Thanks to everyone who has contributed code to Nezha.",
+    "appSettings.thanks.contributorsDesc": "Thanks to everyone who has contributed code to LingMiao.",
     "appSettings.thanks.supportersTitle": "Thanks for the Support",
     "appSettings.thanks.supportersDesc":
-      "Thanks to the following creators for sharing and supporting Nezha.",
+      "Thanks to the following creators for sharing and supporting LingMiao.",
     "appSettings.thanks.copyName": "Click to copy the account name",
     "appSettings.thanks.openLink": "Open in browser",
     "appSettings.thanks.copied": "Copied",
     "appSettings.fonts": "Fonts",
     "appSettings.hooks": "Hook Integration",
     "appSettings.hooks.description":
-      "Nezha installs lightweight hooks into Claude Code and Codex (via your global config) so the app gets reliable task status and session linkage. Hooks are only active for tasks Nezha launches — invocations from other terminals are unaffected.",
+      "LingMiao installs lightweight hooks into Claude Code and Codex (via your global config) so the app gets reliable task status and session linkage. Hooks are only active for tasks LingMiao launches — invocations from other terminals are unaffected.",
     "appSettings.hooks.nodeFound": "Node detected at {path}",
     "appSettings.hooks.nodeMissing":
       "Node was not found in PATH. Install Node 18+ to enable hook-based task status and notifications.",
@@ -108,9 +109,9 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "appSettings.copyOnSelectHint":
       "When on, text selected in a terminal is copied to the clipboard as soon as you release the mouse — no Cmd/Ctrl+C needed. Note: every selection overwrites the clipboard.",
     "appSettings.sideloadedConpty": "Bundled ConPTY (Windows)",
-    "appSettings.sideloadedConptyToggle": "Use the newer ConPTY bundled with Nezha",
+    "appSettings.sideloadedConptyToggle": "Use the newer ConPTY bundled with LingMiao",
     "appSettings.sideloadedConptyHint":
-      "On some Windows builds the system ConPTY does not feed fullscreen TUI (Claude/Codex) output into scrollback, so the mouse wheel cannot scroll back. When on, terminals run on the newer ConPTY shipped with Nezha; turn off to fall back to the system ConPTY. Takes effect after restarting Nezha.",
+      "On some Windows builds the system ConPTY does not feed fullscreen TUI (Claude/Codex) output into scrollback, so the mouse wheel cannot scroll back. When on, terminals run on the newer ConPTY shipped with LingMiao; turn off to fall back to the system ConPTY. Takes effect after restarting LingMiao.",
     "appSettings.sideloadedConptyWindowsOnly": "Only applies on Windows. ",
     "appSettings.agentPaths": "Agent Installation Paths",
     "appSettings.installation": "Installation",
@@ -158,7 +159,6 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "appSettings.claudeForceDefaultTuiToggleLabel": "Always launch with tui=default",
     "appSettings.claudeForceDefaultTuiHint":
       "Inject --settings with tui=\"default\" so Claude uses the classic main-screen renderer instead of fullscreen. Recommended to avoid fullscreen side-effects in some terminals (CJK clipboard corruption, mouse-wheel hijacking). Requires Claude Code v2.1.110+.",
-    "appSettings.nezhaDescription": "Desktop task manager for AI coding agents",
     "appSettings.modelConfig": "Default Model Config",
     "appSettings.customModelPlaceholder": "Custom model ID",
     "appSettings.version": "Version",
@@ -709,7 +709,7 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "notification.loadingFailed": "Failed to load notifications",
     "notification.unread": "unread",
     "notification.noNotifications": "No notifications",
-    "tray.showApp": "Show Nezha",
+    "tray.showApp": "Show LingMiao",
     "tray.quit": "Quit",
     "toolbar.fileExplorer": "File Explorer",
     "toolbar.runScripts": "Run Scripts",
@@ -789,16 +789,16 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "appSettings.about": "关于",
     "appSettings.thanks": "感谢",
     "appSettings.thanks.contributorsTitle": "代码贡献者",
-    "appSettings.thanks.contributorsDesc": "感谢每一位为 Nezha 贡献过代码的开发者。",
+    "appSettings.thanks.contributorsDesc": "感谢每一位为灵妙贡献过代码的开发者。",
     "appSettings.thanks.supportersTitle": "感谢支持",
-    "appSettings.thanks.supportersDesc": "感谢以下博主对 Nezha 的转发和支持。",
+    "appSettings.thanks.supportersDesc": "感谢以下博主对灵妙的转发和支持。",
     "appSettings.thanks.copyName": "点击复制公众号名称",
     "appSettings.thanks.openLink": "在浏览器中打开",
     "appSettings.thanks.copied": "已复制",
     "appSettings.fonts": "字体",
     "appSettings.hooks": "Hook 集成",
     "appSettings.hooks.description":
-      "Nezha 会向 Claude Code 与 Codex 的全局配置注入轻量 hook，用于获取更可靠的任务状态与会话关联。Hook 仅对 Nezha 启动的任务生效，从其它终端发起的调用不受影响。",
+      "灵妙会向 Claude Code 与 Codex 的全局配置注入轻量 hook，用于获取更可靠的任务状态与会话关联。Hook 仅对灵妙启动的任务生效，从其它终端发起的调用不受影响。",
     "appSettings.hooks.nodeFound": "已检测到 Node:{path}",
     "appSettings.hooks.nodeMissing":
       "未在 PATH 中找到 Node。安装 Node 18+ 即可启用基于 hook 的任务状态与通知。",
@@ -865,9 +865,9 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "appSettings.copyOnSelectHint":
       "开启后,在终端中框选文本、松开鼠标即复制到剪贴板,无需再按 Cmd/Ctrl+C。注意:每次框选都会覆盖剪贴板内容。",
     "appSettings.sideloadedConpty": "内置 ConPTY(Windows)",
-    "appSettings.sideloadedConptyToggle": "使用 Nezha 内置的新版 ConPTY",
+    "appSettings.sideloadedConptyToggle": "使用灵妙内置的新版 ConPTY",
     "appSettings.sideloadedConptyHint":
-      "部分 Windows 上系统 ConPTY 不把全屏 TUI(Claude/Codex)的输出送入回滚缓冲,导致滚轮无法回滚。开启后终端改用 Nezha 内置的新版 ConPTY;关闭则回到系统内置版本。重启应用后生效。",
+      "部分 Windows 上系统 ConPTY 不把全屏 TUI(Claude/Codex)的输出送入回滚缓冲,导致滚轮无法回滚。开启后终端改用灵妙内置的新版 ConPTY;关闭则回到系统内置版本。重启应用后生效。",
     "appSettings.sideloadedConptyWindowsOnly": "仅 Windows 可用。",
     "appSettings.agentPaths": "智能体安装路径",
     "appSettings.installation": "安装",
@@ -911,7 +911,6 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "appSettings.claudeForceDefaultTuiToggleLabel": "始终以 tui=default 启动",
     "appSettings.claudeForceDefaultTuiHint":
       "通过 --settings 注入 tui=\"default\"，强制 Claude 走 classic 主屏渲染，避开 fullscreen 在部分终端的副作用（CJK 复制乱码、滚轮被劫持等）。需要 Claude Code v2.1.110+。",
-    "appSettings.nezhaDescription": "轻量级跨平台 AI IDE",
     "appSettings.modelConfig": "默认模型配置",
     "appSettings.customModelPlaceholder": "自定义模型 ID",
     "appSettings.version": "版本",
@@ -1443,7 +1442,7 @@ const translations: Record<AppLanguage, Record<string, string>> = {
     "notification.loadingFailed": "加载通知失败",
     "notification.unread": "未读",
     "notification.noNotifications": "暂无通知",
-    "tray.showApp": "显示 Nezha",
+    "tray.showApp": "显示灵妙",
     "tray.quit": "退出",
     "toolbar.fileExplorer": "文件浏览器",
     "toolbar.runScripts": "运行脚本",

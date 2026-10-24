@@ -5,7 +5,11 @@ import { CODE_EXTS } from "../../utils";
 import type { FileEntry, CrossProjectRef, MentionItem } from "./MentionPopover";
 import { useI18n } from "../../i18n";
 import { APP_PLATFORM } from "../../platform";
-import { readDragPayload, toProjectRelative } from "../file-explorer/dragUtils";
+import {
+  readDragPayload,
+  toProjectRelative,
+  LINGMIAO_FILE_MIME,
+} from "../file-explorer/dragUtils";
 import {
   FILE_TREE_POINTER_DRAG_EVENT,
   type FileTreePointerDragDetail,
@@ -867,7 +871,7 @@ export function PromptEditor({
         onDragOver={
           projectPath
             ? (e) => {
-                if (e.dataTransfer.types.includes("application/x-nezha-file")) {
+                if (e.dataTransfer.types.includes(LINGMIAO_FILE_MIME)) {
                   e.preventDefault();
                   e.dataTransfer.dropEffect = "copy";
                 }

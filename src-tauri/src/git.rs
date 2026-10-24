@@ -392,7 +392,7 @@ fn discover_git_roots_blocking(project_path: &str) -> Result<Vec<GitRoot>, Strin
             continue;
         }
         if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            // 跳过隐藏目录和 nezha 自身的目录
+            // 跳过隐藏目录和灵妙自身的目录
             if name.starts_with('.') || name == "node_modules" {
                 continue;
             }
@@ -1954,7 +1954,7 @@ mod tests {
     #[test]
     fn resolve_repo_path_accepts_sub_path_inside_project() {
         let project_dir =
-            std::env::temp_dir().join(format!("nezha-resolve-test-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("lingmiao-resolve-test-{}", uuid::Uuid::new_v4()));
         let sub_dir = project_dir.join("sub-repo");
         fs::create_dir_all(&sub_dir).unwrap();
         let project_str = path_to_string(&project_dir.canonicalize().unwrap()).unwrap();
@@ -1969,9 +1969,9 @@ mod tests {
     #[test]
     fn resolve_repo_path_rejects_path_outside_project() {
         let project_dir =
-            std::env::temp_dir().join(format!("nezha-resolve-test-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("lingmiao-resolve-test-{}", uuid::Uuid::new_v4()));
         let outside_dir =
-            std::env::temp_dir().join(format!("nezha-outside-test-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("lingmiao-outside-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&project_dir).unwrap();
         fs::create_dir_all(&outside_dir).unwrap();
         let project_str = path_to_string(&project_dir.canonicalize().unwrap()).unwrap();
@@ -2003,7 +2003,7 @@ mod tests {
     #[test]
     fn discovers_only_visible_first_level_repositories_in_name_order() {
         let project_dir =
-            std::env::temp_dir().join(format!("nezha-discover-test-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("lingmiao-discover-test-{}", uuid::Uuid::new_v4()));
         for relative in [
             "zeta/.git",
             "alpha/.git",
@@ -2040,9 +2040,9 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let project_dir =
-            std::env::temp_dir().join(format!("nezha-discover-project-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("lingmiao-discover-project-{}", uuid::Uuid::new_v4()));
         let outside_repo =
-            std::env::temp_dir().join(format!("nezha-discover-outside-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("lingmiao-discover-outside-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&project_dir).unwrap();
         fs::create_dir_all(outside_repo.join(".git")).unwrap();
         symlink(&outside_repo, project_dir.join("external-repo")).unwrap();
@@ -2063,13 +2063,13 @@ mod tests {
 
         // Worktree case: .git is a file rather than directory.
         let worktree_like =
-            std::env::temp_dir().join(format!("nezha-worktree-dir-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("lingmiao-worktree-dir-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&worktree_like).unwrap();
         fs::write(worktree_like.join(".git"), "gitdir: /tmp/elsewhere\n").unwrap();
         assert!(dir_is_git_repo(&worktree_like));
 
         let plain =
-            std::env::temp_dir().join(format!("nezha-non-git-dir-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("lingmiao-non-git-dir-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&plain).unwrap();
         assert!(!dir_is_git_repo(&plain));
 
