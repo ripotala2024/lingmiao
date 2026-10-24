@@ -277,7 +277,7 @@ export function AgentConfigPanel({
 
   /**
    * 把三档模型 + 1M 开关即时落到 ~/.claude/settings.json。
-   * 必须有这一步：AppSettings 只是 nezha 侧的偏好，关掉 1M 后若不同步，
+   * 必须有这一步：AppSettings 只是灵妙侧的偏好，关掉 1M 后若不同步，
    * claude settings.json 里的 `opus[1m]` 会残留并继续生效。
    */
   async function syncModelSettings() {

@@ -1,9 +1,9 @@
 // 感谢页数据。头像均已拉取到本地（src/assets/thanks/）并由 Vite 打包，
-// 以保证 Nezha 离线时也能正常展示。
+// 以保证灵妙离线时也能正常展示。
 //
 // - contributors：GitHub 上为 hanshuaikang/nezha 贡献过代码的开发者，按贡献量降序。
 //   数据来源：`gh api repos/hanshuaikang/nezha/contributors`
-// - supporters：在自媒体平台转发 / 支持过 Nezha 的博主，与官网
+// - supporters：在自媒体平台转发 / 支持过本项目的博主，与官网
 //   https://nezha.hanshutx.com/ 的「感谢支持」一致。
 
 // 贡献者头像

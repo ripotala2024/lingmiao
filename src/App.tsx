@@ -792,7 +792,7 @@ function App() {
       immediate: boolean;
       launchMode: "local" | "worktree";
       baseBranch: string;
-      /** 任务关联的 git 根（worktree 创建于此目录的 .nezha/worktrees）。
+      /** 任务关联的 git 根（worktree 创建于此目录的 .lingmiao/worktrees）。
        *  缺省时回落 project.path，向后兼容老调用方。 */
       repoPath?: string;
     },
