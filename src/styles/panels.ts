@@ -1483,6 +1483,20 @@ export const panels = {
     color: "var(--text-hint)",
     cursor: "pointer",
   },
+  cloudcliForm: {
+    display: "flex",
+    flexDirection: "column" as const,
+    gap: 2,
+    paddingTop: 4,
+  },
+  /** 密码 / api key / 重置确认等「需要停下来看一眼」的区块。 */
+  cloudcliSecretBox: {
+    marginTop: 8,
+    padding: "8px 10px",
+    border: "1px solid var(--border-dim)",
+    borderRadius: 6,
+    background: "var(--bg-secondary)",
+  },
 
   // 感谢页（ThanksPanel）
   thanksBody: {
