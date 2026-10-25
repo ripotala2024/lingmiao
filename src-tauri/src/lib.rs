@@ -434,6 +434,14 @@ pub fn run() {
             cloudcli::cloudcli_handoff_eligibility,
             cloudcli::cloudcli_hand_off_session,
             cloudcli::cloudcli_hand_back_session,
+            cloudcli::cloudcli_auth_status,
+            cloudcli::cloudcli_register,
+            cloudcli::cloudcli_verify_and_save_credentials,
+            cloudcli::cloudcli_create_api_key,
+            cloudcli::cloudcli_reset,
+            cloudcli::service::cloudcli_service_status,
+            cloudcli::service::cloudcli_start_service,
+            cloudcli::service::cloudcli_stop_service,
             analytics::read_session_metrics,
             session::read_session_messages,
             session::repair_session_path,
@@ -528,6 +536,11 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {
                 show_main_window(_app_handle);
+            }
+            // CloudCLI 服务跟随灵妙生命周期（Spec A §3.8）：不 detach、不开机自启。
+            // `kill_on_drop` 在进程被 exit 直接收走时不一定跑到，所以这里显式补一刀。
+            if let tauri::RunEvent::Exit = _event {
+                cloudcli::kill_service_on_exit();
             }
         });
 }

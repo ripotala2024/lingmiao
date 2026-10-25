@@ -5,10 +5,23 @@
 //! `authenticateToken` 中间件（JWT Bearer，7 天过期不可吊销），没有 CLI 能代管 token，
 //! 所以凭据落 `~/.lingmiao/cloudcli.json`（0600），JWT 只在进程内缓存。
 
+mod auth;
+/// `#[tauri::command]` 会连带生成 `__cmd__*` 宏，而 `pub use` 带不走宏——
+/// 服务相关命令必须以 `cloudcli::service::*` 的完整路径注册到 `invoke_handler!`。
+pub mod service;
+
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Duration;
+
+pub use auth::CloudCliAuthStatus;
+pub(crate) use service::kill_service_on_exit;
+
+use auth::{
+    backup_path_for, classify_login_error, classify_register_error, parse_api_key,
+    parse_needs_setup,
+};
 
 /// 本机 CloudCLI 的默认地址。服务自己默认监听 3001（`server/index.ts::SERVER_PORT`）。
 const DEFAULT_BASE_URL: &str = "http://127.0.0.1:3001";
@@ -78,21 +91,8 @@ fn save_config_to_disk(cfg: &CloudCliConfig) -> Result<(), String> {
     Ok(())
 }
 
-/// 服务自己写的 marker（`~/.cloudcli/local-server.json`），含实际监听地址。
-#[derive(Deserialize)]
-struct LocalServerMarker {
-    url: Option<String>,
-}
-
-fn marker_base_url() -> Option<String> {
-    let home = crate::platform::home_dir()?;
-    let raw = std::fs::read_to_string(home.join(".cloudcli").join("local-server.json")).ok()?;
-    let marker: LocalServerMarker = serde_json::from_str(&raw).ok()?;
-    marker.url.filter(|u| !u.trim().is_empty())
-}
-
 /// 三级回退：用户配置 > 服务 marker > 默认 127.0.0.1:3001。
-/// 同 `happy.rs::resolve_server_url` 的模式。
+/// 同 `happy.rs::resolve_server_url` 的模式。marker 的读取在 `service.rs`。
 fn resolve_base_url(cfg: Option<&CloudCliConfig>) -> String {
     if let Some(c) = cfg {
         let trimmed = c.base_url.trim();
@@ -100,7 +100,7 @@ fn resolve_base_url(cfg: Option<&CloudCliConfig>) -> String {
             return trimmed.to_string();
         }
     }
-    marker_base_url().unwrap_or_else(|| DEFAULT_BASE_URL.to_string())
+    service::marker_base_url().unwrap_or_else(|| DEFAULT_BASE_URL.to_string())
 }
 
 // ── URL 构造与入参校验 ───────────────────────────────────────────────────────
@@ -267,16 +267,28 @@ async fn authed_request(
     url: &str,
     cfg: &CloudCliConfig,
 ) -> Result<(Option<u16>, String), String> {
+    authed_request_with_body(method, url, cfg, None).await
+}
+
+/// `authed_request` 的带 body 版本。重试时 body 要重发，所以按值克隆而非消费。
+async fn authed_request_with_body(
+    method: reqwest::Method,
+    url: &str,
+    cfg: &CloudCliConfig,
+    body: Option<serde_json::Value>,
+) -> Result<(Option<u16>, String), String> {
     let client = reqwest::Client::new();
     let mut token = cached_or_fresh_token(&client, cfg).await?;
 
     for attempt in 0..2 {
-        let resp = client
+        let mut req = client
             .request(method.clone(), url)
             .bearer_auth(&token)
-            .timeout(REQUEST_TIMEOUT)
-            .send()
-            .await;
+            .timeout(REQUEST_TIMEOUT);
+        if let Some(b) = body.as_ref() {
+            req = req.json(b);
+        }
+        let resp = req.send().await;
         let resp = match resp {
             Ok(r) => r,
             // 连接失败：服务没跑。调用方据此返回「无结论」。
@@ -405,6 +417,267 @@ pub async fn cloudcli_hand_back_session(session_id: String) -> Result<HandbackRe
     }
 }
 
+// ── 批次 1：账号与凭据（设置面板卡片四）─────────────────────────────────────
+
+/// 免认证打一个 GET，返回 `(status, body)`；`status` 为 `None` 表示连接层失败。
+///
+/// 与 `authed_request` 的区别是不带 Bearer：`/api/auth/*` 与 `/health` 自己不要求认证，
+/// 而「服务可达但我们没凭据」正是卡片四要显示的中间态——带 Bearer 会先卡在取 token。
+async fn anon_request(
+    method: reqwest::Method,
+    url: &str,
+    body: Option<serde_json::Value>,
+) -> (Option<u16>, String) {
+    let client = reqwest::Client::new();
+    let mut req = client.request(method, url).timeout(REQUEST_TIMEOUT);
+    if let Some(b) = body {
+        req = req.json(&b);
+    }
+    match req.send().await {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            (Some(status), resp.text().await.unwrap_or_default())
+        }
+        Err(_) => (None, String::new()),
+    }
+}
+
+/// 一次 login 的 HTTP 状态是否足以授权把凭据写盘。
+///
+/// 抽成函数是为了让「只有校验成功才写盘」这条可测（Review Focus 2）。
+/// 服务不可达（`None`）同样不授权：无法校验的凭据落盘后，后续对账会静默 401，
+/// 而用户没有任何线索知道密码存错了。
+fn login_authorizes_persist(status: Option<u16>) -> bool {
+    matches!(status, Some(s) if (200..300).contains(&s))
+}
+
+/// 注册态 + 本地凭据 + 凭据是否可用。
+///
+/// **永不因服务不可达而 `Err`**（Review Focus 1）：`reachable=false` 且其余为 `None`。
+/// 服务没跑是常态，报错会让整个面板空白。
+#[tauri::command]
+pub async fn cloudcli_auth_status() -> Result<CloudCliAuthStatus, String> {
+    let cfg = tokio::task::spawn_blocking(load_config)
+        .await
+        .map_err(|e| e.to_string())?;
+    let base = resolve_base_url(cfg.as_ref());
+    let credentials_saved = cfg.is_some();
+
+    let url = format!("{}/api/auth/status", base.trim_end_matches('/'));
+    let (status, body) = anon_request(reqwest::Method::GET, &url, None).await;
+
+    let Some(code) = status else {
+        return Ok(CloudCliAuthStatus {
+            reachable: false,
+            needs_setup: None,
+            credentials_saved,
+            login_ok: None,
+            base_url: base,
+        });
+    };
+    // 可达但该端点异常（非 200）：仍算可达，needsSetup 无结论。
+    let needs_setup = if (200..300).contains(&code) {
+        parse_needs_setup(&body).ok()
+    } else {
+        None
+    };
+
+    // 只有「可达 + 有凭据」才值得试登录；否则 loginOk 保持无结论。
+    let login_ok = match cfg.as_ref() {
+        Some(c) => {
+            let login_url = format!("{}/api/auth/login", base.trim_end_matches('/'));
+            let (ls, _) = anon_request(
+                reqwest::Method::POST,
+                &login_url,
+                // 字段名必须是 username——填 email 值也认，但用 email 作字段名会失败。
+                Some(serde_json::json!({ "username": c.username, "password": c.password })),
+            )
+            .await;
+            ls.map(|s| (200..300).contains(&s))
+        }
+        None => None,
+    };
+
+    Ok(CloudCliAuthStatus {
+        reachable: true,
+        needs_setup,
+        credentials_saved,
+        login_ok,
+        base_url: base,
+    })
+}
+
+/// 一键注册：`POST /api/auth/register` → 成功后自动存凭据。
+///
+/// 已注册时上游抛 403 `AUTH_USER_ALREADY_CONFIGURED`（单用户硬锁），
+/// 经 `classify_register_error` 翻成「改用手填或清空重置」的 i18n key。
+#[tauri::command]
+pub async fn cloudcli_register(username: String, password: String) -> Result<(), String> {
+    let username = username.trim().to_string();
+    if username.is_empty() || password.is_empty() {
+        return Err("cloudcli.credentials.empty".into());
+    }
+    let base = resolve_base_url(
+        tokio::task::spawn_blocking(load_config)
+            .await
+            .map_err(|e| e.to_string())?
+            .as_ref(),
+    );
+    let url = format!("{}/api/auth/register", base.trim_end_matches('/'));
+    let (status, body) = anon_request(
+        reqwest::Method::POST,
+        &url,
+        Some(serde_json::json!({ "username": username, "password": password })),
+    )
+    .await;
+    match status {
+        None => Err("cloudcli.login.unreachable".into()),
+        Some(s) if (200..300).contains(&s) => {
+            persist_credentials(String::new(), username, password).await
+        }
+        Some(s) => Err(classify_register_error(s, &body).to_string()),
+    }
+}
+
+/// 手填已有账号：**先 login 校验，成功才写盘**（Review Focus 2）。
+///
+/// 这条路径是本批次的核心交付：CloudCLI 单用户硬锁，已用官方桌面版或终端注册过的
+/// 用户会卡在「needsSetup=false 但灵妙不知道密码」的中间态，而仅有的替代出路是
+/// 清空重置（毁掉已有账号与会话索引）。
+#[tauri::command]
+pub async fn cloudcli_verify_and_save_credentials(
+    base_url: String,
+    username: String,
+    password: String,
+) -> Result<(), String> {
+    let username = username.trim().to_string();
+    let base_url = base_url.trim().to_string();
+    if username.is_empty() || password.is_empty() {
+        return Err("cloudcli.credentials.empty".into());
+    }
+    // 校验用的地址与将要写盘的 base_url 必须是同一个，否则会「校验了 A、存了 B」。
+    let probe_cfg = CloudCliConfig {
+        base_url: base_url.clone(),
+        username: username.clone(),
+        password: password.clone(),
+    };
+    let base = resolve_base_url(Some(&probe_cfg));
+    let url = format!("{}/api/auth/login", base.trim_end_matches('/'));
+    let (status, _) = anon_request(
+        reqwest::Method::POST,
+        &url,
+        Some(serde_json::json!({ "username": username, "password": password })),
+    )
+    .await;
+    if !login_authorizes_persist(status) {
+        return Err(classify_login_error(status).to_string());
+    }
+    persist_credentials(base_url, username, password).await
+}
+
+/// 写盘 + 作废旧 token。**只应被已完成校验的路径调用。**
+async fn persist_credentials(
+    base_url: String,
+    username: String,
+    password: String,
+) -> Result<(), String> {
+    let cfg = CloudCliConfig {
+        base_url,
+        username,
+        password,
+    };
+    tokio::task::spawn_blocking(move || save_config_to_disk(&cfg))
+        .await
+        .map_err(|e| e.to_string())??;
+    // 换了账号，旧 token 作废。
+    *TOKEN_CACHE.lock() = None;
+    Ok(())
+}
+
+/// 签发 api key。返回明文——CloudCLI 只在创建时给一次，之后库里只存哈希前缀之外无法回看。
+///
+/// 能力边界有限（实测）：`ck_` key 对 `/api/providers/*` 与 WS 一律 401，
+/// 只对 `POST /api/agent` 有效。前端必须把这点说清，否则用户会拿它去配接管。
+#[tauri::command]
+pub async fn cloudcli_create_api_key(key_name: String) -> Result<String, String> {
+    let key_name = key_name.trim().to_string();
+    if key_name.is_empty() {
+        return Err("cloudcli.apiKey.nameRequired".into());
+    }
+    let cfg = tokio::task::spawn_blocking(load_config)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "cloudcli.credentials.missing".to_string())?;
+    let url = format!(
+        "{}/api/settings/api-keys",
+        resolve_base_url(Some(&cfg)).trim_end_matches('/')
+    );
+    let (status, body) = authed_request_with_body(
+        reqwest::Method::POST,
+        &url,
+        &cfg,
+        Some(serde_json::json!({ "keyName": key_name })),
+    )
+    .await?;
+    match status {
+        Some(s) if (200..300).contains(&s) => parse_api_key(&body),
+        Some(s) => Err(format!("cloudcli.apiKey.failed:{s}")),
+        None => Err("cloudcli.login.unreachable".into()),
+    }
+}
+
+/// 清空重置：停服务 → 等进程真退 → 备份 `auth.db` → 删库 → 删本地凭据。
+///
+/// 顺序是硬要求（Review Focus 4）：SQLite 被占用时删文件在 macOS 上会成功，
+/// 但进程仍持有旧 fd，表现为「重置后服务还在用老账号」。
+///
+/// `auth.db` 名为 auth，实际含会话索引（实测本机 24256 条）、项目列表、JWT secret、
+/// api keys、偏好与 vapid keys，所以备份是强制的，返回备份路径给前端展示。
+/// `~/.claude/projects/` 下的 transcript 本体不受影响。
+#[tauri::command]
+pub async fn cloudcli_reset() -> Result<String, String> {
+    // 服务在跑且不是我们的 → 拒绝。我们停不了别人的进程，带着占用去删库等于埋坑。
+    let status = service::cloudcli_service_status().await?;
+    if status.running {
+        if !status.owned_by_us {
+            return Err("cloudcli.reset.externalRunning".into());
+        }
+        service::cloudcli_stop_service().await?;
+        if !service::wait_service_gone(10_000).await {
+            return Err("cloudcli.reset.stopTimeout".into());
+        }
+    }
+
+    let db = service::auth_db_path().ok_or_else(|| "cloudcli.reset.noHome".to_string())?;
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let backup = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        if db.exists() {
+            let backup = backup_path_for(&db, now_ms);
+            // 先备份再删。copy 而非 rename：rename 在跨卷时失败，而备份失败必须
+            // 在删库之前暴露出来。
+            std::fs::copy(&db, &backup).map_err(|e| format!("备份 auth.db 失败: {e}"))?;
+            std::fs::remove_file(&db).map_err(|e| format!("删除 auth.db 失败: {e}"))?;
+            Ok(backup.to_string_lossy().to_string())
+        } else {
+            Ok(String::new())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    // 本地凭据也要清，否则面板仍显示「已接入」而服务那边账号已经不存在了。
+    tokio::task::spawn_blocking(|| {
+        if let Ok(p) = config_path() {
+            let _ = std::fs::remove_file(p);
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    *TOKEN_CACHE.lock() = None;
+
+    Ok(backup)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -517,5 +790,65 @@ mod tests {
         assert!(validate_session_id("../secrets").is_err());
         assert!(validate_session_id("").is_err());
         assert!(validate_session_id("6a904af3-21c0-4ad7-b723-06fdc43e8e4e").is_ok());
+    }
+
+    // ── 批次 1：认证与服务 ───────────────────────────────────────────────────
+    //
+    // 纯判定函数的测试跟着代码放在 `auth.rs` / `service.rs` 各自的 tests 模块里；
+    // 这里只留跨模块的契约测试。
+
+    #[test]
+    fn two_response_shapes_coexist_without_mixing() {
+        // 本模块同时打两种形状的端点，混用会在运行时静默取空：
+        //   /api/providers/* 包 {success,data} 信封
+        //   /api/auth/* 与 /api/settings/* 直出
+        // 这条测试把「两种形状并存」钉住，防止将来统一成一种解析。
+        let enveloped = r#"{"success":true,"data":{"sessionId":"s1","canHandOff":true,
+            "canHandBack":false,"handedOffAt":null,"reason":"OK"}}"#;
+        assert!(parse_eligibility(enveloped).is_ok());
+
+        let bare_key = r#"{"success":true,"apiKey":{"id":7,"keyName":"n","apiKey":"ck_abc"}}"#;
+        assert_eq!(parse_api_key(bare_key).expect("应解析"), "ck_abc");
+        assert!(!parse_needs_setup(r#"{"needsSetup":false}"#).expect("应解析"));
+
+        // 交叉喂：各自都认不出对方的形状，而不是解成空值
+        assert!(parse_api_key(enveloped).is_err());
+        assert!(parse_eligibility(bare_key).is_err());
+    }
+
+    /// 对真服务的联调，默认不跑。
+    ///
+    /// 跑法：`cargo +stable test cloudcli -- --ignored --nocapture`
+    /// 本机预期（已注册 + 凭据已配）：服务在跑时
+    /// `reachable=true, needsSetup=false, credentialsSaved=true, loginOk=true`；
+    /// 停掉服务后 `reachable=false` 且其余为 `None`，**且不报错**（Review Focus 1）。
+    #[tokio::test]
+    #[ignore = "需要本机 CloudCLI 服务，手动联调用"]
+    async fn live_auth_status_degrades_instead_of_erroring() {
+        let st = cloudcli_auth_status().await.expect("服务没跑也不该报错");
+        eprintln!("auth_status = {st:?}");
+        if st.reachable {
+            assert!(st.needs_setup.is_some(), "可达时应能取到 needsSetup");
+        } else {
+            // 不可达时三项全部无结论，面板据此显示「未运行」而非空白
+            assert!(st.needs_setup.is_none());
+            assert!(st.login_ok.is_none());
+        }
+        // credentialsSaved 只看本地文件，与服务是否可达无关
+        eprintln!("credentials_saved = {}", st.credentials_saved);
+    }
+
+    #[test]
+    fn only_a_successful_login_authorizes_writing_credentials_to_disk() {
+        // Review Focus 2：先写盘再校验会把一个错密码永久留在 ~/.lingmiao/cloudcli.json，
+        // 之后每次窗口获焦的对账都静默 401，而用户没有任何线索知道密码存错了。
+        assert!(login_authorizes_persist(Some(200)));
+        assert!(login_authorizes_persist(Some(201)));
+        // 密码错 → 不写
+        assert!(!login_authorizes_persist(Some(401)));
+        // 服务不可达 → 不写。无法校验的凭据不该落盘（下次对账同样静默 401）。
+        assert!(!login_authorizes_persist(None));
+        // 5xx → 不写
+        assert!(!login_authorizes_persist(Some(500)));
     }
 }
