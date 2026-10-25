@@ -151,10 +151,14 @@ export function InstallCard({
         </button>
       </div>
 
-      {/* 装不上时的出路。已装且最新的情况下不堆这些按钮。 */}
-      {state === "missing" && hasCommand ? (
+      {/* 装不上时的出路。已装且最新的情况下不堆这些按钮。
+          **算不出命令时也要渲染**：`DegradeActions` 内部已按 commands / prompt 各自
+          隐藏会执行或会复制空串的按钮，而官方文档链接不依赖探测——它是第三层的底，
+          而 `planFailed` 的文案明说「照下面的官方文档手动装」。整组关掉等于界面
+          承诺了一个不存在的东西。 */}
+      {state === "missing" ? (
         <DegradeActions
-          commands={[plan.cloudcliCommand]}
+          commands={hasCommand ? [plan.cloudcliCommand] : []}
           prompt={plan.diagnosticPrompt}
           docsUrl={plan.docsUrl}
           busy={busy}

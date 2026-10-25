@@ -65,16 +65,24 @@ const PLAN: CloudCliInstallPlan = {
 
 function renderInstallCard(over: {
   env: CloudCliEnvStatus;
+  plan?: CloudCliInstallPlan;
   latest?: string | null;
   checkingLatest?: boolean;
   busy?: boolean;
   nodeReady?: boolean;
 }) {
-  const { env, latest = null, checkingLatest = false, busy = false, nodeReady = true } = over;
+  const {
+    env,
+    plan = PLAN,
+    latest = null,
+    checkingLatest = false,
+    busy = false,
+    nodeReady = true,
+  } = over;
   return render(
     <InstallCard
       env={env}
-      plan={PLAN}
+      plan={plan}
       latest={latest}
       checkingLatest={checkingLatest}
       busy={busy}
@@ -184,6 +192,28 @@ describe("安装卡片", () => {
     expect(screen.getByText(/1\.37\.5\.4/)).toBeTruthy();
     expect(screen.queryByText("cloudcli.install.update")).toBeNull();
     expect(screen.queryByText("cloudcli.install.upToDate")).toBeNull();
+  });
+
+  it("算不出命令时仍给出官方文档链接（第三层的底）", () => {
+    // 文案明说「一直失败就照下面的官方文档手动装」，所以链接必须在。
+    // 之前为了挡住空命令的死按钮，把整个 DegradeActions 一起关掉了，
+    // 于是界面承诺了一个不存在的东西——截图才看出来。
+    renderInstallCard({
+      env: envWith({ cloudcli: MISSING }),
+      plan: {
+        ...PLAN,
+        nodeCommands: [],
+        cloudcliCommand: { label: "cloudcli.install.install", command: "" },
+        updateCommand: { label: "cloudcli.install.update", command: "" },
+        diagnosticPrompt: "",
+      },
+    });
+    expect(screen.getByText("cloudcli.install.planFailed")).toBeTruthy();
+    expect(screen.getByText("cloudcli.degrade.docs")).toBeTruthy();
+    // 但会执行 / 复制空串的按钮一个都不能有
+    expect(screen.queryByText("cloudcli.install.install")).toBeNull();
+    expect(screen.queryByText("cloudcli.degrade.askClaude")).toBeNull();
+    expect(screen.queryByText("cloudcli.degrade.copyPrompt")).toBeNull();
   });
 
   it("探测失败时给刷新按钮，不给安装按钮", () => {
