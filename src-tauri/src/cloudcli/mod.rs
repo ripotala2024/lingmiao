@@ -816,6 +816,55 @@ mod tests {
         assert!(parse_eligibility(bare_key).is_err());
     }
 
+    /// 错密码必须被拒且**不落盘**（Review Focus 2），对密码则落盘且权限 0600。
+    ///
+    /// 默认不跑：它会改写 `~/.lingmiao/cloudcli.json`。跑法——
+    /// `cargo +stable test cloudcli::tests::live_hand_fill -- --ignored --nocapture`
+    /// 前置：服务在跑、已有可用凭据（本测试会先读出来，结束时写回）。
+    #[tokio::test]
+    #[ignore = "会改写本机凭据文件，手动联调用"]
+    async fn live_hand_fill_rejects_wrong_password_without_persisting() {
+        let Some(original) = load_config() else {
+            eprintln!("本机没有已配凭据，跳过（这条要用真账号验）");
+            return;
+        };
+        let snapshot = std::fs::read_to_string(config_path().expect("路径可取")).expect("可读");
+
+        // 1. 错密码 → 必须报 badCredentials，且磁盘内容一字不变
+        let err = cloudcli_verify_and_save_credentials(
+            String::new(),
+            original.username.clone(),
+            "definitely-not-the-password".to_string(),
+        )
+        .await
+        .expect_err("错密码必须被拒");
+        assert_eq!(err, "cloudcli.login.badCredentials", "错密码的报错要能区分");
+        let after_bad = std::fs::read_to_string(config_path().expect("路径可取")).expect("可读");
+        assert_eq!(after_bad, snapshot, "校验失败绝不能写盘");
+
+        // 2. 对密码 → 落盘，且权限收紧到 0600（文件含明文密码）
+        cloudcli_verify_and_save_credentials(
+            String::new(),
+            original.username.clone(),
+            original.password.clone(),
+        )
+        .await
+        .expect("对密码应能写盘");
+        let reloaded = load_config().expect("写盘后应能读回");
+        assert_eq!(reloaded.username, original.username);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(config_path().expect("路径可取"))
+                .expect("可读")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "含明文密码的文件必须 0600，实际 {mode:o}");
+        }
+        eprintln!("手填路径实测通过：错密码未写盘，对密码落盘且 0600");
+    }
+
     /// 对真服务的联调，默认不跑。
     ///
     /// 跑法：`cargo +stable test cloudcli -- --ignored --nocapture`

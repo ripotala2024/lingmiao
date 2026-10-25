@@ -69,7 +69,9 @@ ErrorBoundary  (全局兜底)
 
 > **复用小组件**（被多处引用）：`StatusIcon` / `IconButton` / `ProjectAvatar`。
 >
-> **已拆出的子目录**（`src/components/<dir>/`）：`app-settings/` · `task-panel/` · `new-task/` · `file-explorer/` · `file-viewer/` · `git-diff/` · `git-view/` · `skill-hub/` · `project-rail/`——这些目录里是已经从主组件拆出来的子部件，新增功能优先继续往这些子目录加，不要回灌到根目录大文件里。
+> **已拆出的子目录**（`src/components/<dir>/`）：`app-settings/`（内含 `cloudcli/`）· `task-panel/` · `new-task/` · `file-explorer/` · `file-viewer/` · `git-diff/` · `git-view/` · `skill-hub/` · `project-rail/`——这些目录里是已经从主组件拆出来的子部件，新增功能优先继续往这些子目录加，不要回灌到根目录大文件里。
+>
+> **CloudCLI 设置面板**（`app-settings/cloudcli/`）：`CloudCliPanel` 编排 + `ServiceCard`（服务状态与启停）+ `AccountCard`（账号四动作）+ `CredentialForm`（手填与注册共用）+ `types.ts`（纯判定：`canStopService` / `accountActionAvailability` / `generateStrongPassword`）。入口受 `featureFlags.ts::CLOUDCLI_ENABLED` 门控（当前 `true`，门控点只有 `AppSettingsDialog.tsx::visibleNavItems`）。后续批次（Node 环境、安装管理、webview 入口、远程列表）继续往这个目录加卡片。
 
 状态从 `App.tsx` 通过 props 向下传递；异步更新通过 Tauri 通道/事件向上传递：
 - **agent 任务输出** — 通过 `tauri::ipc::Channel<String>`（前端 `new Channel<string>()`）由 `run_task` / `resume_task` 的 `onOutput` 参数传入，绕过事件总线的全局广播，直投 `useTerminalManager` 的批量写入流程
@@ -85,7 +87,7 @@ ErrorBoundary  (全局兜底)
 |--------|---------------|
 | `pty.rs` | 任务 / Shell 的 PTY 创建/读写、生命周期（`run_task` / `resume_task` / `cancel_task` / `complete_task` / `hand_off_task` / `send_input` / `resize_pty` / `open_shell` / `kill_shell` / `reset_task_process` / `get_active_task_ids`）。`cancel_task` 与 `hand_off_task` 共用 `release_task_process` + `release_plan(ReleaseKind)`——**终止路径不得先摘 pty reader 再发信号**，见下方「终止信号与 PTY 消费」 |
 | `session.rs` | Claude & Codex & Happy 的会话文件监听；终端输出兜底提取；`read_session_messages` / `export_session_markdown` |
-| `cloudcli.rs` | CloudCLI 会话驱动权切换（`cloudcli_config_status` / `cloudcli_save_config` / `cloudcli_handoff_eligibility` / `cloudcli_hand_off_session` / `cloudcli_hand_back_session`）。端点前缀是 **`/api/providers`** 且全部需 JWT Bearer；凭据存 `~/.lingmiao/cloudcli.json`（0600），JWT 仅内存缓存。`cloudcli_handoff_eligibility` 对「服务不可达 / 404 / 未配置」返回 `None` 而非 `Err`——对账在每次窗口获焦时跑，服务没开是常态 |
+| `cloudcli/` | CloudCLI 集成，分三个文件：<br>· `mod.rs` — 会话驱动权切换（`cloudcli_config_status` / `cloudcli_save_config` / `cloudcli_handoff_eligibility` / `cloudcli_hand_off_session` / `cloudcli_hand_back_session`）+ 账号与凭据（`cloudcli_auth_status` / `cloudcli_register` / `cloudcli_verify_and_save_credentials` / `cloudcli_create_api_key` / `cloudcli_reset`）<br>· `auth.rs` — 错误码分类、响应解析、备份路径等纯判定<br>· `service.rs` — 本机服务发现与启停（`cloudcli_service_status` / `cloudcli_start_service` / `cloudcli_stop_service`）<br><br>**响应有两种形状，不能混**：`/api/providers/*` 包 `{success, data}` 信封，`/api/auth/*` 与 `/api/settings/*` 直出。登录字段名必须是 `username`（填 email 值也认，字段名用 `email` 会失败）。凭据存 `~/.lingmiao/cloudcli.json`（0600），JWT 仅内存缓存。<br>**三条不可回退的约束**：① `cloudcli_auth_status` / `cloudcli_service_status` 对「服务不可达」返回降级状态而非 `Err`——对账与面板探测都在服务常态不开的前提下跑；② 凭据必须 login 校验成功才写盘（`login_authorizes_persist`），服务不可达同样不授权；③ 只停自己起的服务（`owned_by_us`，判定存 `Child` 句柄而非裸 pid 以排除 pid 复用），且 `running` 要求 marker 里的 pid 活着。启动服务必须注入 `CLAUDE_CLI_PATH`（`spawn_env`），不注入的失败态是「服务起来了但 web 里点不动 claude」。<br>注册命令须以 `cloudcli::service::*` 完整路径注册——`#[tauri::command]` 连带生成的 `__cmd__*` 宏 `pub use` 带不走 |
 | `happy.rs` | happy daemon 本地 HTTP 只读代理（`happy_available`、`happy_daemon_status`、`happy_daemon_ensure`、`happy_list_remote_sessions`、`happy_stop_remote_session`）；登录态查询/登出（`happy_auth_status`、`happy_auth_logout`） |
 | `storage.rs` | 基于文件的持久化（`load_projects` / `save_projects` / `load_project_tasks` / `save_project_tasks`） |
 | `fs.rs` | 文件系统命令（`read_dir_entries` / `read_file_content` / `read_image_preview` / `write_file_content` / `create_file` / `create_directory` / `delete_path` / `list_project_files` / `search_project_files` / `open_in_system_file_manager`），gitignore 标灰走进程内 `ignore` crate 匹配 |
