@@ -195,6 +195,8 @@ export const translations: Record<AppLanguage, Record<string, string>> = {
       "Takes over 10 minutes: better-sqlite3 is compiled locally. Needs Xcode Command Line Tools on macOS, node-gyp + MSVC on Windows.",
     "cloudcli.install.inShellHint":
       "Running in the embedded terminal. Watch the progress there — LingMiao cannot tell when it finishes, so refresh once it is done.",
+    "cloudcli.install.needsProjectHint":
+      "Install commands go to the embedded terminal of the project you have open. Open a project first — from the project picker there is no terminal to receive them.",
     "appSettings.language": "Language",
     "appSettings.appLanguage": "App Language",
     "appSettings.languageHint": "Controls the language used by the Lingmiao interface.",
@@ -1087,6 +1089,8 @@ export const translations: Record<AppLanguage, Record<string, string>> = {
       "耗时超过 10 分钟：better-sqlite3 要在本机编译。macOS 需要 Xcode Command Line Tools，Windows 需要 node-gyp + MSVC。",
     "cloudcli.install.inShellHint":
       "正在内嵌终端里跑。进度去那边看——灵妙拿不到完成信号，装完请点一次刷新。",
+    "cloudcli.install.needsProjectHint":
+      "安装命令会送到你当前打开的那个项目的内嵌终端。请先打开一个项目——在项目选择页没有终端接收它。",
     "appSettings.language": "语言",
     "appSettings.appLanguage": "应用语言",
     "appSettings.languageHint": "控制灵妙界面的显示语言。",

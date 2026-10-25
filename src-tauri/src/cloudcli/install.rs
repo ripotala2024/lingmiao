@@ -430,6 +430,25 @@ mod tests {
         assert!(p.contains("1.37.5.4"));
     }
 
+    /// 打印本机真实环境下的完整安装计划，供人工检查诊断提示词的内容
+    /// （Spec A §8 明确要求人工过一遍这段提示词）。
+    ///
+    /// Run: `cargo +stable test cloudcli::install::tests::live -- --ignored --nocapture`
+    #[test]
+    #[ignore = "依赖本机环境，需手动跑并人工检查输出"]
+    fn live_install_plan_for_manual_review() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let plan = rt.block_on(cloudcli_install_plan()).expect("探测永不应返回 Err");
+        println!("--- nodeCommands ---");
+        for c in &plan.node_commands {
+            println!("[{}] {}", c.label, c.command);
+        }
+        println!("--- install --- \n{}", plan.cloudcli_command.command);
+        println!("--- update --- \n{}", plan.update_command.command);
+        println!("--- docs --- \n{}", plan.docs_url);
+        println!("--- diagnosticPrompt ---\n{}", plan.diagnostic_prompt);
+    }
+
     #[test]
     fn diagnostic_prompt_is_in_chinese_like_the_rest_of_the_product() {
         // 提示词是给用户的 claude 看的，用户是中文用户

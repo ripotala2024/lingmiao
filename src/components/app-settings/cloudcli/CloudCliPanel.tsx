@@ -152,6 +152,10 @@ export function CloudCliPanel() {
    * 不做任何转义。提示词是多行 markdown，送进去会被 shell 逐行当命令执行，
    * 其中的反引号（`` `@cloudcli-ai/cloudcli` ``）还会触发命令替换。
    */
+  /** 界面上存在任何会派发 shell 命令的按钮时，才提示「命令送到当前项目的终端」。 */
+  const needsInstallAction =
+    (!env.node.path && plan.nodeCommands.length > 0) || !env.cloudcli.path;
+
   const askClaude = useCallback(() => {
     if (!plan.diagnosticPrompt) return;
     navigator.clipboard?.writeText(plan.diagnosticPrompt).catch(() => {});
@@ -245,6 +249,14 @@ export function CloudCliPanel() {
 
       {promptCopied ? (
         <div style={s.hooksPanelHint}>{t("cloudcli.degrade.promptCopied")}</div>
+      ) : null}
+
+      {/* `OPEN_AGENT_UPGRADE_EVENT` 的唯一监听方在 `ProjectPage`，而 `App.tsx:1927`
+          的 `!activeProject` 分支说明它与 `WelcomePage` 互斥渲染。从项目选择页点
+          安装会静默无反应——这是既有缺陷（claude/codex 升级与 happy 登录同样命中），
+          本批次只在文案上说清命令会送到哪里，不改事件机制（超范围）。 */}
+      {needsInstallAction ? (
+        <div style={s.hooksPanelHint}>{t("cloudcli.install.needsProjectHint")}</div>
       ) : null}
 
       <ServiceCard

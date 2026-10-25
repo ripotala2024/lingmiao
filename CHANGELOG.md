@@ -1,5 +1,33 @@
 # Changelog
 
+- feat(settings): CloudCLI 面板新增 Node 环境与安装/更新两张卡片（批次 2），并落地 Spec A §3.5 的三层降级。面板现在能回答「本机 node 够不够、CloudCLI 装没装、要不要更新」，缺环境时给一条可执行的出路——自动装、把带诊断上下文的提示词交给 Claude、或复制命令自己装。卡片顺序即依赖顺序（node → 安装 → 服务 → 账号），顺序错了用户会从最下面开始试、一路撞禁用按钮。
+
+  **安装动作全部走内嵌 shell，不在 Rust 里 spawn。** 三条都是实测出来的硬理由：① 非 nvm 环境下 `npm install -g` 要写 `/usr/local/lib/node_modules`，需要密码，而 Rust spawn 的 stdin 是 `null`，密码提示无处输入，表现为进程**永久卡住而不是报错**；② nvm 是 shell function 不是可执行文件（本机实测 `which nvm` 返回的是 `.zshrc` 里的函数定义，`sh -c 'nvm --version'` 报 command not found），Rust 根本调不到；③ 10 分钟的编译需要实时输出，而内嵌 shell 本来就是实时的——Spec A §5.1 卡片二要求「进度反馈且不阻塞 UI」，走内嵌 shell 这条设计压力直接消失，不必自造日志流与进度条（§5.1 原文是「建议」后台任务 + 实时日志，属建议而非硬约束）。**代价是灵妙拿不到退出码与报错输出**，补偿是**探测结果就是判据**：装上了版本号就会变，这比解析退出码可靠（npm 有时退 0 但包是坏的）。连带后果是安装按钮的 busy 只能靠 3 秒超时自解（内嵌 shell 不回报完成，不自解按钮会永久禁用），防的是连点出并发 `npm install` 抢同一个全局目录，真正的完成判据是用户点刷新。
+
+  **四段本机版本号 vs 三段 npm latest 判为「不需要更新」，这是正确行为而非 bug。** 本机 `cloudcli --version` 给 `1.37.5.4`，npm registry latest 实查是 `1.37.5`。上游自己的 `isNewerVersion`（`claudecodeui/server/modules/cli/cli.service.ts:70`）循环条件就是 `partIndex < 3`，**只比前三段**，所以照它的语义实现。朴素做法会错成两种：`local !== latest` 判「需要更新」，给出一个假的更新提示，用户跑一次 10 分钟的安装换来版本号没变；`parseFloat("1.37.5.4")` 得到 `1.37`，第三段整段丢失，连带把 `1.37.5` vs `1.37.9` 这种**真更新也漏报**。判定在 Rust（`cloudcli::env::needs_update`）与前端（`cloudcliUpdateAvailable`）各有一份——npm latest 由前端查，Rust 侧拿不到 latest，所以 Rust 那份没有生产调用方、是前端实现的跨语言语义锚点，两侧共用同一组测试用例。任一侧版本缺失或非法时一律判「不需要更新」：谎称有更新的代价是 10 分钟。
+
+  **`cloudcli --version` 往 stderr 喷 dotenv 噪音**（本机实测 `No .env file found or error reading it: ENOENT: no such file or directory, open '.../@cloudcli-ai/cloudcli/.env'`）。整段 `output` 当版本串的表现是卡片上显示一长串英文报错而不是版本号。所以解析**只取 stdout 且按行挑**——返回第一条形如 `v?数字(.数字)+` 的行（手写字符判定，仓库没有正则 crate 依赖），整段无版本号时返回 `None` 而不是返回噪音。
+
+  **「版本不够」只提示 + 给命令，绝不自动切版本**，这是本批次唯一能造成实际破坏的误操作路径。用户机器上的全局包（`@openai/codex`、bun、claude-mem worker、cloudcli 自己）都挂在当前 node 版本下，nvm 切版本会让它们集体从 PATH 消失、相关功能直接失效，而这是难以撤销的连带伤害，不该由一个「装 CloudCLI」的动作触发（Spec A §5.1 卡片一）。实现上 `canAutoInstallNode` **只在 `missing` 态返回 true**，`outdated` 与 `probeFailed` 一律 false；`DegradeActions` 另有一个 `copyOnly` prop 把「会执行的按钮」整组不渲染——做成 prop 而不是靠调用方不传 `onRunCommand`，后者在后续改动里容易失守。
+
+  **「没装」「版本不够」「探测失败」是三种状态，不许合并。** 判据：可执行路径为空 → 没装；路径有但版本解析不出来 → 探测失败；解析出来但 < 22 → 版本不够。把「探测失败」显示成「没装」会让用户去装一个其实已经存在的环境。`nodeCardState` 的四态判定**顺序要紧**：先看 `probeFailed`，再看路径是否为空，最后才看 `nodeSatisfied`——顺序反了会把「读不出版本」吃进「版本不够」，于是界面说「版本不够」而我们根本不知道版本是多少。node 下限 22 的依据是 CloudCLI 的 `.nvmrc` 写 `v22`（其 `package.json` 没有 `engines` 字段）；版本解析不出来时**保守判不满足**，谎称满足会让用户装到一半（`better-sqlite3` 编译时）才发现环境不对。
+
+  **`login_shell_path()` 是 `OnceLock`，应用启动时解析一次**，所以装完 node 后新路径不在缓存里，探测会报「还是没装」，而用户的合理反应是再装一遍。两层兜底：`detect_path` 走空时回退跑一次**交互**登录 shell（`$SHELL -l -i -c 'command -v node'`，交互 shell 会 source `.zshrc`，nvm 的 PATH 注入就在那里；只在探测走空时触发，不给常态加开销），以及界面上一句「刚装完还是显示没装？灵妙在启动时读一次 PATH，重启灵妙或点一次刷新」。同理 nvm 的探测**不能用 `detect_path`**——它是 shell function，判据改成 `$NVM_DIR/nvm.sh` 或 `~/.nvm/nvm.sh` 文件存在。
+
+  **§3.5 的第二层从「失败时自动弹」改成「随时可点」，且改为复制到剪贴板而非送进 shell。** 前者是因为安装走内嵌 shell 后灵妙拿不到退出码，**没有可触发的失败时刻**；后者是读代码核实的结果——`ShellTerminalPanel::sendCommand` 直接 `invoke("send_input")` 把字节写进 PTY，不做任何转义，而诊断提示词是多行 markdown，送进去会被 shell 逐行当命令执行，其中的反引号（`` `@cloudcli-ai/cloudcli` ``、`` `--registry=...` ``）还会触发命令替换。**与 Spec A §3.5 的另一处偏差**：它明确列了「完整报错输出」作为提示词的一项，而灵妙拿不到，所以提示词末尾改为明确请用户自己把终端里的报错贴上，不假装有。提示词的其余内容全部来自探测、不依赖报错：操作系统与版本、实际 node 版本与是否达标、cloudcli 版本、探测到的包管理器、推荐命令、镜像源、卡在哪一步，并点名 `better-sqlite3` 本地编译是安装失败的主要来源（macOS 需 Xcode CLT，Windows 需 node-gyp + MSVC）。
+
+  **包管理器优先级是实现者判断**（Spec A §5.1 允许调整但要求在 PR 说明）：mac **nvm 优先**（装在用户目录、不要 sudo，且与本机现状一致），无则 Homebrew；Windows **winget 优先**（系统自带、无需先装工具），无则 nvm-windows。一个包管理器都探测不到时 `node_install_commands` 返回**空 Vec**，前端据此落到第三层（可复制的命令串 + 官方文档链接）——不能给一个点下去什么都不发生的按钮。安装命令统一带 `--registry=https://registry.npmmirror.com`（AGENTS.md 镜像源规范，10 分钟里下载占相当一部分），更新命令钉 `@latest`（不钉的话 npm 可能直接复用本地缓存里的旧版本）。
+
+  **「没装 node」「node 版本不够」「Windows 的 winget / nvm-windows」三条路径未真机实测**，如实标注而不是含混过去。原因是本机 node 22.12.0 已达标且由 nvm 管理、且无 winget。覆盖到什么程度：判定与呈现有纯函数单测 + 组件测试（`missing` / `outdated` / `probeFailed` 三态各自渲染、`canAutoInstallNode` 在 `outdated` 下返回 false），Windows 的命令串有分支测试（`is_windows` 做成参数而非 `cfg!`，两平台分支都参与编译、都在 mac 上被覆盖——这是 §3.9 在本机唯一能验的部分）；**真实安装、真实切版本、Windows 真机全链路都没有证据**，随批次 4 交。**明确没有用临时 PATH 隔离硬造**：`env PATH=/usr/bin:/bin` 起灵妙能造出「没 node」，但那同时废掉 claude / codex / git 的路径，面板之外的功能全坏，观测到的现象不可归因。本批次最大的未知是「没装 node → 装 → 立刻识别到」这条好路径——兜底逻辑（交互 shell 回退 + 重启提示）有测试，但兜底是否够用没有真机证据。
+
+  **本机已验的**：node 22.12.0 绿勾、cloudcli 1.37.5.4、npm latest 实查 1.37.5、**不出更新按钮**（本批次核心交付，`live_probe_matches_this_machine` 固化了这个状态）；探测出的版本串干净（dotenv 噪音被滤掉）；包管理器探到 `nvm` 与 `brew`；诊断提示词导出后人工检查，带着真实的 `macos 27.0.1` / node / cloudcli 版本 / 包管理器 / 镜像源 / `better-sqlite3` 提示（`live_install_plan_for_manual_review` 可重跑）；latest 查询失败（离线）时既不说「已是最新」也不说「要更新」——查 latest 是网络请求，离线是常态，闪一下假结论比什么都不说更糟。
+
+  **顺带记录一个既有缺陷**（本批次不修，只在文案上说清）：`OPEN_AGENT_UPGRADE_EVENT` 的唯一监听方在 `ProjectPage`，而 `App.tsx` 的 `!activeProject` 分支说明它与 `WelcomePage` 互斥渲染，所以从项目选择页点安装会**静默无反应**。claude / codex 的升级按钮与 happy 登录同样命中这条，是既有缺陷而非本批次引入。本批次在有安装动作时加一句「安装命令会送到你当前打开的那个项目的内嵌终端，请先打开一个项目」，不改事件机制（超范围）。
+
+  **沿用批次 1 的分批偏差声明**：Spec A §3.10 要求首次合入即交齐全部证据，用户在 2026-10-25 明确要求分批，用户指示优先于设计文档的流程约束。推迟项：§5.2 右栏入口、§5.3 webview + token 注入、§7.1 sample 对照（批次 3）；§5.4 远程服务器列表、§3.9 Windows 全链路实测（批次 4）。
+
+  查 npm latest 复用 `fetch_latest_agent_version`（`agent_npm_package` 加一条 `"cloudcli" => "@cloudcli-ai/cloudcli"`），直接继承它的 15 分钟缓存与 8s 超时。**没有改 `useAgentLatestVersion`**——它的 `UpgradeAgent` 是 `"claude" | "codex" | "happy"` 的联合类型且 `triggerUpgrade` 里有 claude 专属分支，改它会牵动 `HappyPanel` 与 `agent-upgrade.test.tsx`，超出「只新增」的约束。
+
 - feat(settings): 设置对话框 agents 分区新增 CloudCLI 面板（批次 1：服务状态 + 账号与凭据两张卡片）。此前要启用会话接管只能手写 `~/.lingmiao/cloudcli.json` 再 `chmod 600`，现在面板里就能接入。
 
   **「手填已有账号」是这一批的核心交付，而不是一个便利选项。** CloudCLI 是单用户硬锁（`auth.service.ts` 在已有用户时直接抛 403 `AUTH_USER_ALREADY_CONFIGURED`），已经用官方桌面版或终端注册过的用户会卡在一个中间态：`needsSetup` 是 `false`，但灵妙不知道密码。没有手填入口时，这类用户唯一的出路是清空重置——而那会毁掉已有账号连同整个 `auth.db`（本机实测 24256 条会话索引）。所以注册与手填是互斥呈现的：未注册给「注册账号」，已注册给「填写已有账号」，点错了的那条路本来也会被服务端拒掉。

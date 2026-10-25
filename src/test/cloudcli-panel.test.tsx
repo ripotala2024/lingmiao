@@ -404,6 +404,21 @@ describe("CloudCLI 面板（四卡片）", () => {
     expect(screen.queryByText("cloudcli.install.update")).toBeNull();
   });
 
+  it("有安装动作时说明命令会送到哪里", async () => {
+    // OPEN_AGENT_UPGRADE_EVENT 的唯一监听方在 ProjectPage，与 WelcomePage 互斥渲染。
+    // 从项目选择页点安装会静默无反应——既有缺陷，本批次只在文案上说清。
+    wire({ env: { ...ENV_OK, cloudcli: MISSING_PROBE } });
+    render(<CloudCliPanel />);
+    await waitFor(() => expect(screen.getByText("cloudcli.install.needsProjectHint")).toBeTruthy());
+  });
+
+  it("环境齐备时不显示那条提示（没有按钮会派发命令）", async () => {
+    wire();
+    render(<CloudCliPanel />);
+    await waitFor(() => expect(screen.getByText("cloudcli.install.state.installed")).toBeTruthy());
+    expect(screen.queryByText("cloudcli.install.needsProjectHint")).toBeNull();
+  });
+
   it("node 不达标时 CloudCLI 安装按钮禁用", async () => {
     wire({
       env: {
