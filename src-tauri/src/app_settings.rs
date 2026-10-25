@@ -177,6 +177,14 @@ pub struct AppSettings {
     /// 回到系统内置 ConPTY。详见 platform/windows.rs::preload_sideloaded_conpty。
     #[serde(default = "default_use_sideloaded_conpty")]
     pub use_sideloaded_conpty: bool,
+    /// 右栏 CloudCLI 入口的打开方式：true = 内建 webview 窗口（注入 token、免登录），
+    /// false = 系统浏览器（要手动登录，但 JWT 7 天有效，实际是 7 天一次）。
+    ///
+    /// 这是 Spec A §7.1 的退路开关：webview 窗口与灵妙主窗口共处一个进程家族，
+    /// 若实测发现它干扰终端选区/IME，摘掉的只是这个开关的默认值而不是整条功能。
+    /// 默认 true——默认值应当是设计意图，退路是「发现干扰后能切」而非「默认先退」。
+    #[serde(default = "default_true")]
+    pub cloudcli_open_in_webview: bool,
     #[serde(default)]
     pub claude_model_catalog: AgentModelCatalog,
     #[serde(default)]
@@ -204,6 +212,7 @@ impl Default for AppSettings {
             open_file_panel_on_project_open: default_true(),
             terminal_copy_on_select: false,
             use_sideloaded_conpty: default_use_sideloaded_conpty(),
+            cloudcli_open_in_webview: default_true(),
             claude_model_catalog: AgentModelCatalog::default(),
             codex_model_catalog: AgentModelCatalog::default(),
         }
@@ -598,6 +607,7 @@ fn normalize_settings(settings: AppSettings) -> AppSettings {
         open_file_panel_on_project_open: settings.open_file_panel_on_project_open,
         terminal_copy_on_select: settings.terminal_copy_on_select,
         use_sideloaded_conpty: settings.use_sideloaded_conpty,
+        cloudcli_open_in_webview: settings.cloudcli_open_in_webview,
         claude_model_catalog: normalize_catalog(settings.claude_model_catalog),
         codex_model_catalog: normalize_catalog(settings.codex_model_catalog),
     }
@@ -629,6 +639,7 @@ fn load_settings_unlocked() -> AppSettings {
             open_file_panel_on_project_open: default_true(),
             terminal_copy_on_select: false,
             use_sideloaded_conpty: default_use_sideloaded_conpty(),
+            cloudcli_open_in_webview: default_true(),
             claude_model_catalog: AgentModelCatalog::default(),
             codex_model_catalog: AgentModelCatalog::default(),
         });
@@ -1029,6 +1040,27 @@ pub async fn save_open_file_panel_on_project_open(enabled: bool) -> Result<AppSe
     .map_err(|e| e.to_string())?
 }
 
+/// Spec A §7.1 的退路开关。偏好存这里而不是 `~/.lingmiao/cloudcli.json`：
+/// 那个文件装的是凭据（0600，含明文密码），改一个 UI 开关不该重写含密码的文件。
+#[tauri::command]
+pub async fn save_cloudcli_open_in_webview(enabled: bool) -> Result<AppSettings, String> {
+    tokio::task::spawn_blocking(move || {
+        let _guard = settings_lock().lock();
+        let mut settings = load_settings_unlocked();
+        settings.cloudcli_open_in_webview = enabled;
+
+        let dir = lingmiao_dir()?;
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = settings_path()?;
+        let normalized = normalize_settings(settings);
+        let raw = serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?;
+        atomic_write(&path, &raw)?;
+        Ok::<AppSettings, String>(normalized)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn save_terminal_copy_on_select(enabled: bool) -> Result<AppSettings, String> {
     tokio::task::spawn_blocking(move || {
@@ -1351,6 +1383,25 @@ pub async fn get_system_fonts() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_in_webview_defaults_to_true_for_settings_written_before_this_field() {
+        // 存量用户的 settings.json 里没有这个字段。缺字段默认 false 的话，
+        // 升级后入口会静默从 webview 变成外部浏览器——自动登录消失，
+        // 而用户什么都没改过。
+        let s: AppSettings = serde_json::from_str("{}").unwrap();
+        assert!(s.cloudcli_open_in_webview);
+        assert!(AppSettings::default().cloudcli_open_in_webview);
+    }
+
+    #[test]
+    fn an_explicit_false_survives_a_round_trip() {
+        // 这个 false 是 §7.1 的退路。序列化丢掉它 = 用户关掉 webview 后重启又开回来。
+        let mut s = AppSettings::default();
+        s.cloudcli_open_in_webview = false;
+        let back: AppSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(!back.cloudcli_open_in_webview);
+    }
 
     #[test]
     fn test_agent_npm_package_maps_known_agents() {

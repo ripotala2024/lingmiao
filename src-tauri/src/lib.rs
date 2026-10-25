@@ -334,24 +334,36 @@ pub fn run() {
             codex_rpc: Arc::new(Mutex::new(None)),
         })
         .on_window_event(|window, event| {
+            // ⚠️ 这个 handler 对**所有**窗口生效。hide-on-close 只对主窗口成立——
+            // 它有托盘/Dock 唤回入口,而 CloudCLI 窗口(label `cloudcli-local`)没有:
+            // 托盘「显示灵妙」与 Dock Reopen 都只认 `main`(见 show_main_window)。
+            // 不加这道守卫,用户点 CloudCLI 窗口的红灯只是把它隐藏,进程里留着一个
+            // 持有 JWT 的 webview,而且没有任何入口能把它找回来。
+            let is_main = window.label() == "main";
             // macOS: 点关闭按钮(红灯)时隐藏窗口而非退出,与 Cmd+W 行为一致;
             // 点 Dock 图标可唤回(见下方 Reopen 处理)。
             // 其他平台没有托盘/Dock 唤回入口,保持默认退出行为,避免窗口隐藏后无法找回。
             #[cfg(target_os = "macos")]
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                hide_window_to_dock(window.clone());
-                api.prevent_close();
+                if is_main {
+                    hide_window_to_dock(window.clone());
+                    api.prevent_close();
+                }
             }
             // Windows: 点关闭按钮(X)时隐藏窗口到托盘而非退出;
             // 从托盘图标左键点击或右键菜单「显示灵妙」唤回,「退出」才真正结束进程。
             #[cfg(target_os = "windows")]
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let _ = window.hide();
-                api.prevent_close();
+                if is_main {
+                    let _ = window.hide();
+                    api.prevent_close();
+                }
             }
             // 其他平台(Linux)没有托盘唤回入口,保持默认退出行为,避免窗口隐藏后无法找回。
             #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-            let _ = (window, event);
+            let _ = (window, event, is_main);
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            let _ = is_main;
         })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -443,6 +455,7 @@ pub fn run() {
             cloudcli::service::cloudcli_start_service,
             cloudcli::service::cloudcli_stop_service,
             cloudcli::install::cloudcli_env_and_plan,
+            cloudcli::webview::cloudcli_open_window,
             analytics::read_session_metrics,
             session::read_session_messages,
             session::repair_session_path,
@@ -469,6 +482,7 @@ pub fn run() {
             app_settings::save_terminal_scrollback,
             app_settings::save_open_file_panel_on_project_open,
             app_settings::save_terminal_copy_on_select,
+            app_settings::save_cloudcli_open_in_webview,
             app_settings::detect_agent_paths,
             app_settings::detect_agent_versions_for_settings,
             app_settings::fetch_latest_agent_version,

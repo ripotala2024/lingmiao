@@ -453,6 +453,12 @@ pub(super) fn auth_db_path() -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    /// `SERVICE_CHILD` 是进程级单例，而两条 `stopping_*` 测试都要往里塞自己的子进程。
+    /// cargo 默认并行跑测试，于是先到的那条会被后到的那条用 `take()` 摘走句柄，
+    /// `terminate_service_child` 返回 `Ok(None)` → `expect("应有退出状态")` panic。
+    /// 表现为随机失败（实测 8 次里 3 次），且与被测逻辑无关。
+    static SERVICE_CHILD_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn lan_urls_only_listed_when_bound_to_all_interfaces() {
         // 绑 127.0.0.1 时给局域网地址是误导——手机连不上
@@ -563,6 +569,7 @@ mod tests {
         // 用退出状态观测收到的信号，而不是靠 shell trap 写标记文件——
         // 非交互 `sh -c` 的 trap 行为在不同 spawn 环境下不一致（实测过），
         // 而退出状态是内核给的事实：被信号杀死的进程 `signal()` 就是那个信号号。
+        let _serial = SERVICE_CHILD_TEST_LOCK.lock();
         let mut cmd = tokio::process::Command::new("sleep");
         cmd.arg("30").kill_on_drop(true);
         let child = cmd.spawn().expect("应能起 sleep");
@@ -589,6 +596,7 @@ mod tests {
     async fn stopping_falls_back_to_kill_when_term_is_ignored() {
         // 优雅终止不能变成无限等待：忽略 TERM 的进程必须在超时后被硬杀，
         // 否则「停止服务」会卡住 UI 且端口一直被占。
+        let _serial = SERVICE_CHILD_TEST_LOCK.lock();
         let mut cmd = tokio::process::Command::new("sh");
         cmd.arg("-c")
             .arg("trap '' TERM; while :; do sleep 0.05; done")

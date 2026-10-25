@@ -3,9 +3,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "../../../i18n";
 import s from "../../../styles";
 import { dispatchShellCommand } from "../shellCommandEvent";
+import { APP_SETTINGS_CHANGED_EVENT } from "../types";
 import { AccountCard, type HandFillInput } from "./AccountCard";
 import { InstallCard } from "./InstallCard";
 import { NodeCard } from "./NodeCard";
+import { OpenModeCard } from "./OpenModeCard";
 import { ServiceCard } from "./ServiceCard";
 import type {
   CloudCliAuthStatus,
@@ -66,7 +68,7 @@ const PLAN_UNKNOWN: CloudCliInstallPlan = {
 const API_KEY_NAME = "lingmiao";
 
 /**
- * CloudCLI 设置面板（四卡片）。
+ * CloudCLI 设置面板（五卡片）。
  *
  * **卡片顺序即依赖顺序**：没 node 装不了 cloudcli，没 cloudcli 起不了服务，服务不跑
  * 配不了账号。顺序错了用户会从最下面开始试，一路撞禁用按钮。
@@ -107,6 +109,20 @@ export function CloudCliPanel() {
     setAuth(au.status === "fulfilled" ? au.value : AUTH_UNKNOWN);
     // 刷新后重新呈现复制结果，否则那条提示会永久留在面板上（#5）。
     setPromptCopied(false);
+    // 广播给右栏入口（`CloudCliLaunchButton`）。它只在 `visible` 翻转或收到这个
+    // 事件时重新探测，而设置对话框挂在同一个 `ProjectPage` 里（TaskPanel →
+    // SidebarFooterActions），开关对话框时 `visible` 不变。
+    //
+    // 不广播的后果不只是「状态过时」：入口的过时状态是 **disabled**，而禁用的按钮
+    // 点不出 click、也就拿不到 toast。用户照 tooltip 说的去启动服务、连好账号、
+    // 关掉对话框，回来发现按钮还是灰的、tooltip 还是那句——tooltip 让他做的那件
+    // 事，恰好是不会刷新它的那件事。
+    //
+    // 复用这个既有事件而不另开一个：它的其它监听者（`TerminalView`、
+    // `terminalCopyHelper`、`NewTaskView`、`ShortcutsPanel`）收到后只是各自重读一次
+    // `load_app_settings`，幂等且便宜，而面板刷新只在打开面板与用户点刷新时发生。
+    // 换成专用事件要新增一个常量与一处监听，收益不抵这点开销。
+    window.dispatchEvent(new Event(APP_SETTINGS_CHANGED_EVENT));
   }, []);
 
   /** 查 npm latest。离线是常态——失败就把 latest 留 null，卡片据此不下结论。 */
@@ -268,6 +284,8 @@ export function CloudCliPanel() {
         onReset={reset}
         onRefresh={refresh}
       />
+
+      <OpenModeCard busy={busy} />
 
       {error ? <div style={s.hooksPanelErrorRow}>{t(error)}</div> : null}
     </div>

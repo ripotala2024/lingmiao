@@ -2,7 +2,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { CloudCliPanel } from "../components/app-settings/cloudcli/CloudCliPanel";
 import { visibleNavItems } from "../components/AppSettingsDialog";
-import { OPEN_AGENT_UPGRADE_EVENT } from "../components/app-settings/types";
+import {
+  APP_SETTINGS_CHANGED_EVENT,
+  OPEN_AGENT_UPGRADE_EVENT,
+} from "../components/app-settings/types";
 import { CLOUDCLI_ENABLED } from "../featureFlags";
 import { ShellReceiverHarness } from "./shellReceiverHarness";
 
@@ -108,6 +111,10 @@ function wire(
         return opts.failLatest
           ? Promise.reject("offline")
           : Promise.resolve(opts.latest ?? "1.37.5");
+      // 卡片五（OpenModeCard）自己读打开方式偏好。走 default 分支会 resolve undefined，
+      // 让卡片落到「读不到设置」的兜底路径——那不是这组测试想观察的状态。
+      case "load_app_settings":
+        return Promise.resolve({ cloudcli_open_in_webview: true });
       default:
         return Promise.resolve();
     }
@@ -191,6 +198,26 @@ describe("CloudCLI 面板", () => {
     await waitFor(() => expect(screen.getByText("cloudcli.service.start")).toBeTruthy());
     fireEvent.click(screen.getByText("cloudcli.service.start").closest("button")!);
     await waitFor(() => expect(screen.getByText(/externalRunning/)).toBeTruthy());
+  });
+
+  it("面板探测完要广播设置变更，否则右栏入口永远停在旧状态", async () => {
+    // 右栏的 CloudCliLaunchButton 只在 visible 翻转或收到
+    // APP_SETTINGS_CHANGED_EVENT 时重新探测，而设置对话框挂在同一个 ProjectPage
+    // 里（TaskPanel → SidebarFooterActions），开关对话框时 visible 不变。
+    //
+    // 不广播的后果不是「状态过时」而已：入口的过时状态是 disabled，而 disabled 的
+    // 按钮点不出 click、拿不到 toast。用户照着 tooltip 说的去启动服务、连好账号、
+    // 关掉对话框，回来发现按钮还是灰的、tooltip 还是那句——唯一出路是切别的项目
+    // 再切回来。tooltip 让用户做的那件事，恰好是不会刷新它的那件事。
+    wire();
+    const onChanged = vi.fn();
+    window.addEventListener(APP_SETTINGS_CHANGED_EVENT, onChanged);
+    try {
+      render(<CloudCliPanel />);
+      await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    } finally {
+      window.removeEventListener(APP_SETTINGS_CHANGED_EVENT, onChanged);
+    }
   });
 
   it("手填成功后重新探测，让卡片反映新状态", async () => {

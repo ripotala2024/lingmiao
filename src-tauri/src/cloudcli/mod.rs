@@ -8,6 +8,12 @@
 mod auth;
 /// 同理：环境探测命令须以 `cloudcli::env::*` 完整路径注册。
 pub mod env;
+/// JWT 过期判定。纯函数、无命令，所以只需 `mod`——没有 `__cmd__*` 宏要带出去。
+mod jwt;
+/// 同理（与 `service` / `env` / `install` 一样）：webview 入口命令含
+/// `#[tauri::command]`，须以 `cloudcli::webview::*` 的完整路径注册到
+/// `invoke_handler!`——`pub use` 带不走连带生成的 `__cmd__*` 宏。
+pub mod webview;
 /// 同理：安装决策命令须以 `cloudcli::install::*` 完整路径注册。
 pub mod install;
 /// `#[tauri::command]` 会连带生成 `__cmd__*` 宏，而 `pub use` 带不走宏——
@@ -240,15 +246,20 @@ async fn fetch_token(client: &reqwest::Client, cfg: &CloudCliConfig) -> Result<S
         .timeout(REQUEST_TIMEOUT)
         .send()
         .await
-        .map_err(|e| format!("CloudCLI 登录请求失败: {e}"))?;
+        // 错误串一律是纯 i18n key：这条路径自批次 3 起进了 webview 入口的主流程，
+        // 直接冒泡到 toast 上。原先的中文句子会绕过 i18n，且 `{e}` 会带上 URL。
+        .map_err(|_| classify_login_error(None).to_string())?;
     if !resp.status().is_success() {
-        return Err(format!("CloudCLI 登录被拒绝: HTTP {}", resp.status()));
+        return Err(classify_login_error(Some(resp.status().as_u16())).to_string());
     }
+    // 200 但响应体不是预期形状：既不是「连不上」也不是「凭据不对」，归入 failed。
     let body: LoginResp = resp
         .json()
         .await
-        .map_err(|e| format!("解析登录响应失败: {e}"))?;
-    let token = body.token.ok_or_else(|| "登录响应没有 token".to_string())?;
+        .map_err(|_| "cloudcli.login.failed".to_string())?;
+    let token = body
+        .token
+        .ok_or_else(|| "cloudcli.login.failed".to_string())?;
     *TOKEN_CACHE.lock() = Some(token.clone());
     Ok(token)
 }
@@ -257,10 +268,28 @@ async fn cached_or_fresh_token(
     client: &reqwest::Client,
     cfg: &CloudCliConfig,
 ) -> Result<String, String> {
-    if let Some(t) = TOKEN_CACHE.lock().clone() {
-        return Ok(t);
+    // 缓存命中还要过一道过期判定。原本只靠 401 自愈，但**注入 webview 不发请求**，
+    // 没有 401 可触发——过期 token 注进去是「页面停在登录页」而非报错（见 jwt.rs）。
+    // 对既有的发请求路径，这是把「拿旧 token → 吃 401 → 重登 → 重发」换成
+    // 「判出过期 → 直接重登 → 发一次」，少一个往返，行为等价。
+    let cached = TOKEN_CACHE.lock().clone();
+    if let Some(t) = cached {
+        if jwt::token_usable(&t, chrono::Utc::now().timestamp()) {
+            return Ok(t);
+        }
     }
     fetch_token(client, cfg).await
+}
+
+/// 返回一个**当下可用**的 JWT，供 webview 入口注入。缓存里有且没过期就用它，
+/// 否则按保存的凭据重登。没配凭据 → `Err("cloudcli.credentials.missing")`。
+// 唯一消费者是 `webview::cloudcli_open_window`。
+pub(super) async fn launch_token() -> Result<String, String> {
+    let cfg = tokio::task::spawn_blocking(load_config)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "cloudcli.credentials.missing".to_string())?;
+    cached_or_fresh_token(&reqwest::Client::new(), &cfg).await
 }
 
 /// 带 Bearer 发一次请求；401 时清缓存、重登、重发一次。第二次仍 401 → Err。
