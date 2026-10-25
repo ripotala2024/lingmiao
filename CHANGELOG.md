@@ -1,5 +1,19 @@
 # Changelog
 
+- feat(agent): 新增「会话驱动权切换」——一条 Claude 会话可以在灵妙的本地 PTY 和 CloudCLI 之间来回交接，人离开电脑后能在手机上接着盯进度、答决策，回来再接回本地终端。新增 `handed_off` 任务状态，运行中的 claude 任务头部多一个「切到 WEB 会话」入口（二次确认写明「会终止本地进程」「当前这一轮会丢」「建议看一眼 git diff」），转走后会话界面变成只读占位 + 外部浏览器链接 + 「接管回来」。
+
+  **`handed_off` 刻意不进 `isActiveTaskStatus`，且 `taskNormalize.ts` 开头显式跳过它。** 它的形状恰恰是「非活跃 + 无活子进程」，而启动归一化会把这个形状一律改写成 `interrupted`——不跳过的话重启一次归属信息（`handedOffAt`）就没了。两道防线都要在：不进活跃态是当下正确，显式跳过是防将来有人把它加进去。
+
+  **对账谓词只看归属，不看进程。** CloudCLI 的 `handOffSession()` 只写一条 DB 标记再广播，**不动任何进程**——所以「它抢走了会话」和「本地进程还活着」可以同时为真，这个链路现在就通、不需要任何新代码。原先想当然的谓词「registry 文件不存在且 handedOffAt 非空」在这种情况下永不成立，而双写窗口已经开了：两个活写者指向同一条转录，CloudCLI 的 `dropSupersededPromptBranches` 会静默丢弃其中一支。现在的判据只有一条——对方说它持有、而我这边还当成自己的，就立即 SIGTERM 自己的子进程并置 `handed_off`，**不询问**（接管是用户自己在手机上点的，灵妙这边没有需要保护的用户意图；而双写每多开一秒都有丢对话的风险），但会 toast 告知。查询时机是窗口重新获得焦点，不是常驻轮询——人不在的时候查没有意义。
+
+  **发 SIGTERM 后必须继续消费 PTY 输出**，否则 CLI 跑不完 cleanup。A/B 实测：同一个 `busy` 态进程，读端持续消费时 registry 文件 0.46s 消失、进程干净退出；读端一停就是 25 秒后进程仍活、`~/.claude/sessions/<pid>.json` 残留着 `status:"busy"`。真因是 cleanup 阶段 CLI 还要往 pty 写（删 registry 就在 cleanup 里），读端不消费 → buffer 满 → `write` 阻塞。所以 `hand_off_task` 只发信号、由 exit monitor 善后，绝不照 `reset_task_process` 的顺序先摘 pty。这条写进了 AGENTS.md 的红线章节，并有回归测试 `draining_pty_lets_term_trap_finish_writing` 固化真因本身。顺带修正了首轮探测的误判——最初测出「busy 下 SIGTERM 被忽略」，其实是探测脚本自己发完信号就不读 fd 了；单次实验不足以下结论，A/B 才锁住真因。
+
+  **`POST /handoff` 失败不回滚。** 进程已经没了，退不回去，所以状态仍置 `handed_off` 并提示用户去 CloudCLI 上手动接管——不尝试「重启本地进程」那种假回滚。
+
+  **CloudCLI 端点的两处实测修正**：真实路径带 `/api/providers` 前缀，且三个接管端点全部走 `authenticateToken`（JWT Bearer，7 天过期）。漏掉前缀不会得到 404——SPA fallback 会返回 200 + 一整篇 HTML，然后在 JSON 解析处炸掉，归因成本比 404 高得多，所以前缀有测试锁着。Spec A（CloudCLI 设置面板）尚未落地，本次自带最小凭据存储：`~/.lingmiao/cloudcli.json`（权限 0600，含明文密码所以不进 `settings.json`），JWT 只在进程内缓存、401 时用凭据静默重登一次。
+
+  **WEB 展示本次是占位而非内嵌 webview**：内嵌 webview 依赖 Spec A 的 token 获取与存储、webview 能力与服务地址配置，核查确认 Spec A 一行未落地。等它落地后把占位换成 webview 是一次独立的小改动。`cloudcli_handoff_eligibility` 对「未配置凭据 / 服务不可达 / 404 未索引 / `SESSION_NOT_FOUND`」一律返回「本轮无结论」而不报错——对账在每次窗口获焦时跑，而服务常态是不开的，每次刷一个错误会让 APP 不可用；404 尤其不能当成「会话已删除」，更常见的原因是 CloudCLI 的 watcher 还没索引到（6 秒轮询）。
+
 - fix(markdown): 修复 markdown 预览里图片一律空白（只剩 alt 文字与边框）的问题。**根因有两层**：① 预览 HTML 直接 `dangerouslySetInnerHTML` 进主文档，`<img src="docs/images/logo.png">` 这种相对路径会按 webview origin（dev 下 `http://localhost:1420`、打包后 `tauri://localhost`）解析，自然 404——HTML 预览走 iframe + `toAssetPreviewUrl` 所以一直是好的，markdown 这条路缺了同样的转换；② `tauri.conf.json` 的 CSP `img-src 'self' data: blob:` 既不含 `asset:` 也不含 `https:`，即使改对了 URL 也会被拦，远程 badge 图（shields.io / Product Hunt）同样被这条挡住。现新增 `file-viewer/markdownAssets.ts`，在 DOMPurify 之后把本地 `<img>` 按「markdown 文件所在目录」解析成绝对路径再转 `asset://`（顺序不能反——DOMPurify 默认 URI 允许表没有 `asset:` 协议，先转会被整条剥掉），并把 `img-src` 放开到 `asset: http://asset.localhost https:`。相对路径支持 `./` / `../` 折叠、`%20` 单次解码、查询串与 fragment 剥离；绝对路径按**文件系统路径**而非 GitHub 式仓库根相对解析（本地预览没有仓库根概念）；remote / `data:` / 协议相对 / 锚点引用原样放过；一并清掉相对 `srcset`，否则它会盖掉刚修好的 `src`。
 
 - fix(hooks): 修复 hook 目录与应用数据目录**分居**的问题。2026-06 改名漏改了 `hooks_dir()` / `events_root()`：hooks 与自有 claude-settings 落在 `~/.nezha/hooks`，而 `app_settings` 等模块走 `~/.lingmiao`。实测用户机器上 `~/.lingmiao/hooks` 里是 6 月的陈旧副本，真正生效的是旧目录。现统一复用 `storage::lingmiao_dir()`。两个目录里的文件都是瞬态的（脚本与 settings 每次启动 `atomic_write` 覆写、events 根目录启动时清空重建），故无需迁移；**旧目录保留不删**——老用户的 `~/.codex/config.toml` 里 marker 块可能仍指向旧路径，而 node 缺失时 `ensure_installed` 早退不会重写该块，此时删旧目录会让 hook 彻底失效且无任何报错。

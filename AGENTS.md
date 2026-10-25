@@ -83,8 +83,9 @@ ErrorBoundary  (全局兜底)
 
 | 模块 | 职责 |
 |--------|---------------|
-| `pty.rs` | 任务 / Shell 的 PTY 创建/读写、生命周期（`run_task` / `resume_task` / `cancel_task` / `complete_task` / `send_input` / `resize_pty` / `open_shell` / `kill_shell` / `reset_task_process` / `get_active_task_ids`） |
+| `pty.rs` | 任务 / Shell 的 PTY 创建/读写、生命周期（`run_task` / `resume_task` / `cancel_task` / `complete_task` / `hand_off_task` / `send_input` / `resize_pty` / `open_shell` / `kill_shell` / `reset_task_process` / `get_active_task_ids`）。`cancel_task` 与 `hand_off_task` 共用 `release_task_process` + `release_plan(ReleaseKind)`——**终止路径不得先摘 pty reader 再发信号**，见下方「终止信号与 PTY 消费」 |
 | `session.rs` | Claude & Codex & Happy 的会话文件监听；终端输出兜底提取；`read_session_messages` / `export_session_markdown` |
+| `cloudcli.rs` | CloudCLI 会话驱动权切换（`cloudcli_config_status` / `cloudcli_save_config` / `cloudcli_handoff_eligibility` / `cloudcli_hand_off_session` / `cloudcli_hand_back_session`）。端点前缀是 **`/api/providers`** 且全部需 JWT Bearer；凭据存 `~/.lingmiao/cloudcli.json`（0600），JWT 仅内存缓存。`cloudcli_handoff_eligibility` 对「服务不可达 / 404 / 未配置」返回 `None` 而非 `Err`——对账在每次窗口获焦时跑，服务没开是常态 |
 | `happy.rs` | happy daemon 本地 HTTP 只读代理（`happy_available`、`happy_daemon_status`、`happy_daemon_ensure`、`happy_list_remote_sessions`、`happy_stop_remote_session`）；登录态查询/登出（`happy_auth_status`、`happy_auth_logout`） |
 | `storage.rs` | 基于文件的持久化（`load_projects` / `save_projects` / `load_project_tasks` / `save_project_tasks`） |
 | `fs.rs` | 文件系统命令（`read_dir_entries` / `read_file_content` / `read_image_preview` / `write_file_content` / `create_file` / `create_directory` / `delete_path` / `list_project_files` / `search_project_files` / `open_in_system_file_manager`），gitignore 标灰走进程内 `ignore` crate 匹配 |
@@ -135,10 +136,15 @@ happy 包装 claude（透传所有 claude flag）。本地任务直 spawn `happy
 
 ```typescript
 // 任务状态（TaskStatus）：
-//   todo | pending | running | input_required | detached | interrupted
-//   | done | failed | cancelled
+//   todo | pending | running | input_required | awaiting_review | detached
+//   | interrupted | handed_off | done | failed | cancelled
 // 典型生命周期：todo → pending → running ↔ input_required → done | failed | cancelled
 // 例外路径：running → detached（断开但保留 PTY） / running → interrupted（中断挂起）
+//          running → handed_off（驱动权转交 CloudCLI）→ running（接回） | interrupted（对方交回/跑完）
+//
+// ⚠️ handed_off 不在 isActiveTaskStatus 里，且 taskNormalize.ts 开头显式跳过它——
+//   它的形状恰是「非活跃 + 无活子进程」，不跳过会在重启时被改写成 interrupted，
+//   归属信息（handedOffAt）随之丢失。
 
 interface Task {
   id: string;
@@ -151,6 +157,7 @@ interface Task {
   createdAt: number;
   updatedAt?: number;        // 状态最近变更时间戳；任务列表按此排序，缺省回落 createdAt
   attentionRequestedAt?: number;
+  handedOffAt?: number;      // 转交 CloudCLI 的时间戳（epoch ms）。注意 CloudCLI 侧同名字段是 ISO 字符串
   starred?: boolean;
   failureReason?: string;
   claudeSessionId?: string;
@@ -265,6 +272,24 @@ commit_message_timeout_secs = 60   # 生成 commit message 的超时秒数（hea
 - **`useTerminalManager` 内的 buffer/ref + RAF 批量写入是关键**——onOutput 回调必须只 push 进 ref buffer，不能在回调里 setState。
 - **`term.write()` 单次切片上限 64KB**——历史上删除过该切片改"一次性 flush"，结果切换任务 / handleTerminalReady flush 时 `term.write(N_MB)` 触发明显卡顿（[[terminal_raf_optimization]]）。保留 chunk 循环。
 - **PTY 读取缓冲区 32-64KB**——`spawn_pty_reader` 缓冲区不要再小（4KB 会让 npm install 这种产生 25000+ 次事件发送）。
+
+### 终止信号与 PTY 消费（后端 `pty.rs::release_task_process`）
+
+> 2026-10-25 A/B 实测（claude CLI 2.1.310）。这条是 CloudCLI 会话接管的地基，但对所有发信号终止 agent 的路径都成立。
+
+**发 SIGTERM 后必须继续消费 PTY 输出，否则 CLI 跑不完 cleanup。**
+
+| SIGTERM 后 | `~/.claude/sessions/<pid>.json` | 进程 |
+|---|---|---|
+| 持续 `read(fd)`（drain） | 0.46s 消失 | 已退出 |
+| 停止读（stall） | 25s 仍在，`status: "busy"` 残留 | 仍存活 |
+
+真因：cleanup 阶段 CLI 仍要往 pty 写（删 registry 就在 cleanup 里），读端不消费 → buffer 满 → `write` 阻塞 → cleanup 跑不完。
+
+- **`cancel_task` / `hand_off_task` 只发信号，由 exit monitor 善后**，`ReleasePlan::detach_pty_before_signal` 恒为 `false`。
+- **不要照 `reset_task_process` 的顺序**（先 `remove_pty_handles` 再 kill）去写新的终止路径——那是「丢弃并重建」语义，不是「优雅终止」。
+- 后果具体而难归因：registry 残留 → CloudCLI 的 `isTakeoverSafe` 因 status 不在白名单而拒绝接管 → 会话困到 60 分钟信任窗口过期，表现为「CloudCLI 上看不到可接管」。
+- 回归测试 `pty.rs::terminate_tests::draining_pty_lets_term_trap_finish_writing` 把真因本身固化了（TERM trap 里写 256KB：读端消费则退 42，不消费则卡死）。**别当成多余的谨慎删掉。**
 
 ### IME / 选区路径（前端 `TerminalView.tsx` + `terminalShared.ts`）
 

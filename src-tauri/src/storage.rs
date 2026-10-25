@@ -377,4 +377,41 @@ mod migration_tests {
         assert!(!home.join(".nezha").exists());
         fs::remove_dir_all(&home).ok();
     }
+
+    // `~/.lingmiao/` 是用户数据。新增 handedOffAt 字段后，没有该字段的存量任务
+    // 必须照常读写——漏了 `default` 会让整个 tasks.json 反序列化失败，
+    // 表现是「打开项目后任务列表空了」，而不是某个字段缺失。
+    #[test]
+    fn reads_legacy_task_without_handed_off_at() {
+        let legacy = r#"{
+            "id": "t1", "projectId": "p1", "prompt": "hi", "agent": "claude",
+            "permissionMode": "ask", "status": "done", "createdAt": 1700000000000
+        }"#;
+        let task: Task = serde_json::from_str(legacy).expect("存量任务必须能反序列化");
+        assert_eq!(task.handed_off_at, None);
+
+        // 回写时不得凭空长出 handedOffAt:null——会污染用户数据文件。
+        let round = serde_json::to_string(&task).expect("序列化");
+        assert!(
+            !round.contains("handedOffAt"),
+            "缺省的 handedOffAt 不应被写回磁盘，got {round}"
+        );
+    }
+
+    #[test]
+    fn round_trips_handed_off_task() {
+        let task: Task = serde_json::from_str(
+            r#"{
+            "id": "t2", "projectId": "p1", "prompt": "hi", "agent": "claude",
+            "permissionMode": "ask", "status": "handed_off", "createdAt": 1,
+            "handedOffAt": 1792900000000
+        }"#,
+        )
+        .expect("反序列化");
+        assert_eq!(task.status, "handed_off");
+        assert_eq!(task.handed_off_at, Some(1792900000000));
+        assert!(serde_json::to_string(&task)
+            .expect("序列化")
+            .contains("\"handedOffAt\":1792900000000"));
+    }
 }
