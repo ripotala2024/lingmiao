@@ -154,6 +154,16 @@ export function AccountCard({
         <span>{t(accountStateKey(status))}</span>
       </div>
 
+      {/* 显示实际连的地址：不显示的话，「账号建在 A、请求打 B」这类
+          地址错配用户无从发现。 */}
+      {status.baseUrl ? (
+        <div style={s.hooksPanelSubRow}>
+          <span style={s.hooksPanelRowSpacer} />
+          <span>{t("cloudcli.account.connectedTo")}</span>
+          <span style={s.cloudcliMonoText}>{status.baseUrl}</span>
+        </div>
+      ) : null}
+
       {form === "none" ? (
         <div style={s.hooksPanelActions}>
           {avail.canRegister ? (

@@ -247,6 +247,19 @@ describe("签发 api key", () => {
       /handoff|providers|session/i,
     );
   });
+
+  it("签发失败时显示的是译文，不是带状态码的裸 key", async () => {
+    // t() 查不到 key 时原样返回 key（i18n.tsx:1745），所以后端若把状态码拼进 key
+    // （"cloudcli.apiKey.failed:500"），用户看到的就是这串字面量。
+    renderCard(CONNECTED, {
+      onCreateApiKey: vi.fn().mockRejectedValue("cloudcli.apiKey.failed"),
+    });
+    fireEvent.click(screen.getByText("cloudcli.account.createApiKey").closest("button")!);
+    await waitFor(() => expect(screen.getByText("cloudcli.apiKey.failed")).toBeTruthy());
+    // 词典里必须有这个 key（无后缀），否则上面那条通过了也是假绿
+    expect(translations.zh["cloudcli.apiKey.failed"]).toBeTruthy();
+    expect(translations.en["cloudcli.apiKey.failed"]).toBeTruthy();
+  });
 });
 
 describe("清空重置", () => {

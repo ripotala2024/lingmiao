@@ -325,19 +325,72 @@ pub async fn cloudcli_start_service(port: Option<u16>) -> Result<(), String> {
     }
 }
 
+/// 优雅终止服务子进程：先 SIGTERM，轮询等它自己退，超时才硬杀。
+///
+/// **不能直接 `Child::kill()`**——那是 SIGKILL（tokio 文档明确），而上游只注册了
+/// `SIGTERM` / `SIGINT` 的 `shutdownRuntimeServices()`（`server/index.ts:403`），
+/// 里面做三件事：停 browser-use 会话、`stopAllPlugins()`、删 marker。硬杀全绕过，
+/// 后果是 cloudcli 的 chromium 与 plugin 子进程变成孤儿留在系统里——它们是 cloudcli
+/// 的子进程，不在灵妙的进程树里，`kill_on_drop` 管不到。
+///
+/// 这与 `AGENTS.md`「终止信号与 PTY 消费」的纪律同源：优雅终止发 TERM，
+/// 只有「丢弃并重建」语义才用硬杀。
+/// 返回子进程的退出状态（没有子进程时为 `None`）。返回它是为了让测试能断言
+/// 「进程是被 TERM 而不是 KILL 结束的」——退出状态里的信号号是内核给的事实，
+/// 比靠 shell trap 写标记文件可靠（非交互 `sh -c` 的 trap 行为在不同 spawn
+/// 环境下不一致，实测踩过）。
+async fn terminate_service_child(
+    grace_ms: u64,
+) -> Result<Option<std::process::ExitStatus>, String> {
+    use std::time::{Duration, Instant};
+
+    // 先把句柄移出锁再 await——持 parking_lot 锁跨 await 会把锁带进其他线程。
+    let Some(mut child) = SERVICE_CHILD.lock().take() else {
+        return Ok(None);
+    };
+    let Some(pid) = child.id() else {
+        // 没有 pid 说明已经被 wait 回收了，无需终止。
+        return Ok(None);
+    };
+
+    #[cfg(unix)]
+    // SAFETY: pid 来自本进程持有的子进程句柄，尚未被 wait 回收，不会误伤他人。
+    unsafe {
+        libc::kill(pid as i32, libc::SIGTERM);
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows 无 SIGTERM。taskkill 不带 /F 会先请求正常关闭。
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T"])
+            .status();
+    }
+
+    // 等它跑完 cleanup。等不到就硬杀——「停止服务」不能变成无限等待，
+    // 否则 UI 卡住且端口一直被占。
+    let deadline = Instant::now() + Duration::from_millis(grace_ms);
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) => return Ok(Some(st)),
+            Ok(None) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        if Instant::now() > deadline {
+            child.kill().await.map_err(|e| e.to_string())?;
+            return child.wait().await.map(Some).map_err(|e| e.to_string());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// 停止服务。**必须先查归属**：不是本进程起的就拒绝，不杀进程（Review Focus 5）。
 #[tauri::command]
 pub async fn cloudcli_stop_service() -> Result<(), String> {
     if our_service_pid().is_none() {
         return Err("cloudcli.service.notOurs".into());
     }
-    // 先把句柄移出锁再 await——持 parking_lot 锁跨 await 会把锁带进其他线程。
-    let child = SERVICE_CHILD.lock().take();
-    if let Some(mut child) = child {
-        child.kill().await.map_err(|e| e.to_string())?;
-        let _ = child.wait().await;
-    }
-    Ok(())
+    // 3 秒宽限：上游 cleanup 要停 browser 会话与 plugins，比单纯退出慢。
+    terminate_service_child(3_000).await.map(|_| ())
 }
 
 /// 灵妙退出时同步杀掉服务（Spec A §3.8）。`RunEvent::Exit` 里 runtime 可能已不可用，
@@ -496,6 +549,58 @@ mod tests {
         assert_eq!(m.pid, Some(61058));
         assert_eq!(m.host.as_deref(), Some("0.0.0.0"));
         assert_eq!(m.port, Some(3001));
+    }
+
+    #[tokio::test]
+    async fn stopping_sends_term_first_so_cleanup_can_run() {
+        // 上游只注册了 SIGTERM / SIGINT 的 shutdownRuntimeServices()，里面停 browser-use
+        // 会话、stopAllPlugins()、删 marker。直接 SIGKILL 会把这三件事全绕过：
+        // cloudcli 的 chromium 与 plugin 子进程变成孤儿留在系统里（它们不在灵妙的
+        // 进程树里，kill_on_drop 管不到）。
+        //
+        // 用一个装 TERM trap 的 shell 代替真服务：收到 TERM 才写出标记文件再退出。
+        // 被 KILL 掉的进程不会留下标记。
+        // 用退出状态观测收到的信号，而不是靠 shell trap 写标记文件——
+        // 非交互 `sh -c` 的 trap 行为在不同 spawn 环境下不一致（实测过），
+        // 而退出状态是内核给的事实：被信号杀死的进程 `signal()` 就是那个信号号。
+        let mut cmd = tokio::process::Command::new("sleep");
+        cmd.arg("30").kill_on_drop(true);
+        let child = cmd.spawn().expect("应能起 sleep");
+        *SERVICE_CHILD.lock() = Some(child);
+
+        let status = terminate_service_child(2_000)
+            .await
+            .expect("应能停掉")
+            .expect("应有退出状态");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(
+                status.signal(),
+                Some(libc::SIGTERM),
+                "必须发 SIGTERM 让上游跑完 cleanup，而不是直接 SIGKILL"
+            );
+        }
+        assert!(SERVICE_CHILD.lock().is_none(), "停完应清掉句柄");
+    }
+
+    #[tokio::test]
+    async fn stopping_falls_back_to_kill_when_term_is_ignored() {
+        // 优雅终止不能变成无限等待：忽略 TERM 的进程必须在超时后被硬杀，
+        // 否则「停止服务」会卡住 UI 且端口一直被占。
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.arg("-c")
+            .arg("trap '' TERM; while :; do sleep 0.05; done")
+            .kill_on_drop(true);
+        let child = cmd.spawn().expect("应能起 shell");
+        let pid = child.id().expect("有 pid");
+        *SERVICE_CHILD.lock() = Some(child);
+
+        terminate_service_child(300).await.expect("超时也要收场");
+        assert!(SERVICE_CHILD.lock().is_none());
+        // 进程必须真的没了，而不是被放着不管
+        assert!(!pid_alive(pid), "忽略 TERM 的进程超时后必须被硬杀");
     }
 
     #[test]

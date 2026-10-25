@@ -512,17 +512,24 @@ pub async fn cloudcli_auth_status() -> Result<CloudCliAuthStatus, String> {
 /// 已注册时上游抛 403 `AUTH_USER_ALREADY_CONFIGURED`（单用户硬锁），
 /// 经 `classify_register_error` 翻成「改用手填或清空重置」的 i18n key。
 #[tauri::command]
-pub async fn cloudcli_register(username: String, password: String) -> Result<(), String> {
+pub async fn cloudcli_register(
+    base_url: String,
+    username: String,
+    password: String,
+) -> Result<(), String> {
     let username = username.trim().to_string();
+    let base_url = base_url.trim().to_string();
     if username.is_empty() || password.is_empty() {
         return Err("cloudcli.credentials.empty".into());
     }
-    let base = resolve_base_url(
-        tokio::task::spawn_blocking(load_config)
-            .await
-            .map_err(|e| e.to_string())?
-            .as_ref(),
-    );
+    // 注册的目标地址与将要写盘的 base_url 必须是同一个，否则会出现
+    // 「账号建在 A、之后所有请求打 B」——而两边都是静默的，没有报错指向真因。
+    let probe_cfg = CloudCliConfig {
+        base_url: base_url.clone(),
+        username: username.clone(),
+        password: password.clone(),
+    };
+    let base = resolve_base_url(Some(&probe_cfg));
     let url = format!("{}/api/auth/register", base.trim_end_matches('/'));
     let (status, body) = anon_request(
         reqwest::Method::POST,
@@ -533,7 +540,7 @@ pub async fn cloudcli_register(username: String, password: String) -> Result<(),
     match status {
         None => Err("cloudcli.login.unreachable".into()),
         Some(s) if (200..300).contains(&s) => {
-            persist_credentials(String::new(), username, password).await
+            persist_credentials(base_url, username, password).await
         }
         Some(s) => Err(classify_register_error(s, &body).to_string()),
     }
@@ -621,9 +628,30 @@ pub async fn cloudcli_create_api_key(key_name: String) -> Result<String, String>
     .await?;
     match status {
         Some(s) if (200..300).contains(&s) => parse_api_key(&body),
-        Some(s) => Err(format!("cloudcli.apiKey.failed:{s}")),
+        // 纯 i18n key，不拼状态码——`t()` 查不到 key 时原样返回，拼了码用户会看到
+        // 「cloudcli.apiKey.failed:500」这串字面量。
+        Some(_) => Err("cloudcli.apiKey.failed".into()),
         None => Err("cloudcli.login.unreachable".into()),
     }
+}
+
+/// 备份并删除 `auth.db`，返回备份路径（库不存在时返回空串）。
+///
+/// **备份必须在删除之前落地，且备份失败必须中止**（Review Focus 4）。顺序反了、
+/// 或备份失败仍继续删，用户的两万多条会话索引就无法挽回了。
+///
+/// 用 `copy` 而非 `rename`：rename 跨卷会失败，而失败必须在删库**之前**暴露出来。
+///
+/// 抽成独立函数以便测试——重置不可逆，这个顺序不能只靠手动联调守着。
+fn reset_auth_db(db: &std::path::Path, now_ms: i64) -> Result<String, String> {
+    if !db.exists() {
+        // 装了没跑过：用户的目标「清掉 CloudCLI 数据」已经达成，不是错误。
+        return Ok(String::new());
+    }
+    let backup = backup_path_for(db, now_ms);
+    std::fs::copy(db, &backup).map_err(|e| format!("备份 auth.db 失败: {e}"))?;
+    std::fs::remove_file(db).map_err(|e| format!("删除 auth.db 失败: {e}"))?;
+    Ok(backup.to_string_lossy().to_string())
 }
 
 /// 清空重置：停服务 → 等进程真退 → 备份 `auth.db` → 删库 → 删本地凭据。
@@ -650,20 +678,9 @@ pub async fn cloudcli_reset() -> Result<String, String> {
 
     let db = service::auth_db_path().ok_or_else(|| "cloudcli.reset.noHome".to_string())?;
     let now_ms = chrono::Utc::now().timestamp_millis();
-    let backup = tokio::task::spawn_blocking(move || -> Result<String, String> {
-        if db.exists() {
-            let backup = backup_path_for(&db, now_ms);
-            // 先备份再删。copy 而非 rename：rename 在跨卷时失败，而备份失败必须
-            // 在删库之前暴露出来。
-            std::fs::copy(&db, &backup).map_err(|e| format!("备份 auth.db 失败: {e}"))?;
-            std::fs::remove_file(&db).map_err(|e| format!("删除 auth.db 失败: {e}"))?;
-            Ok(backup.to_string_lossy().to_string())
-        } else {
-            Ok(String::new())
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    let backup = tokio::task::spawn_blocking(move || reset_auth_db(&db, now_ms))
+        .await
+        .map_err(|e| e.to_string())??;
 
     // 本地凭据也要清，否则面板仍显示「已接入」而服务那边账号已经不存在了。
     tokio::task::spawn_blocking(|| {
@@ -885,6 +902,49 @@ mod tests {
         }
         // credentialsSaved 只看本地文件，与服务是否可达无关
         eprintln!("credentials_saved = {}", st.credentials_saved);
+    }
+
+    #[test]
+    fn reset_backs_up_before_deleting() {
+        // Review Focus 4 的一半：备份必须在删除之前落地。顺序反了的后果是
+        // 「库删了、备份没写成」——而重置不可逆，这是无法挽回的。
+        let dir = tempfile::tempdir().expect("临时目录");
+        let db = dir.path().join("auth.db");
+        std::fs::write(&db, b"fake-sqlite-contents").expect("写入");
+
+        let backup = reset_auth_db(&db, 1792900000000).expect("应成功");
+        assert!(!db.exists(), "库应已删除");
+        let backup = std::path::Path::new(&backup);
+        assert!(backup.exists(), "备份应存在");
+        assert_eq!(
+            std::fs::read(backup).expect("可读"),
+            b"fake-sqlite-contents",
+            "备份内容必须是删除前的原文"
+        );
+    }
+
+    #[test]
+    fn reset_aborts_without_deleting_when_backup_fails() {
+        // 备份失败必须在删库之前暴露出来。先删后备份、或备份失败仍继续删，
+        // 都会让用户的两万多条会话索引无法挽回。
+        let dir = tempfile::tempdir().expect("临时目录");
+        let db = dir.path().join("auth.db");
+        std::fs::write(&db, b"precious").expect("写入");
+        // 让备份目标路径变成一个已存在的目录 → copy 必然失败
+        std::fs::create_dir(backup_path_for(&db, 7)).expect("造障碍");
+
+        assert!(reset_auth_db(&db, 7).is_err(), "备份失败必须报错");
+        assert!(db.exists(), "备份失败时绝不能删库");
+        assert_eq!(std::fs::read(&db).expect("可读"), b"precious");
+    }
+
+    #[test]
+    fn reset_on_missing_db_is_not_an_error() {
+        // 库还没建过（装了没跑过）时重置应是无操作，而不是报错——
+        // 用户的目标「清掉 CloudCLI 数据」已经达成了。
+        let dir = tempfile::tempdir().expect("临时目录");
+        let db = dir.path().join("auth.db");
+        assert_eq!(reset_auth_db(&db, 1).expect("不该报错"), "");
     }
 
     #[test]

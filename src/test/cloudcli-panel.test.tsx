@@ -178,6 +178,43 @@ describe("CloudCLI 面板", () => {
     );
   });
 
+  it("注册把 baseUrl 一起传给后端，不静默丢弃", async () => {
+    // 丢掉的后果是「账号建在 resolve 出来的地址，而界面显示用户填的那个」，
+    // 并且后端会把已有 base_url 擦成空串——之后所有请求（含会话接管）打到别处。
+    wire({
+      auth: {
+        reachable: true,
+        needsSetup: true,
+        credentialsSaved: false,
+        loginOk: null,
+        baseUrl: "http://localhost:3001",
+      },
+    });
+    render(<CloudCliPanel />);
+    await waitFor(() => expect(screen.getByText("cloudcli.account.register")).toBeTruthy());
+    fireEvent.click(screen.getByText("cloudcli.account.register").closest("button")!);
+    fireEvent.change(screen.getByLabelText("cloudcli.account.username"), {
+      target: { value: "me@example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("cloudcli.account.baseUrl"), {
+      target: { value: "http://10.0.0.5:9000" },
+    });
+    fireEvent.click(screen.getByText("cloudcli.account.doRegister").closest("button")!);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "cloudcli_register",
+        expect.objectContaining({ baseUrl: "http://10.0.0.5:9000" }),
+      ),
+    );
+  });
+
+  it("面板显示当前连的服务地址，便于用户自查", async () => {
+    // 不显示的话，「账号建在 A 之后都打 B」这类问题用户无从发现
+    wire({ auth: { ...AUTH_CONNECTED, baseUrl: "http://10.0.0.5:9000" } });
+    render(<CloudCliPanel />);
+    await waitFor(() => expect(screen.getByText("http://10.0.0.5:9000")).toBeTruthy());
+  });
+
   it("重置在服务外部启动时给出明确拒绝而非静默失败", async () => {
     // Review Focus 4 的前置：我们停不了别人的服务
     wire();

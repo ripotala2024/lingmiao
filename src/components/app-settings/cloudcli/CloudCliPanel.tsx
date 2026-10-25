@@ -97,7 +97,10 @@ export function CloudCliPanel() {
   const register = useCallback(
     (input: HandFillInput) =>
       run(() =>
+        // baseUrl 必须一起传：注册地址与写盘地址不一致会让账号建在一处、
+        // 之后的请求打到另一处，而两边都没有报错。
         invoke<void>("cloudcli_register", {
+          baseUrl: input.baseUrl,
           username: input.username,
           password: input.password,
         }),
