@@ -14,6 +14,8 @@ import { StatusIcon } from "./StatusIcon";
 import { TerminalView } from "./TerminalView";
 import { SessionView } from "./SessionView";
 import { buildDefaultForkTaskName, SessionActionsMenu } from "./running-view/SessionActionsMenu";
+import { HandedOffPane } from "./running-view/HandedOffPane";
+import { HandOffDialog } from "./running-view/HandOffDialog";
 import { useToast } from "./Toast";
 import { writeClipboardText } from "./file-explorer/clipboard";
 import { getUsageColor, resolveResumeTarget } from "../utils";
@@ -100,6 +102,10 @@ export function RunningView({
   onOpenWorktreeTerminal,
   onReconnect,
   onMarkDone,
+  onHandOff,
+  onHandBack,
+  cloudCliBaseUrl,
+  handBackBlockedReason = null,
   onInput,
   onResize,
   onRegisterTerminal,
@@ -128,6 +134,12 @@ export function RunningView({
   onOpenWorktreeTerminal?: () => void;
   onReconnect: () => void;
   onMarkDone: () => void;
+  /** 缺省 = 不提供转交入口（非 claude 任务 / 功能未配置）。 */
+  onHandOff?: () => void;
+  onHandBack?: () => void;
+  cloudCliBaseUrl?: string;
+  /** 非空 = 「接管回来」不可用，值是 i18n key。 */
+  handBackBlockedReason?: string | null;
   onInput: (data: string) => void;
   onResize: (cols: number, rows: number) => void;
   onRegisterTerminal: (writeFn: ((data: string, callback?: () => void) => void) | null) => number;
@@ -152,6 +164,7 @@ export function RunningView({
     task.status === "awaiting_review";
   const isDetached = task.status === "detached";
   const isInterrupted = task.status === "interrupted";
+  const isHandedOff = task.status === "handed_off";
   const sessionPath = task.claudeSessionPath ?? task.codexSessionPath;
   const resumeSessionId = resolveResumeTarget(task).sessionId;
   const restoreState = getRestoreState?.() ?? {};
@@ -173,6 +186,7 @@ export function RunningView({
   const [exporting, setExporting] = useState(false);
   const [openingHappyWeb, setOpeningHappyWeb] = useState(false);
   const [bannerCompact, setBannerCompact] = useState(false);
+  const [handOffDialogOpen, setHandOffDialogOpen] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const interruptedBannerRef = useRef<HTMLDivElement>(null);
 
@@ -539,6 +553,19 @@ export function RunningView({
               <CheckCircle2 size={12} strokeWidth={2.5} />
               <span>{t("running.markDone")}</span>
             </button>
+            {/* 转交给 CloudCLI。只对已发现会话的 claude 任务开放——codex / happy 没有
+                对应的接管端点，没有 sessionId 则对方定位不到这条会话。 */}
+            {onHandOff && task.agent === "claude" && (
+              <button
+                style={s.cancelBtn}
+                disabled={!task.claudeSessionId}
+                title={!task.claudeSessionId ? t("handoff.switchUnavailable") : undefined}
+                onClick={() => setHandOffDialogOpen(true)}
+              >
+                <ExternalLink size={12} strokeWidth={2.5} />
+                <span>{t("handoff.switchToWeb")}</span>
+              </button>
+            )}
             <button style={s.cancelBtn} onClick={onCancel}>
               <X size={12} strokeWidth={2.5} />
               <span>{t("running.cancel")}</span>
@@ -728,7 +755,18 @@ export function RunningView({
       </div>
 
       {/* Main content: terminal when active, session view when done/failed. */}
-      {isDetached || isInterrupted ? (
+      {/* handed_off 分支必须排在 detached/interrupted 之前：转走的任务既非活跃也无
+          活子进程，形状上会落进下面任何一个分支，但语义完全不同（工作在别处继续）。
+          HandedOffPane 内部自带 SessionView，所以这里短路掉后面两处挂载点。 */}
+      {isHandedOff ? (
+        <HandedOffPane
+          task={task}
+          baseUrl={cloudCliBaseUrl}
+          handBackBlockedReason={handBackBlockedReason}
+          onHandBack={() => onHandBack?.()}
+          visible={visible}
+        />
+      ) : isDetached || isInterrupted ? (
         <div style={s.interruptedSessionWrap}>
           <div ref={interruptedBannerRef} style={s.interruptedBanner}>
             <div style={s.interruptedBannerIcon}>
@@ -814,8 +852,10 @@ export function RunningView({
         <div style={s.interruptedNoSessionPane} />
       )}
 
-      {/* Status bar when task is done and no session path (terminal fallback) */}
-      {!isActive && !isDetached && !isInterrupted && !sessionPath && (
+      {/* Status bar when task is done and no session path (terminal fallback).
+          handed_off 必须排除：这里的兜底文案是「已取消」，而转走不是取消
+          （设计文档验收第 9 条）。转走的展示全在 HandedOffPane 里。 */}
+      {!isActive && !isDetached && !isInterrupted && !isHandedOff && !sessionPath && (
         <div
           style={{
             padding: "10px 20px",
@@ -835,6 +875,13 @@ export function RunningView({
                 : t("task.cancelled")}
           </span>
         </div>
+      )}
+      {onHandOff && (
+        <HandOffDialog
+          open={handOffDialogOpen}
+          onOpenChange={setHandOffDialogOpen}
+          onConfirm={onHandOff}
+        />
       )}
     </div>
   );

@@ -23,6 +23,8 @@ function statusLabelKey(status: Task["status"]): string {
       return "status.detached";
     case "interrupted":
       return "status.interrupted";
+    case "handed_off":
+      return "status.handedOff";
     case "done":
       return "status.done";
     case "failed":

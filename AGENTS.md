@@ -69,7 +69,9 @@ ErrorBoundary  (全局兜底)
 
 > **复用小组件**（被多处引用）：`StatusIcon` / `IconButton` / `ProjectAvatar`。
 >
-> **已拆出的子目录**（`src/components/<dir>/`）：`app-settings/` · `task-panel/` · `new-task/` · `file-explorer/` · `file-viewer/` · `git-diff/` · `git-view/` · `skill-hub/` · `project-rail/`——这些目录里是已经从主组件拆出来的子部件，新增功能优先继续往这些子目录加，不要回灌到根目录大文件里。
+> **已拆出的子目录**（`src/components/<dir>/`）：`app-settings/`（内含 `cloudcli/`）· `task-panel/` · `new-task/` · `file-explorer/` · `file-viewer/` · `git-diff/` · `git-view/` · `skill-hub/` · `project-rail/`——这些目录里是已经从主组件拆出来的子部件，新增功能优先继续往这些子目录加，不要回灌到根目录大文件里。
+>
+> **CloudCLI 设置面板**（`app-settings/cloudcli/`）：`CloudCliPanel` 编排 + `ServiceCard`（服务状态与启停）+ `AccountCard`（账号四动作）+ `CredentialForm`（手填与注册共用）+ `types.ts`（纯判定：`canStopService` / `accountActionAvailability` / `generateStrongPassword`）。入口受 `featureFlags.ts::CLOUDCLI_ENABLED` 门控（当前 `true`，门控点只有 `AppSettingsDialog.tsx::visibleNavItems`）。后续批次（Node 环境、安装管理、webview 入口、远程列表）继续往这个目录加卡片。
 
 状态从 `App.tsx` 通过 props 向下传递；异步更新通过 Tauri 通道/事件向上传递：
 - **agent 任务输出** — 通过 `tauri::ipc::Channel<String>`（前端 `new Channel<string>()`）由 `run_task` / `resume_task` 的 `onOutput` 参数传入，绕过事件总线的全局广播，直投 `useTerminalManager` 的批量写入流程
@@ -83,8 +85,9 @@ ErrorBoundary  (全局兜底)
 
 | 模块 | 职责 |
 |--------|---------------|
-| `pty.rs` | 任务 / Shell 的 PTY 创建/读写、生命周期（`run_task` / `resume_task` / `cancel_task` / `complete_task` / `send_input` / `resize_pty` / `open_shell` / `kill_shell` / `reset_task_process` / `get_active_task_ids`） |
+| `pty.rs` | 任务 / Shell 的 PTY 创建/读写、生命周期（`run_task` / `resume_task` / `cancel_task` / `complete_task` / `hand_off_task` / `send_input` / `resize_pty` / `open_shell` / `kill_shell` / `reset_task_process` / `get_active_task_ids`）。`cancel_task` 与 `hand_off_task` 共用 `release_task_process` + `release_plan(ReleaseKind)`——**终止路径不得先摘 pty reader 再发信号**，见下方「终止信号与 PTY 消费」 |
 | `session.rs` | Claude & Codex & Happy 的会话文件监听；终端输出兜底提取；`read_session_messages` / `export_session_markdown` |
+| `cloudcli/` | CloudCLI 集成，分三个文件：<br>· `mod.rs` — 会话驱动权切换（`cloudcli_config_status` / `cloudcli_save_config` / `cloudcli_handoff_eligibility` / `cloudcli_hand_off_session` / `cloudcli_hand_back_session`）+ 账号与凭据（`cloudcli_auth_status` / `cloudcli_register` / `cloudcli_verify_and_save_credentials` / `cloudcli_create_api_key` / `cloudcli_reset`）<br>· `auth.rs` — 错误码分类、响应解析、备份路径等纯判定<br>· `service.rs` — 本机服务发现与启停（`cloudcli_service_status` / `cloudcli_start_service` / `cloudcli_stop_service`）<br><br>**响应有两种形状，不能混**：`/api/providers/*` 包 `{success, data}` 信封，`/api/auth/*` 与 `/api/settings/*` 直出。登录字段名必须是 `username`（填 email 值也认，字段名用 `email` 会失败）。凭据存 `~/.lingmiao/cloudcli.json`（0600），JWT 仅内存缓存。<br>**三条不可回退的约束**：① `cloudcli_auth_status` / `cloudcli_service_status` 对「服务不可达」返回降级状态而非 `Err`——对账与面板探测都在服务常态不开的前提下跑；② 凭据必须 login 校验成功才写盘（`login_authorizes_persist`），服务不可达同样不授权；③ 只停自己起的服务（`owned_by_us`，判定存 `Child` 句柄而非裸 pid 以排除 pid 复用），且 `running` 要求 marker 里的 pid 活着。启动服务必须注入 `CLAUDE_CLI_PATH`（`spawn_env`），不注入的失败态是「服务起来了但 web 里点不动 claude」。<br>注册命令须以 `cloudcli::service::*` 完整路径注册——`#[tauri::command]` 连带生成的 `__cmd__*` 宏 `pub use` 带不走 |
 | `happy.rs` | happy daemon 本地 HTTP 只读代理（`happy_available`、`happy_daemon_status`、`happy_daemon_ensure`、`happy_list_remote_sessions`、`happy_stop_remote_session`）；登录态查询/登出（`happy_auth_status`、`happy_auth_logout`） |
 | `storage.rs` | 基于文件的持久化（`load_projects` / `save_projects` / `load_project_tasks` / `save_project_tasks`） |
 | `fs.rs` | 文件系统命令（`read_dir_entries` / `read_file_content` / `read_image_preview` / `write_file_content` / `create_file` / `create_directory` / `delete_path` / `list_project_files` / `search_project_files` / `open_in_system_file_manager`），gitignore 标灰走进程内 `ignore` crate 匹配 |
@@ -135,10 +138,15 @@ happy 包装 claude（透传所有 claude flag）。本地任务直 spawn `happy
 
 ```typescript
 // 任务状态（TaskStatus）：
-//   todo | pending | running | input_required | detached | interrupted
-//   | done | failed | cancelled
+//   todo | pending | running | input_required | awaiting_review | detached
+//   | interrupted | handed_off | done | failed | cancelled
 // 典型生命周期：todo → pending → running ↔ input_required → done | failed | cancelled
 // 例外路径：running → detached（断开但保留 PTY） / running → interrupted（中断挂起）
+//          running → handed_off（驱动权转交 CloudCLI）→ running（接回） | interrupted（对方交回/跑完）
+//
+// ⚠️ handed_off 不在 isActiveTaskStatus 里，且 taskNormalize.ts 开头显式跳过它——
+//   它的形状恰是「非活跃 + 无活子进程」，不跳过会在重启时被改写成 interrupted，
+//   归属信息（handedOffAt）随之丢失。
 
 interface Task {
   id: string;
@@ -151,6 +159,7 @@ interface Task {
   createdAt: number;
   updatedAt?: number;        // 状态最近变更时间戳；任务列表按此排序，缺省回落 createdAt
   attentionRequestedAt?: number;
+  handedOffAt?: number;      // 转交 CloudCLI 的时间戳（epoch ms）。注意 CloudCLI 侧同名字段是 ISO 字符串
   starred?: boolean;
   failureReason?: string;
   claudeSessionId?: string;
@@ -265,6 +274,26 @@ commit_message_timeout_secs = 60   # 生成 commit message 的超时秒数（hea
 - **`useTerminalManager` 内的 buffer/ref + RAF 批量写入是关键**——onOutput 回调必须只 push 进 ref buffer，不能在回调里 setState。
 - **`term.write()` 单次切片上限 64KB**——历史上删除过该切片改"一次性 flush"，结果切换任务 / handleTerminalReady flush 时 `term.write(N_MB)` 触发明显卡顿（[[terminal_raf_optimization]]）。保留 chunk 循环。
 - **PTY 读取缓冲区 32-64KB**——`spawn_pty_reader` 缓冲区不要再小（4KB 会让 npm install 这种产生 25000+ 次事件发送）。
+
+### 终止信号与 PTY 消费（后端 `pty.rs::release_task_process`）
+
+> 2026-10-25 A/B 实测（claude CLI 2.1.310）。这条是 CloudCLI 会话接管的地基，但对所有发信号终止 agent 的路径都成立。
+
+**发 SIGTERM 后必须继续消费 PTY 输出，否则 CLI 跑不完 cleanup。**
+
+| SIGTERM 后 | `~/.claude/sessions/<pid>.json` | 进程 |
+|---|---|---|
+| 持续 `read(fd)`（drain） | 0.46s 消失 | 已退出 |
+| 停止读（stall） | 25s 仍在，`status: "busy"` 残留 | 仍存活 |
+
+真因：cleanup 阶段 CLI 仍要往 pty 写（删 registry 就在 cleanup 里），读端不消费 → buffer 满 → `write` 阻塞 → cleanup 跑不完。
+
+- **`cancel_task` / `hand_off_task` 只发信号，由 exit monitor 善后**，`ReleasePlan::detach_pty_before_signal` 恒为 `false`。
+- **连带约束**：正因为不摘 pty，`child_handles` 在 cleanup 窗口内仍有句柄，`event_watcher::emit_active_status` 的守卫仍为真。所以**凡是「终止后状态不该再被活跃态事件覆盖」的状态，都必须在 `taskNormalize.ts::shouldIgnoreTaskStatusTransition` 里挡一道**（目前是 `detached` 与 `handed_off`）。少挡一个的后果是状态跳回 `running` 且该状态专属字段被擦掉。
+- **放手的原因要带着走**：`TaskManager::cancelled_tasks` 是 `HashMap<String, ReleaseKind>` 而非 `HashSet`。`finalize_task_exit` 靠它区分「取消」（删附件）与「转交」（留附件）。新增放手原因时，`release_plan` 与 `should_cleanup_attachments_on_exit` 两处都要覆盖——只改前者会被退出路径静默绕过。
+- **不要照 `reset_task_process` 的顺序**（先 `remove_pty_handles` 再 kill）去写新的终止路径——那是「丢弃并重建」语义，不是「优雅终止」。
+- 后果具体而难归因：registry 残留 → CloudCLI 的 `isTakeoverSafe` 因 status 不在白名单而拒绝接管 → 会话困到 60 分钟信任窗口过期，表现为「CloudCLI 上看不到可接管」。
+- 回归测试 `pty.rs::terminate_tests::draining_pty_lets_term_trap_finish_writing` 把真因本身固化了（TERM trap 里写 256KB：读端消费则退 42，不消费则卡死）。**别当成多余的谨慎删掉。**
 
 ### IME / 选区路径（前端 `TerminalView.tsx` + `terminalShared.ts`）
 

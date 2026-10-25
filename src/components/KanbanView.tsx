@@ -27,9 +27,12 @@ function columnForStatus(status: TaskStatus): ColumnKey | null {
     case "pending":
     case "running":
       return "running";
+    // handed_off 与 interrupted 同类：都「需要用户动手才能推进」（点接管回来 / resume）。
+    // 不归任何列会让转走的任务在看板上整个消失。
     case "input_required":
     case "detached":
     case "interrupted":
+    case "handed_off":
       return "attention";
     case "awaiting_review":
       return "awaiting";

@@ -19,6 +19,7 @@ export type NavKey =
   | "claude"
   | "codex"
   | "happy"
+  | "cloudcli"
   | "lingmiao-settings"
   | "lingmiao-init"
   | "lingmiao-market";

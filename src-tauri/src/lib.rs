@@ -13,6 +13,7 @@ pub mod common_config;
 mod lingmiao;
 mod lingmiao_apply;
 mod lingmiao_usage;
+mod cloudcli;
 mod config;
 mod dev_tools;
 mod event_watcher;
@@ -40,7 +41,13 @@ pub struct TaskManager {
     pub(crate) pty_writers: Mutex<HashMap<String, Box<dyn Write + Send>>>,
     pub(crate) child_handles:
         Mutex<HashMap<String, Arc<std::sync::Mutex<Box<dyn portable_pty::Child + Send + Sync>>>>>,
-    pub(crate) cancelled_tasks: Mutex<HashSet<String>>,
+    /// 「本地进程是被我们主动放手的」标记，值记录**为什么**放手。
+    ///
+    /// 原因必须带着走：`finalize_task_exit` 要靠它区分「取消」（删附件）与
+    /// 「转交 CloudCLI」（保留附件——路径已写进提示词，对方 agent 还要读）。
+    /// 早先这里是 `HashSet<String>`，于是 `ReleasePlan::cleanup_attachments`
+    /// 在退出路径上被静默绕过。
+    pub(crate) cancelled_tasks: Mutex<HashMap<String, crate::pty::ReleaseKind>>,
     pub(crate) manually_completed_tasks: Mutex<HashSet<String>>,
     pub(crate) codex_sessions: Mutex<HashMap<String, CodexSessionInfo>>,
     pub(crate) claude_sessions: Mutex<HashMap<String, ClaudeSessionInfo>>,
@@ -319,7 +326,7 @@ pub fn run() {
             pty_masters: Mutex::new(HashMap::new()),
             pty_writers: Mutex::new(HashMap::new()),
             child_handles: Mutex::new(HashMap::new()),
-            cancelled_tasks: Mutex::new(HashSet::new()),
+            cancelled_tasks: Mutex::new(HashMap::new()),
             manually_completed_tasks: Mutex::new(HashSet::new()),
             codex_sessions: Mutex::new(HashMap::new()),
             claude_sessions: Mutex::new(HashMap::new()),
@@ -355,6 +362,7 @@ pub fn run() {
             pty::resume_task,
             pty::fork_task,
             pty::cancel_task,
+            pty::hand_off_task,
             pty::complete_task,
             pty::get_active_task_ids,
             pty::save_task_image_attachments,
@@ -421,6 +429,19 @@ pub fn run() {
             happy::happy_stop_session,
             happy::happy_auth_status,
             happy::happy_auth_logout,
+            cloudcli::cloudcli_config_status,
+            cloudcli::cloudcli_save_config,
+            cloudcli::cloudcli_handoff_eligibility,
+            cloudcli::cloudcli_hand_off_session,
+            cloudcli::cloudcli_hand_back_session,
+            cloudcli::cloudcli_auth_status,
+            cloudcli::cloudcli_register,
+            cloudcli::cloudcli_verify_and_save_credentials,
+            cloudcli::cloudcli_create_api_key,
+            cloudcli::cloudcli_reset,
+            cloudcli::service::cloudcli_service_status,
+            cloudcli::service::cloudcli_start_service,
+            cloudcli::service::cloudcli_stop_service,
             analytics::read_session_metrics,
             session::read_session_messages,
             session::repair_session_path,
@@ -515,6 +536,11 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {
                 show_main_window(_app_handle);
+            }
+            // CloudCLI 服务跟随灵妙生命周期（Spec A §3.8）：不 detach、不开机自启。
+            // `kill_on_drop` 在进程被 exit 直接收走时不一定跑到，所以这里显式补一刀。
+            if let tauri::RunEvent::Exit = _event {
+                cloudcli::kill_service_on_exit();
             }
         });
 }

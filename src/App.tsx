@@ -29,6 +29,15 @@ import { DEFAULT_UI_FONT, getDefaultMonoFont, isAutoDefaultMonoFont } from "./ty
 import type { FontFamily, ProjectAvatarStyle } from "./types";
 import { quoteFontName } from "./utils/fonts";
 import { readWithLegacyKey } from "./utils/legacyStorage";
+import {
+  normalizeInterruptedTasksOnStartup,
+  shouldIgnoreTaskStatusTransition,
+} from "./taskNormalize";
+import {
+  canStartHandOff,
+  resolveHandBackOutcome,
+  type HandoffEligibility,
+} from "./components/running-view/handoffActions";
 import { WelcomePage } from "./components/WelcomePage";
 import { ProjectPage } from "./components/ProjectPage";
 import { GitImportDialog } from "./components/GitImportDialog";
@@ -38,6 +47,7 @@ import { useToast } from "./components/Toast";
 import { isHideWindowShortcut, isToggleKanbanShortcut } from "./shortcuts";
 import { APP_PLATFORM } from "./platform";
 import { ProjectAppearanceProvider } from "./hooks/useProjectAppearance";
+import { useHandoffReconciliation } from "./hooks/useHandoffReconciliation";
 import { normalizeProjectAvatar } from "./projectAvatar";
 import { useTerminalManager } from "./hooks/useTerminalManager";
 import { useWorktreeDiffStats } from "./hooks/useWorktreeDiffStats";
@@ -186,52 +196,6 @@ function createDefaultProjectViewState(): ProjectViewState {
   return { selectedTaskId: null, isNewTask: true };
 }
 
-function normalizeInterruptedTasksOnStartup(
-  tasks: Task[],
-  activeTaskIds: Set<string>,
-): {
-  tasks: Task[];
-  changedProjectIds: Set<string>;
-} {
-  const interruptedAt = Date.now();
-  const changedProjectIds = new Set<string>();
-  const normalized = tasks.map((task) => {
-    const hasLiveChild = activeTaskIds.has(task.id);
-    if (!isActiveTaskStatus(task.status) && !(task.status === "interrupted" && hasLiveChild)) {
-      return task;
-    }
-
-    if (hasLiveChild) {
-      if (task.status === "detached") return task;
-      changedProjectIds.add(task.projectId);
-      return {
-        ...task,
-        status: "detached" as TaskStatus,
-        updatedAt: interruptedAt,
-        attentionRequestedAt: task.attentionRequestedAt ?? interruptedAt,
-      };
-    }
-
-    if (task.status === "interrupted") return task;
-    changedProjectIds.add(task.projectId);
-    return {
-      ...task,
-      status: "interrupted" as TaskStatus,
-      updatedAt: interruptedAt,
-      attentionRequestedAt: task.attentionRequestedAt ?? interruptedAt,
-    };
-  });
-
-  return { tasks: normalized, changedProjectIds };
-}
-
-function shouldIgnoreTaskStatusTransition(current: TaskStatus, next: TaskStatus): boolean {
-  return (
-    current === "detached" &&
-    (next === "running" || next === "input_required" || next === "awaiting_review")
-  );
-}
-
 function isLiveTerminalTaskStatus(status: TaskStatus): boolean {
   return (
     status === "pending" ||
@@ -333,6 +297,10 @@ function App() {
   const [projectViews, setProjectViews] = useState<Record<string, ProjectViewState>>({});
   const [mountedProjectIds, setMountedProjectIds] = useState<string[]>([]);
   const [taskRunCounts, setTaskRunCounts] = useState<Record<string, number>>({});
+  /** CloudCLI 服务地址，供「在浏览器中打开会话」拼链接。未配置时为 undefined。 */
+  const [cloudCliBaseUrl, setCloudCliBaseUrl] = useState<string | undefined>(undefined);
+  /** taskId → 「接管回来」此刻受阻的 i18n key（对账时顺带填）。缺项 = 不受阻。 */
+  const [handBackBlocked, setHandBackBlocked] = useState<Record<string, string>>({});
   const [skillHubConfig, setSkillHubConfig] = useState<SkillHubConfig | null>(null);
   const [hubMode, setHubMode] = useState(false);
   const [showKanban, setShowKanban] = useState(false);
@@ -486,6 +454,20 @@ function App() {
       .catch(() => {
         /* 默认 1000 已经在 state 初值,无需 fallback */
       });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // CloudCLI 地址：三级回退在 Rust 侧（配置 > 服务 marker > 默认），这里只取结果。
+  // 失败就留 undefined，「在浏览器中打开」按钮自己会禁用。
+  useEffect(() => {
+    let cancelled = false;
+    invoke<{ configured: boolean; baseUrl: string }>("cloudcli_config_status")
+      .then((status) => {
+        if (!cancelled) setCloudCliBaseUrl(status.baseUrl || undefined);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -995,6 +977,120 @@ function App() {
     invoke("cancel_task", { taskId, projectPath }).catch((e: unknown) => {
       showToast(t("toast.cancelTaskFailed", { error: String(e) }));
     });
+  }
+
+  /**
+   * 本地放手：终止自己的子进程并置 `handed_off`。**不**调 CloudCLI 的 handoff 端点。
+   *
+   * 两个调用方共用：用户主动切走（之后还要 POST /handoff 标记归属），以及对账
+   * 发现被抢（归属已经是对方的了，再 POST 会撞 409 ALREADY_HANDED_OFF）。
+   */
+  async function releaseTaskLocally(taskId: string): Promise<boolean> {
+    delete pendingResumeStartsRef.current[taskId];
+    const task = tasks.find((t) => t.id === taskId);
+    const project = projects.find((p) => p.id === task?.projectId);
+    const projectPath = task?.worktreePath ?? project?.path ?? "";
+    // 先让本地进程死掉，再改状态——顺序反了会在 UI 上出现「已转交但进程还在跑」。
+    // 返回值是「真的杀到了活进程吗」：对账可能对早已无进程的任务走这条路。
+    const terminated = await invoke<boolean>("hand_off_task", { taskId, projectPath });
+    updateTaskStatus(taskId, "handed_off", { handedOffAt: Date.now() });
+    tm.removeTaskBuffers([taskId]);
+    return terminated;
+  }
+
+  /** 用户在灵妙里主动把驱动权交给 CloudCLI。 */
+  async function handleHandOffTask(taskId: string) {
+    const task = tasks.find((t) => t.id === taskId);
+    if (!task?.claudeSessionId) {
+      showToast(t("handoff.switchUnavailable"), "warning");
+      return;
+    }
+    // 先确认凭据在位，再动进程。缺凭据时转交注定失败，而杀进程不可逆——
+    // 「失败不回滚」是针对「试过而失败」的取舍，不是明知不可能还去杀。
+    const configStatus = await invoke<{ configured: boolean }>("cloudcli_config_status").catch(
+      () => null,
+    );
+    const gate = canStartHandOff(configStatus);
+    if (!gate.ok) {
+      showToast(t(gate.messageKey), "warning");
+      return;
+    }
+    try {
+      await releaseTaskLocally(taskId);
+    } catch (e: unknown) {
+      showToast(t("handoff.failed", { error: String(e) }), "error");
+      return;
+    }
+    // 标记归属失败**不回滚**：进程已经没了，退不回去。状态仍是 handed_off，
+    // 提示用户去 CloudCLI 上手动接管即可。
+    try {
+      await invoke("cloudcli_hand_off_session", { sessionId: task.claudeSessionId });
+    } catch (e: unknown) {
+      showToast(t("handoff.markFailed", { error: String(e) }), "warning");
+    }
+  }
+
+  // 窗口重获焦点时与 CloudCLI 对一次账：对方若已标记持有而我这边还当成自己的，
+  // 立即放手（不询问），消除双写窗口；对方若交回了则落到 interrupted 等用户 resume。
+  useHandoffReconciliation({
+    tasks,
+    onHandOff: async (taskId) => {
+      try {
+        // 文案按「是否真有活进程」分流——对一个早已没有进程的任务说
+        // 「本地进程已停止」是假话。
+        const terminated = await releaseTaskLocally(taskId);
+        // success 而非 warning：自动放手是正常协作流程（用户自己在手机上点的接管），
+        // 警告色会让人以为出错了。
+        showToast(
+          t(terminated ? "handoff.autoReleased" : "handoff.autoReleasedNoProcess"),
+          "success",
+        );
+      } catch (e: unknown) {
+        showToast(t("handoff.failed", { error: String(e) }), "error");
+      }
+    },
+    onInterrupt: (taskId) => updateTaskStatus(taskId, "interrupted"),
+    onHandBackBlockedReason: (taskId, reasonKey) =>
+      setHandBackBlocked((prev) => {
+        if ((prev[taskId] ?? null) === reasonKey) return prev;
+        const next = { ...prev };
+        if (reasonKey) next[taskId] = reasonKey;
+        else delete next[taskId];
+        return next;
+      }),
+  });
+
+  /** 把驱动权接回本地：先问对方能不能交回，再 resume。 */
+  async function handleHandBackTask(taskId: string) {
+    const task = tasks.find((t) => t.id === taskId);
+    if (!task?.claudeSessionId) {
+      handleResumeTask(taskId);
+      return;
+    }
+    let eligibility: HandoffEligibility | null;
+    try {
+      eligibility = await invoke<HandoffEligibility | null>("cloudcli_handoff_eligibility", {
+        sessionId: task.claudeSessionId,
+      });
+    } catch {
+      // 查不到就按「无结论」处理：本地 resume 不依赖对方的标记，
+      // 服务没开时不该把用户锁死在 handed_off 里。
+      eligibility = null;
+    }
+    const outcome = resolveHandBackOutcome(eligibility);
+    if (outcome.kind === "blocked") {
+      showToast(t(outcome.messageKey), "warning");
+      return;
+    }
+    if (outcome.kind === "proceed") {
+      try {
+        await invoke("cloudcli_hand_back_session", { sessionId: task.claudeSessionId });
+      } catch (e: unknown) {
+        // 交回标记失败不阻断本地 resume——resume 起的是我们自己的进程。
+        showToast(t("handoff.markFailed", { error: String(e) }), "warning");
+      }
+    }
+    handleResumeTask(taskId);
   }
 
   function invokeResumeTask(task: Task, project: Project, agent: AgentType, sessionId: string) {
@@ -1523,7 +1619,7 @@ function App() {
   function updateTaskStatus(
     taskId: string,
     status: TaskStatus,
-    extra?: Pick<Task, "attentionRequestedAt">,
+    extra?: Pick<Task, "attentionRequestedAt" | "handedOffAt">,
     failureReason?: string,
   ) {
     setTasks((prev) => {
@@ -1537,12 +1633,27 @@ function App() {
             ? (extra?.attentionRequestedAt ?? Date.now())
             : undefined;
 
-        if (task.status === status && task.attentionRequestedAt === attentionRequestedAt) {
+        // handed_off 的归属时间要能在「状态已是 handed_off」时补写（对账路径可能先
+        // 置状态、后拿到时间），所以这一步不能被下面的等值早退挡掉。
+        const handedOffAt =
+          status === "handed_off" ? (extra?.handedOffAt ?? task.handedOffAt ?? Date.now()) : undefined;
+
+        if (
+          task.status === status &&
+          task.attentionRequestedAt === attentionRequestedAt &&
+          task.handedOffAt === handedOffAt
+        ) {
           return task;
         }
 
         changed = true;
-        const updated: Task = { ...task, status, attentionRequestedAt, updatedAt: Date.now() };
+        const updated: Task = {
+          ...task,
+          status,
+          attentionRequestedAt,
+          handedOffAt,
+          updatedAt: Date.now(),
+        };
         if (status === "failed" && failureReason) updated.failureReason = failureReason;
         return updated;
       });
@@ -1754,6 +1865,10 @@ function App() {
               onDiscardWorktree={handleDiscardWorktree}
               onReconnectTask={handleReconnectTask}
               onMarkTaskDone={handleMarkTaskDone}
+              onHandOffTask={(id) => void handleHandOffTask(id)}
+              onHandBackTask={(id) => void handleHandBackTask(id)}
+              cloudCliBaseUrl={cloudCliBaseUrl}
+              handBackBlocked={handBackBlocked}
               onInput={tm.handleInput}
               onResize={tm.handleResize}
               onRegisterTerminal={tm.handleRegisterTerminal}
