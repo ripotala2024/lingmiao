@@ -146,6 +146,8 @@ export function AccountCard({
   }, [onReset, onRefresh]);
 
   const connected = status.credentialsSaved && status.loginOk !== false;
+  // 没接入时手填是这张卡的主动作；已接入时它只是「改密码」的入口。
+  const handFillBtnStyle = connected ? s.hooksPanelSecondaryBtn : s.hooksPanelPrimaryBtn;
 
   return (
     <div style={s.hooksPanelCard}>
@@ -177,13 +179,20 @@ export function AccountCard({
             </button>
           ) : null}
           {avail.canHandFill ? (
+            // 已接入时手填降为次要样式：它仍然可用（改密码的唯一入口），但不该
+            // 和「签发 key」等主动作抢视觉权重——浏览器核对时发现已接入状态下
+            // 它是满色 primary，像在催用户再填一次。
             <button
               type="button"
-              style={busy ? { ...s.hooksPanelPrimaryBtn, ...s.hooksPanelBtnDisabled } : s.hooksPanelPrimaryBtn}
+              style={
+                busy
+                  ? { ...handFillBtnStyle, ...s.hooksPanelBtnDisabled }
+                  : handFillBtnStyle
+              }
               disabled={busy}
               onClick={openHandFill}
             >
-              {t("cloudcli.account.handFill")}
+              {t(connected ? "cloudcli.account.changeCredentials" : "cloudcli.account.handFill")}
             </button>
           ) : null}
           <button

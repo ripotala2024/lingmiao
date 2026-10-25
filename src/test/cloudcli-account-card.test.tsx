@@ -310,6 +310,31 @@ describe("清空重置", () => {
   });
 });
 
+describe("手填入口的视觉权重与措辞随状态变化", () => {
+  it("未接入时是主动作：primary 样式 + 「填写已有账号」", () => {
+    // 浏览器核对时发现的问题：已接入状态下它仍是满色 primary，
+    // 像在催用户再填一次，而此时它只是改密码的入口。
+    renderCard(STUCK);
+    const btn = screen.getByText("cloudcli.account.handFill").closest("button")!;
+    expect(btn.style.background).toBe("var(--primary-action-bg)");
+  });
+
+  it("已接入时降为次要样式，且措辞改成「更换凭据」", () => {
+    renderCard(CONNECTED);
+    expect(screen.queryByText("cloudcli.account.handFill")).toBeNull();
+    const btn = screen.getByText("cloudcli.account.changeCredentials").closest("button")!;
+    expect(btn.style.background).toBe("var(--bg-card)");
+    // 仍然可用——这是改错密码的唯一入口
+    expect(btn.disabled).toBe(false);
+  });
+
+  it("凭据失效时仍是主动作（用户此刻就该去改）", () => {
+    renderCard({ ...CONNECTED, loginOk: false });
+    const btn = screen.getByText("cloudcli.account.handFill").closest("button")!;
+    expect(btn.style.background).toBe("var(--primary-action-bg)");
+  });
+});
+
 describe("卡片不泄露已存密码", () => {
   it("已接入状态下不渲染密码值（后端也不回传）", () => {
     renderCard(CONNECTED);
