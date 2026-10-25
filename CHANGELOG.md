@@ -14,6 +14,36 @@
 
   回归测试分三层：`shell-command-event.test.tsx` 钉通路本身（多项目只投可见那个、无接收端时派发方得知未送达、`visible` 翻转即时生效、挂载顺序）；`shell-command-wiring.test.ts` **全量扫 `git ls-files src`** 钉住两端不许绕过那个模块——绕过的写法在单元测试里照样「能跑」，只在真机特定状态下出错，没有这条护栏回归了不会有测试变红；`agent-upgrade-needs-project.test.tsx` 与各 CloudCLI 卡片测试钉界面两态。`pnpm test` 1176/1176、`pnpm build`、`pnpm lint` 均通过；Rust 侧零改动。
 
+- feat(settings): 右栏新增 CloudCLI 入口，点一下开本机 CloudCLI 并且已经登录好（批次 3）。同时保留「用系统浏览器打开」作为可切换的退路——这样即使 §7.1 的实测发现 webview 干扰终端，摘掉的也只是一个开关的默认值，不是一整条功能。CloudCLI 前端只认 `localStorage['auth-token']`（不读 URL 参数，已核实上游 `authToken.ts`），所以免登录的唯一路径是导航前注入；窗口由灵妙自己建，注入脚本带 origin 守卫。
+
+  **窗口在 Rust 侧建，不给前端 webview 权限。** `core:webview:allow-create-webview-window` 管的是「前端 JS 经 IPC 请求建窗口」，Rust 侧直接 `WebviewWindowBuilder::new(&app, ...).build()` 不经过 IPC authority，**不需要加任何 capability**。这不只是省一行配置：`capabilities/default.json` 的 `windows` 字段是 `["main"]`，而新窗口的 label 是 `cloudcli-local`，于是**那个远程页面调不到灵妙的任何 Tauri 命令**——那是我们要的隔离，加权限会把它打开。一条测试（`the_window_label_is_not_the_main_window`）把「label 不是 main」钉住。
+
+  **注入脚本必须有 origin 守卫，这是本批次唯一能造成真实安全损害的路径。** `initialization_script` 不是「只在首次导航跑一次」：macOS 侧 wry 用 `WKUserScript` + `AtDocumentStart`，**每一次顶层文档创建都会跑**。用户在 CloudCLI 页面里点一个外链（它的 git 面板、文档链接都可能带外链）导航到第三方站点，脚本照样执行——于是一个 7 天有效、能读写整机会话历史的 JWT 被写进那个站点的 localStorage。所以脚本是 `if (window.location.origin !== <期望 origin>) return;`，守卫比对**完整 origin**（不是 hostname、不是前缀）且必须在 `setItem` 之前，三点各有测试。`origin` 与 `token` 都走 `serde_json` 转义后插入——token 是 base64url 不含引号，但 origin 来自用户配置的地址，而「拼字符串进 JS」出错一次就是注入。
+
+  **`localhost` 与 `127.0.0.1` 是两个 origin，localStorage 不共享。** 本机 marker（`~/.cloudcli/local-server.json`）实测写的是 `"url": "http://localhost:3001"`，而代码里的 `DEFAULT_BASE_URL` 是 `http://127.0.0.1:3001`。JWT 本身不绑 origin（登录打哪个地址都拿到能用的 token），但 **localStorage 绑 origin**：往 `127.0.0.1` 注入再打开 `localhost` 的页面，页面读不到，自动登录白做。关键是**表现不是报错**，是「点了入口、弹出窗口、停在登录页」，而用户刚刚在面板里看到「账号已连接」。所以同源关系由构造保证：`resolve_launch` 一个函数返回 `(url, origin)` 对，`url` 从解析后的 `Url` 回取而不是把入参原样带出去，调用方不得各自推导。地址来源也与 `cloudcli_auth_status` 统一走 `resolve_base_url`（用户配置 > 服务 marker > 默认），否则面板上显示的地址与入口打开的地址会是两个。
+
+  **JWT 加了本地 `exp` 判定，顺带改了既有接管路径的行为。** `TOKEN_CACHE` 原本没有过期判定，靠 401 自愈（请求被拒 → 清缓存 → 重登 → 重发）。对发请求的路径这够用，但**注入 webview 不发请求**，没有 401 可以触发自愈：注入一个过期 token，CloudCLI 前端的 `getStoredAuthToken` 会自己把它丢掉并退回登录页，而灵妙这边毫不知情。触发场景具体——进程开了 8 天（JWT 7 天过期）后点一次入口。所以缓存命中时先本地解析 `exp`（不验签，验签是服务端的事；本地解析只决定「要不要先重登」）。**对既有的 `cloudcli_handoff_eligibility` 等路径，行为从「拿旧 token → 吃 401 → 重登 → 重发」变成「判出过期 → 直接重登 → 发一次」，少一个往返，结果等价。** 这是本批次唯一触碰共享代码的地方。`EXPIRY_SKEW_SECS` 取 120（上游前端自己用 60）：注入之后页面还要加载、还要发第一个请求，这段时间里 token 必须仍有效；判早的代价是多一次登录往返，判晚的代价是用户看到登录页，两者不对称所以偏保守。解析不出来时一律判不可用——「保守沿用」会把一个坏 token 注进页面，用户看到登录页却不知道为什么。
+
+  **`incognito(true)`：token 不落盘，代价是 CloudCLI 的界面偏好不持久。** 默认的 `defaultDataStore` 会把 localStorage 持久化到 WebKit 的磁盘存储，那等于 token 以另一种形式落了盘，还是 7 天有效的那种——而「token 绝不落盘」是这条功能的硬约束。`incognito` 走 `nonPersistentDataStore`。**代价说清**：CloudCLI 自己存在 localStorage 的界面偏好（主题、侧栏折叠）每次打开都是初始态。这个代价可见但轻，而且可逆（改一个 `true` 为 `false`），不值得为它放弃 token 不落盘。另外 `build()` 的 `Err` 被重新包装成 `cloudcli.launch.windowFailed` 而不是 `format!("{e}")`——错误里可能带着注入脚本片段，而脚本里有 token。
+
+  **打开方式开关的存在理由是 §7.1 的退路，默认值是 webview。** 默认值应当是设计意图（webview 是在了解代价后选定的路径），§7.1 的退路是「实测发现干扰后能切」而不是「默认先退」。偏好存 `app_settings`（`~/.lingmiao/settings.json`）而不是 `cloudcli.json`：后者装的是凭据（0600，含明文密码），改一个 UI 开关不该重写含密码的文件，多一次把密码写坏的机会。缺字段时默认 `true`——默认 `false` 会让存量用户升级后静默从 webview 变成外部浏览器，自动登录消失而他们什么都没改过。
+
+  **`on_window_event` 对所有窗口生效，所以主窗口的 hide-on-close 必须按 label 守卫。** 原本 macOS 分支是 `hide_window_to_dock + prevent_close`、Windows 分支是 `hide + prevent_close`，而这个 handler **不区分窗口**。本批次之前只有一个窗口，所以这是潜在缺陷；新增窗口后它是现存 bug：用户点 CloudCLI 窗口的红灯只是把它隐藏，进程里留着一个持有 JWT 的 webview，而且没有任何入口能把它找回来——托盘「显示灵妙」与 Dock Reopen 都只认 `main`。两个分支现在都加了 `window.label() == "main"`。
+
+  **右栏入口自己探测，并且必须有 `visible` 守卫。** 它需要的两份状态（服务、认证）没有别的右栏组件要用，提到 `ProjectPage` 去就是让一个 800 行的组件再多两个 state。代价是自己管可见性——而这是必须的：`App.tsx` 对 `mountedProjects` 逐个常驻挂载、用 `visible` 切 CSS 显隐，`ProjectPage` 并不卸载，少这个守卫就是 N 个项目各一份探测打同一个本机服务（与 `OPEN_AGENT_UPGRADE_EVENT` 缺陷②同一类问题）。**探测时机是「`visible` 变 true 时探一次」，不轮询**：过时状态的代价是点一下得到一个 toast（`cloudcli_open_window` 自己会因服务不可达而 Err），轮询的代价是 N 份定时器打同一个服务。另外监听 `APP_SETTINGS_CHANGED_EVENT` 跟上打开方式开关——那个开关改完用户很可能立刻去点入口。禁用时 title 说明原因而不是隐藏按钮（沿用前两批的规矩）；服务在跑但 marker 里没有地址（`running && url === null` 在类型上可达）同样判 `serviceDown`，**不用 `DEFAULT_BASE_URL` 兜底**——那会打开一个猜出来的地址而面板上显示的是另一个。
+
+  **分批偏差声明（沿用前两批）**：Spec A §3.10 要求首次合入即交齐全部证据，用户在 2026-10-25 明确要求分批，用户指示优先于设计文档的流程约束。§5.4 远程服务器列表与 §3.9 Windows 全链路实测随批次 4 交。**但 §7.1 的 sample 对照不在偏差范围内**——kickoff 明文把它列为本批次的交付门槛，见下条。
+
+  **五条未实测项，如实标注而不是含混过去：**
+
+  1. **§7.1 的终端性能实测本身未完成**，这是本批次的交付门槛而非可选项。证据文档（`docs/superpowers/evidence/2026-10-27-cloudcli-webview-terminal-sample.md`）已备好骨架、可照着跑的命令与已核实的前置状态，但 A/B 四步、卡顿现场的 sample 抓栈、十条人工验收全部需要真实桌面交互（拖选终端、切输入法、点原生窗口），agent 跑不了。**真实风险具体**：webview 里的 CloudCLI web 端自己也用 xterm.js（已核实其 `package.json` 有 `@xterm/xterm` + `addon-webgl`），而「主窗口与 CloudCLI 窗口是两个 WebContent 进程」这一条是基于「WebKit 按 origin 分进程」的**推理、未实测**——若实际是同一个进程，两套 xterm 就在抢同一个主线程，而红线章节的既有结论（IME 占用 99.7% → <5%）是在单套 xterm 下测出来的。
+  2. **token 注入在真实 WebKit 里的行为**：origin 守卫的逻辑有纯函数单测（守卫存在、在 `setItem` 之前、比对完整 origin、两个参数都转义），但「点外链导航后 `localStorage.getItem('auth-token')` 是 null」只能人工验（证据文档验收清单第 5 条，安全项、优先级最高）。
+  3. **「进程开 8 天后点入口」未真机实测**：`token_usable` 的判定（含 skew 窗口）有单测，但造这个状态要么等 7 天、要么改系统时钟（会连带影响 claude/codex 的 token 与 git 时间戳，观测到的现象不可归因）。不做。
+  4. **Windows 的 WebView2 localStorage 注入时机完全未实测**，随批次 4 交。上游文档指出 Windows 的 init script 行为与 macOS 不同（「scripts are always added to subframes」）。
+  5. **`incognito(true)` 下具体哪些 CloudCLI 界面偏好会丢，未逐项清点**。
+
+  **顺带修了一个与批次 3 无关的既有 flaky 测试**（单独一个 commit）：`cloudcli::service::tests::stopping_*` 两条都往进程级单例 `SERVICE_CHILD` 塞自己的子进程，cargo 并行跑时后到的那条会 `take()` 走前一条的句柄，`terminate_service_child` 于是返回 `Ok(None)`、断言 panic。在基线 bd9f417 上实测 8 次失败 3 次。它会随机挡住每个 task 的测试门禁，所以作为前置先修（加测试专用串行锁，12 次复跑全绿）。
+
 - feat(settings): CloudCLI 面板新增 Node 环境与安装/更新两张卡片（批次 2），并落地 Spec A §3.5 的三层降级。面板现在能回答「本机 node 够不够、CloudCLI 装没装、要不要更新」，缺环境时给一条可执行的出路——自动装、把带诊断上下文的提示词交给 Claude、或复制命令自己装。卡片顺序即依赖顺序（node → 安装 → 服务 → 账号），顺序错了用户会从最下面开始试、一路撞禁用按钮。
 
   **安装动作全部走内嵌 shell，不在 Rust 里 spawn。** 三条都是实测出来的硬理由：① 非 nvm 环境下 `npm install -g` 要写 `/usr/local/lib/node_modules`，需要密码，而 Rust spawn 的 stdin 是 `null`，密码提示无处输入，表现为进程**永久卡住而不是报错**；② nvm 是 shell function 不是可执行文件（本机实测 `which nvm` 返回的是 `.zshrc` 里的函数定义，`sh -c 'nvm --version'` 报 command not found），Rust 根本调不到；③ 10 分钟的编译需要实时输出，而内嵌 shell 本来就是实时的——Spec A §5.1 卡片二要求「进度反馈且不阻塞 UI」，走内嵌 shell 这条设计压力直接消失，不必自造日志流与进度条（§5.1 原文是「建议」后台任务 + 实时日志，属建议而非硬约束）。**代价是灵妙拿不到退出码与报错输出**，补偿是**探测结果就是判据**：装上了版本号就会变，这比解析退出码可靠（npm 有时退 0 但包是坏的）。连带后果是安装按钮的 busy 只能靠 3 秒超时自解（内嵌 shell 不回报完成，不自解按钮会永久禁用），防的是连点出并发 `npm install` 抢同一个全局目录，真正的完成判据是用户点刷新。

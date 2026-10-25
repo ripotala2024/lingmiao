@@ -67,7 +67,7 @@ const PLAN_UNKNOWN: CloudCliInstallPlan = {
 const API_KEY_NAME = "lingmiao";
 
 /**
- * CloudCLI 设置面板（四卡片）。
+ * CloudCLI 设置面板（五卡片）。
  *
  * **卡片顺序即依赖顺序**：没 node 装不了 cloudcli，没 cloudcli 起不了服务，服务不跑
  * 配不了账号。顺序错了用户会从最下面开始试，一路撞禁用按钮。
