@@ -10,6 +10,14 @@
 
   **`POST /handoff` 失败不回滚。** 进程已经没了，退不回去，所以状态仍置 `handed_off` 并提示用户去 CloudCLI 上手动接管——不尝试「重启本地进程」那种假回滚。
 
+  **本次没有配置 UI**（设置面板归 Spec A）。要启用接管，手写 `~/.lingmiao/cloudcli.json` 并 `chmod 600`：
+
+  ```json
+  { "baseUrl": "", "username": "<你的 CloudCLI 账号>", "password": "<密码>" }
+  ```
+
+  `baseUrl` 留空即走三级回退（配置 > `~/.cloudcli/local-server.json` 的 `url` > `http://127.0.0.1:3001`）。不配这个文件时「切到 WEB 会话」会报错、对账静默跳过，应用其余功能不受影响。
+
   **CloudCLI 端点的两处实测修正**：真实路径带 `/api/providers` 前缀，且三个接管端点全部走 `authenticateToken`（JWT Bearer，7 天过期）。漏掉前缀不会得到 404——SPA fallback 会返回 200 + 一整篇 HTML，然后在 JSON 解析处炸掉，归因成本比 404 高得多，所以前缀有测试锁着。Spec A（CloudCLI 设置面板）尚未落地，本次自带最小凭据存储：`~/.lingmiao/cloudcli.json`（权限 0600，含明文密码所以不进 `settings.json`），JWT 只在进程内缓存、401 时用凭据静默重登一次。
 
   **WEB 展示本次是占位而非内嵌 webview**：内嵌 webview 依赖 Spec A 的 token 获取与存储、webview 能力与服务地址配置，核查确认 Spec A 一行未落地。等它落地后把占位换成 webview 是一次独立的小改动。`cloudcli_handoff_eligibility` 对「未配置凭据 / 服务不可达 / 404 未索引 / `SESSION_NOT_FOUND`」一律返回「本轮无结论」而不报错——对账在每次窗口获焦时跑，而服务常态是不开的，每次刷一个错误会让 APP 不可用；404 尤其不能当成「会话已删除」，更常见的原因是 CloudCLI 的 watcher 还没索引到（6 秒轮询）。
