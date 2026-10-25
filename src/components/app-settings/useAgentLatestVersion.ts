@@ -1,10 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import {
-  OPEN_AGENT_UPGRADE_EVENT,
-  type AgentUpgradeDetail,
-  type AppSettings,
-} from "./types";
+import type { AppSettings } from "./types";
+import { dispatchShellCommand } from "./shellCommandEvent";
 
 export type UpgradeAgent = "claude" | "codex" | "happy";
 
@@ -81,12 +78,7 @@ export function useAgentLatestVersion(
   const hasUpdate = !!localVersion && !!latest && isOutdated(localVersion, latest);
 
   const triggerUpgrade = useCallback(() => {
-    const fire = (command: string) =>
-      window.dispatchEvent(
-        new CustomEvent<AgentUpgradeDetail>(OPEN_AGENT_UPGRADE_EVENT, {
-          detail: { command },
-        }),
-      );
+    const fire = (command: string) => dispatchShellCommand(command);
     if (agent === "claude") {
       const settings = getSettingsRef.current?.();
       invoke<string>("detect_claude_install_method", { settings })

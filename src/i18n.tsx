@@ -172,6 +172,8 @@ export const translations: Record<AppLanguage, Record<string, string>> = {
     "cloudcli.node.installViaNvm": "Install node via nvm",
     "cloudcli.node.installViaBrew": "Install node via Homebrew",
     "cloudcli.node.installViaWinget": "Install node via winget",
+    "shellCommand.needsOpenProject":
+      "Commands run in the embedded terminal of the project you are viewing. Open a project first — the project picker has no terminal to run them in.",
     "cloudcli.degrade.askClaude": "Let Claude handle it",
     "cloudcli.degrade.askClaudeHint":
       "Copies a prompt carrying your real environment. Paste it into a Claude task. LingMiao cannot capture the install output, so paste the terminal error too.",
@@ -195,8 +197,6 @@ export const translations: Record<AppLanguage, Record<string, string>> = {
       "Takes over 10 minutes: better-sqlite3 is compiled locally. Needs Xcode Command Line Tools on macOS, node-gyp + MSVC on Windows.",
     "cloudcli.install.inShellHint":
       "Running in the embedded terminal. Watch the progress there — LingMiao cannot tell when it finishes, so refresh once it is done.",
-    "cloudcli.install.needsProjectHint":
-      "Install commands go to the embedded terminal of the project you have open. Open a project first — from the project picker there is no terminal to receive them.",
     "cloudcli.install.planFailed":
       "Could not work out the install command for this machine. Hit Refresh; if it keeps failing, install from the official docs below.",
     "appSettings.language": "Language",
@@ -1068,6 +1068,8 @@ export const translations: Record<AppLanguage, Record<string, string>> = {
     "cloudcli.node.installViaNvm": "用 nvm 安装 node",
     "cloudcli.node.installViaBrew": "用 Homebrew 安装 node",
     "cloudcli.node.installViaWinget": "用 winget 安装 node",
+    "shellCommand.needsOpenProject":
+      "命令在你正查看的那个项目的内嵌终端里跑。请先打开一个项目——项目选择页没有终端可以跑它。",
     "cloudcli.degrade.askClaude": "交给 Claude 处理",
     "cloudcli.degrade.askClaudeHint":
       "复制一段带着你真实环境信息的提示词，粘贴到一个 Claude 任务里。灵妙拿不到安装过程的输出，终端里的报错也请一起贴上。",
@@ -1091,8 +1093,6 @@ export const translations: Record<AppLanguage, Record<string, string>> = {
       "耗时超过 10 分钟：better-sqlite3 要在本机编译。macOS 需要 Xcode Command Line Tools，Windows 需要 node-gyp + MSVC。",
     "cloudcli.install.inShellHint":
       "正在内嵌终端里跑。进度去那边看——灵妙拿不到完成信号，装完请点一次刷新。",
-    "cloudcli.install.needsProjectHint":
-      "安装命令会送到你当前打开的那个项目的内嵌终端。请先打开一个项目——在项目选择页没有终端接收它。",
     "cloudcli.install.planFailed":
       "没能算出这台机器上该用的安装命令。点一次刷新；一直失败就照下面的官方文档手动装。",
     "appSettings.language": "语言",

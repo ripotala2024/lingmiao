@@ -1429,6 +1429,24 @@ export const panels = {
   },
   hooksPanelBtnDisabled: { opacity: 0.5, cursor: "not-allowed" as const },
 
+  /**
+   * 「升级到 x.y.z」按钮。HappyPanel 与 AgentPathSection 两处形状本就相同，各自存着
+   * 一份 inline 副本；要给它加禁用态时提到这里，避免把新 inline 继续铺开。
+   */
+  agentUpgradeBtn: {
+    display: "inline-flex" as const,
+    alignItems: "center" as const,
+    gap: 4,
+    padding: "3px 9px",
+    fontSize: 11.5,
+    border: "1px solid var(--accent)",
+    borderRadius: 6,
+    background: "transparent",
+    color: "var(--accent)",
+    cursor: "pointer",
+  },
+  agentUpgradeBtnDisabled: { opacity: 0.5, cursor: "not-allowed" as const },
+
   // Happy 面板 env 输入行
   happyEnvRow: {
     display: "flex",

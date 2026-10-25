@@ -1,6 +1,7 @@
 import { Copy, ExternalLink, Sparkles } from "lucide-react";
 import { useI18n } from "../../../i18n";
 import s from "../../../styles";
+import { useShellCommandReceiverAvailable } from "../shellCommandEvent";
 import type { InstallCommand } from "./types";
 
 /**
@@ -17,6 +18,10 @@ import type { InstallCommand } from "./types";
  * `copyOnly` 把第一层硬性关掉，用于 node「版本不够」态——那里**绝不能**自动执行
  * （切 node 版本会让当前版本下的全局包集体消失）。做成 prop 而不是靠调用方不传
  * `onRunCommand`，是因为后者在后续改动里容易失守。
+ *
+ * 第一层还有一个与 `copyOnly` 无关的禁用条件：**没有项目在前台时没有终端能跑命令**
+ * （见 `shellCommandEvent.ts`）。那种状态下按钮禁用 + title 说明原因，第二三层（复制
+ * 命令串 / 交给 Claude / 官方文档）照常可用——它们不依赖终端。
  */
 export function DegradeActions({
   commands,
@@ -36,6 +41,7 @@ export function DegradeActions({
   onAskClaude: () => void;
 }) {
   const { t } = useI18n();
+  const canRun = useShellCommandReceiverAvailable();
   const copy = (text: string) => {
     navigator.clipboard?.writeText(text).catch(() => {});
   };
@@ -58,6 +64,12 @@ export function DegradeActions({
         </div>
       ))}
 
+      {/* 禁用按钮上的 title 多数浏览器不触发（鼠标事件被吞），所以原因另给一行可见
+          文案。只在确实有执行按钮的时候给——copyOnly 态没有按钮，这句会无所指。 */}
+      {!copyOnly && !canRun && commands.length > 0 ? (
+        <div style={s.hooksPanelHint}>{t("shellCommand.needsOpenProject")}</div>
+      ) : null}
+
       <div style={s.hooksPanelActions}>
         {/* 第一层：自动执行。copyOnly 时整组不渲染。 */}
         {!copyOnly &&
@@ -65,8 +77,13 @@ export function DegradeActions({
             <button
               key={c.command}
               type="button"
-              style={busy ? { ...s.hooksPanelPrimaryBtn, ...s.hooksPanelBtnDisabled } : s.hooksPanelPrimaryBtn}
-              disabled={busy}
+              style={
+                busy || !canRun
+                  ? { ...s.hooksPanelPrimaryBtn, ...s.hooksPanelBtnDisabled }
+                  : s.hooksPanelPrimaryBtn
+              }
+              disabled={busy || !canRun}
+              title={canRun ? undefined : t("shellCommand.needsOpenProject")}
               onClick={() => onRunCommand(c.command)}
             >
               {t(c.label)}

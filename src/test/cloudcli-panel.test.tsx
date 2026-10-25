@@ -4,6 +4,7 @@ import { CloudCliPanel } from "../components/app-settings/cloudcli/CloudCliPanel
 import { visibleNavItems } from "../components/AppSettingsDialog";
 import { OPEN_AGENT_UPGRADE_EVENT } from "../components/app-settings/types";
 import { CLOUDCLI_ENABLED } from "../featureFlags";
+import { ShellReceiverHarness } from "./shellReceiverHarness";
 
 const invokeMock = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invokeMock(...a) }));
@@ -111,6 +112,19 @@ function wire(
         return Promise.resolve();
     }
   });
+}
+
+/**
+ * 面板连同一个「可见项目」一起渲染：会送命令进终端的按钮要求存在接收端才可点
+ * （见 `shellCommandEvent.ts`）。裸 `render(<CloudCliPanel />)` 落在没有接收端那一侧，
+ * 专门用来测禁用态。
+ */
+function renderPanel() {
+  return render(
+    <ShellReceiverHarness>
+      <CloudCliPanel />
+    </ShellReceiverHarness>,
+  );
 }
 
 describe("CloudCLI 面板", () => {
@@ -394,7 +408,7 @@ describe("CloudCLI 面板（四卡片）", () => {
     const spy = vi.fn();
     window.addEventListener(OPEN_AGENT_UPGRADE_EVENT, spy);
     wire({ env: { ...ENV_OK, cloudcli: MISSING_PROBE } });
-    render(<CloudCliPanel />);
+    renderPanel();
     await waitFor(() => expect(screen.getByText("cloudcli.install.install")).toBeTruthy());
     fireEvent.click(screen.getByText("cloudcli.install.install").closest("button")!);
     expect(spy).toHaveBeenCalled();
@@ -474,19 +488,34 @@ describe("CloudCLI 面板（四卡片）", () => {
     expect(screen.queryByText("cloudcli.install.update")).toBeNull();
   });
 
-  it("有安装动作时说明命令会送到哪里", async () => {
-    // OPEN_AGENT_UPGRADE_EVENT 的唯一监听方在 ProjectPage，与 WelcomePage 互斥渲染。
-    // 从项目选择页点安装会静默无反应——既有缺陷，本批次只在文案上说清。
+  it("没有项目在前台时安装按钮禁用并说明原因", async () => {
+    // 命令在「你正查看的那个项目」的内嵌终端里跑。冷启动后还没打开过项目时没有终端
+    // 能跑它——那种状态下按钮禁用 + 可见原因，而不是点了什么都不发生（缺陷 A）。
     wire({ env: { ...ENV_OK, cloudcli: MISSING_PROBE } });
     render(<CloudCliPanel />);
-    await waitFor(() => expect(screen.getByText("cloudcli.install.needsProjectHint")).toBeTruthy());
+    const btn = await waitFor(() =>
+      screen.getByText("cloudcli.install.install").closest("button")!,
+    );
+    expect(btn.disabled).toBe(true);
+    expect(btn.title).toBe("shellCommand.needsOpenProject");
+    expect(screen.getAllByText("shellCommand.needsOpenProject").length).toBeGreaterThan(0);
   });
 
-  it("环境齐备时不显示那条提示（没有按钮会派发命令）", async () => {
+  it("有项目在前台时不出那条提示，按钮可点", async () => {
+    wire({ env: { ...ENV_OK, cloudcli: MISSING_PROBE } });
+    renderPanel();
+    const btn = await waitFor(() =>
+      screen.getByText("cloudcli.install.install").closest("button")!,
+    );
+    expect(btn.disabled).toBe(false);
+    expect(screen.queryByText("shellCommand.needsOpenProject")).toBeNull();
+  });
+
+  it("环境齐备时不出那条提示（没有按钮会派发命令）", async () => {
     wire();
     render(<CloudCliPanel />);
     await waitFor(() => expect(screen.getByText("cloudcli.install.state.installed")).toBeTruthy());
-    expect(screen.queryByText("cloudcli.install.needsProjectHint")).toBeNull();
+    expect(screen.queryByText("shellCommand.needsOpenProject")).toBeNull();
   });
 
   it("node 不达标时 CloudCLI 安装按钮禁用", async () => {

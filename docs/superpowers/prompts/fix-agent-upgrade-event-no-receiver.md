@@ -1,5 +1,14 @@
 # 修 `OPEN_AGENT_UPGRADE_EVENT` / `OPEN_HAPPY_LOGIN_EVENT` 的无接收方与错投问题
 
+> **已完成（2026-10-26，分支 `fix/agent-upgrade-event-receiver`）。** 本文档转为归档，
+> 记录当时的已核实事实与方案取舍。实现见 `src/components/app-settings/shellCommandEvent.ts`，
+> 取舍理由与验证结果见 `CHANGELOG.md` 顶部那条。
+>
+> 最终选的是第二条路的变体：两端收口到一个模块，缺陷 B 用接收端的 `visible` 守卫解决，
+> 缺陷 A 用**接收端注册表**解决（而不是让派发方去判断「现在有没有活动项目」——那是在
+> 第二个地方重新推导同一个事实）。缺陷 A 的用户出路选了「禁用 + 说明原因」，
+> `cloudcli.install.needsProjectHint` 已按要求删除。
+
 ## 任务
 
 设置对话框里的「升级 agent」「happy 登录」「安装 CloudCLI」这类按钮，靠派发 window

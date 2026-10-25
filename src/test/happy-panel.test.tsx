@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { HappyPanel } from "../components/app-settings/HappyPanel";
 import { OPEN_HAPPY_LOGIN_EVENT } from "../components/app-settings/types";
+import { ShellReceiverHarness } from "./shellReceiverHarness";
 
 const invokeMock = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invokeMock(...a) }));
@@ -74,10 +75,28 @@ describe("HappyPanel", () => {
     wireInvoke({ available: true, loggedIn: false });
     const spy = vi.fn();
     window.addEventListener(OPEN_HAPPY_LOGIN_EVENT, spy);
-    render(<HappyPanel />);
+    render(
+      <ShellReceiverHarness>
+        <HappyPanel />
+      </ShellReceiverHarness>,
+    );
     await waitFor(() => expect(screen.getByText(/appSettings\.happy\.login/)).toBeTruthy());
     fireEvent.click(screen.getByText(/appSettings\.happy\.login/).closest("button")!);
     expect(spy).toHaveBeenCalledTimes(1);
+    window.removeEventListener(OPEN_HAPPY_LOGIN_EVENT, spy);
+  });
+
+  it("没有项目在前台时登录按钮禁用（登录要在内嵌终端里跑）", async () => {
+    wireInvoke({ available: true, loggedIn: false });
+    const spy = vi.fn();
+    window.addEventListener(OPEN_HAPPY_LOGIN_EVENT, spy);
+    render(<HappyPanel />);
+    await waitFor(() => expect(screen.getByText(/appSettings\.happy\.login/)).toBeTruthy());
+    const btn = screen.getByText(/appSettings\.happy\.login/).closest("button")!;
+    expect(btn.disabled).toBe(true);
+    expect(btn.title).toBe("shellCommand.needsOpenProject");
+    fireEvent.click(btn);
+    expect(spy).not.toHaveBeenCalled();
     window.removeEventListener(OPEN_HAPPY_LOGIN_EVENT, spy);
   });
 

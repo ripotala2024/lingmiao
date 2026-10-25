@@ -2,6 +2,7 @@ import { AlertTriangle, CheckCircle2, RefreshCw, XCircle } from "lucide-react";
 import { useI18n } from "../../../i18n";
 import s from "../../../styles";
 import { DegradeActions } from "./DegradeActions";
+import { useShellCommandReceiverAvailable } from "../shellCommandEvent";
 import {
   cloudcliUpdateAvailable,
   installCardState,
@@ -45,6 +46,19 @@ export function InstallCard({
   const { t } = useI18n();
   const state = installCardState(env);
   const local = env.cloudcli.version;
+  /**
+   * 命令在「你正查看的那个项目」的内嵌终端里跑，没有项目在前台时跑不了
+   * （见 `shellCommandEvent.ts`）。沿用 `needsNode` 的做法：禁用而非隐藏 + 说明原因。
+   */
+  const canRun = useShellCommandReceiverAvailable();
+  // 两条原因都成立时先说 node：它在依赖链上更靠前（卡片顺序即依赖顺序），也是用户
+  // 下一步真要做的事。开个项目但 node 还是不够，按钮照样点不动。
+  const blockedReason = !nodeReady
+    ? t("cloudcli.install.needsNode")
+    : !canRun
+      ? t("shellCommand.needsOpenProject")
+      : undefined;
+  const runDisabled = !nodeReady || busy || !canRun;
   // latest 未知（查询中或失败）时不下任何结论。
   const latestKnown = !checkingLatest && !!latest;
   // 计划探测失败时命令是空串（`PLAN_UNKNOWN`）。空命令的按钮点下去什么都不发生，
@@ -102,6 +116,14 @@ export function InstallCard({
 
       {busy ? <div style={s.hooksPanelHint}>{t("cloudcli.install.inShellHint")}</div> : null}
 
+      {/* 禁用按钮上的 title 多数浏览器不触发，没有终端这条原因另给一行可见文案。
+          三个条件各有原因：有执行按钮才给（否则这句无所指）；node 已达标才给（没达标
+          时 `needsNode` 才是用户下一步要做的事，两句一起出会分散注意）；本卡片的
+          `DegradeActions` 是 `copyOnly`，所以不会重复出这一句。 */}
+      {!canRun && nodeReady && (state === "missing" ? hasCommand : updatable) ? (
+        <div style={s.hooksPanelHint}>{t("shellCommand.needsOpenProject")}</div>
+      ) : null}
+
       {/* 探测不到安装计划这件事要说出来。静静少几个按钮会让用户以为功能缺失，
           而 `PLAN_UNKNOWN` 的命令是空串——给出来就是个点下去什么都不发生的按钮
           （Review Focus 5）。 */}
@@ -117,12 +139,12 @@ export function InstallCard({
           <button
             type="button"
             style={
-              nodeReady && !busy
-                ? s.hooksPanelPrimaryBtn
-                : { ...s.hooksPanelPrimaryBtn, ...s.hooksPanelBtnDisabled }
+              runDisabled
+                ? { ...s.hooksPanelPrimaryBtn, ...s.hooksPanelBtnDisabled }
+                : s.hooksPanelPrimaryBtn
             }
-            disabled={!nodeReady || busy}
-            title={nodeReady ? undefined : t("cloudcli.install.needsNode")}
+            disabled={runDisabled}
+            title={blockedReason}
             onClick={() => onRunCommand(plan.cloudcliCommand.command)}
           >
             {t("cloudcli.install.install")}
@@ -133,12 +155,12 @@ export function InstallCard({
           <button
             type="button"
             style={
-              nodeReady && !busy
-                ? s.hooksPanelPrimaryBtn
-                : { ...s.hooksPanelPrimaryBtn, ...s.hooksPanelBtnDisabled }
+              runDisabled
+                ? { ...s.hooksPanelPrimaryBtn, ...s.hooksPanelBtnDisabled }
+                : s.hooksPanelPrimaryBtn
             }
-            disabled={!nodeReady || busy}
-            title={nodeReady ? undefined : t("cloudcli.install.needsNode")}
+            disabled={runDisabled}
+            title={blockedReason}
             onClick={() => onRunCommand(plan.updateCommand.command)}
           >
             {t("cloudcli.install.update")}

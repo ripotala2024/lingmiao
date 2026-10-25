@@ -81,7 +81,11 @@ ErrorBoundary  (全局兜底)
 >
 > **诊断提示词走剪贴板，不送进 shell**：`ShellTerminalPanel::sendCommand` 直接 `invoke("send_input")` 写 PTY 不做转义，多行 markdown 会被逐行当命令执行，其中的反引号还会触发命令替换。安装命令（单行）才走 `OPEN_AGENT_UPGRADE_EVENT`。
 >
-> **`OPEN_AGENT_UPGRADE_EVENT` / `OPEN_HAPPY_LOGIN_EVENT` 这条通路有既有缺陷**（claude/codex 升级与 happy 登录同样命中，非 CloudCLI 引入）：① 冷启动后没打开过任何项目时 `mountedProjectIds` 是空数组，一个 `ProjectPage` 都没挂，派发出去无人监听、完全静默，而项目选择页自己有设置入口；② 监听器是每个 `ProjectPage` 实例各挂一个且回调里没有 `visible` 判断，开多个项目时命令会在每个终端各跑一遍（`npm install -g` 抢同一个全局目录）。**不是**「与 `WelcomePage` 互斥渲染」——`App.tsx` 对 `mountedProjects` 逐个常驻挂载、用 `visible` 切 CSS 显隐，WelcomePage 只是上层 layer，ProjectPage 并不卸载。修复提示词见 `docs/superpowers/prompts/fix-agent-upgrade-event-no-receiver.md`。
+> **`OPEN_AGENT_UPGRADE_EVENT` / `OPEN_HAPPY_LOGIN_EVENT` 这条通路的两端统一在 `app-settings/shellCommandEvent.ts`**（claude/codex 升级、happy 登录、CloudCLI 安装共用），组件不许自己 `addEventListener` / `dispatchEvent`——`src/test/shell-command-wiring.test.ts` 全量扫源码钉这条。
+>
+> 曾有两个缺陷，都因为接收方 `ProjectPage` 为**每个**打开过的项目常驻挂载（`App.tsx` 的 `mountedProjects.map`，用 `visible` prop 切 CSS 显隐，并不卸载）：① 冷启动后没打开过任何项目时 `mountedProjectIds` 是空数组，一个接收方都没有，派发出去无人执行、完全静默，而项目选择页自己有设置入口；② 监听器每个实例各挂一个且回调无 `visible` 判断，开多个项目时命令在每个终端各跑一遍（`npm install -g` 抢同一个全局目录）。**不是**「与 `WelcomePage` 互斥渲染」——WelcomePage 只是上层 layer，ProjectPage 并不卸载。
+>
+> 现在 ① 由接收端注册表解决（`useShellCommandReceiverAvailable`：没有可见接收端时按钮禁用 + `shellCommand.needsOpenProject` 说明原因，而不是派发出去等一个不会来的结果），② 由接收端只在 `enabled: visible` 时监听解决。**注册表要用 `useSyncExternalStore` 读**——消费者（设置面板的按钮）是接收端的后代，子 effect 先跑，自己写的 `useEffect` + `useState` 版本会在那个窗口里读到过期值。**禁用按钮的 `title` 多数浏览器不触发**（鼠标事件被吞），所以原因必须另给一行可见文案。
 
 状态从 `App.tsx` 通过 props 向下传递；异步更新通过 Tauri 通道/事件向上传递：
 - **agent 任务输出** — 通过 `tauri::ipc::Channel<String>`（前端 `new Channel<string>()`）由 `run_task` / `resume_task` 的 `onOutput` 参数传入，绕过事件总线的全局广播，直投 `useTerminalManager` 的批量写入流程
