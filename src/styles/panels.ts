@@ -1457,6 +1457,33 @@ export const panels = {
     marginLeft: 8,
   },
 
+  // CloudCLI 面板
+  cloudcliWarnRow: {
+    display: "flex",
+    alignItems: "flex-start",
+    gap: 8,
+    padding: "6px 0",
+    fontSize: 12,
+    color: "var(--warning)",
+    lineHeight: 1.5,
+  },
+  cloudcliMonoText: {
+    fontFamily: "var(--font-mono, monospace)",
+    fontSize: 11.5,
+    color: "var(--text-primary)",
+  },
+  cloudcliInlineIconBtn: {
+    display: "inline-flex",
+    alignItems: "center",
+    padding: 2,
+    marginLeft: 4,
+    background: "none",
+    border: "none",
+    borderRadius: 4,
+    color: "var(--text-hint)",
+    cursor: "pointer",
+  },
+
   // 感谢页（ThanksPanel）
   thanksBody: {
     flex: 1,
