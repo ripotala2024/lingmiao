@@ -86,7 +86,11 @@ label 还有一条硬约束：**同一条目重复打开必须聚焦而非重建
 - **不改 `tauri.conf.json` 的 CSP**（Spec A §5.3 明文）。
 - **只新增，不碰**会话切换链路（`handed_off`、`hand_off_task`、`release_plan`）与终端性能红线那三个文件（`TerminalView.tsx` / `terminalShared.ts` / `useTerminalManager.ts`）。Task 8 的实测若发现必须改，停下来先说明。
 - **回归**：`pnpm build` / `pnpm test` / `pnpm lint` / `cd src-tauri && cargo +stable test`（**必须加 `+stable`**，默认 nightly 会因 pathfinder_simd 报错）。`cargo test` 编译失败时会复用旧测试二进制、看起来全绿——用 `cargo +stable test <name> -- --list` 确认新测试真的在跑。
-- **基线（2026-10-28 实测）**：前端 `pnpm test` **1202 passed / 1203**，Rust `cargo +stable test` **355 passed / 7 ignored**。前端那 1 个红是 `file-viewer-language.test.ts` 的既有 flaky（单独跑 3/3 全绿，并发时偶发），**不是本批次引入**，见 `lingmiao-test-baselines-and-flake` 记忆。本批次结束时前端数应为 1202+N。
+- **基线（2026-10-28 在隔离 worktree 内实测）**：前端 `pnpm test` **571 passed / 67 文件，全绿**；Rust `cargo +stable test` **355 passed / 7 ignored，全绿**；`pnpm build` 通过。本批次结束时前端数应为 571+N。
+
+  > **必须在 worktree 内跑测试，不要在主工作区跑。** `vitest` 从仓库根扫描 `*.test.*`，主工作区会把 `.worktrees/` 下**所有** worktree 的测试文件一起收进来（实测 230 个文件 / 1203 条测试），其中别的分支的旧版本代码会红——那个红与本批次无关，但在主工作区分辨不出来。kickoff 里写的「前端 538」与早先记录的「515 + `file-viewer-language.test.ts` flaky」都是这个扫描污染的产物，不是真基线。
+
+- **`pnpm lint` 在 HEAD 上本来就不干净**：exit 1，8 error + 17 warning，全部在 `.claude/skills/run-release/release.mjs`（`no-undef`：node 全局量没配 env）与 `scripts/encrypt-config.ts`。已核实主工作区同样如此，**不是本批次引入**。所以 lint 的判据是**不新增 error/warning**，不是「全绿」。核对方式：`npx eslint . --format json` 后按文件比对计数。
 
 ## Review Focus
 
@@ -1187,7 +1191,9 @@ git commit -m "docs: fill in the CloudCLI webview terminal sample evidence"
 
 Run: `pnpm build && pnpm test && pnpm lint && cd src-tauri && cargo +stable test`
 
-Expected: 前端 1202+N（基线 1202 passed / 1203，那 1 个红是 `file-viewer-language.test.ts` 的既有并发 flaky，单独跑 3/3 全绿，**不是本批次引入**）；Rust 355+M passed / 7 ignored。
+Expected: 前端 571+N passed（基线 571 / 67 文件全绿）；Rust 355+M passed / 7 ignored。**必须在 worktree 内跑**（理由见 Global Constraints：主工作区的 vitest 会扫到别的 worktree）。
+
+`pnpm lint` 的判据是**不新增** error/warning——HEAD 上本来就有 8 error + 17 warning（`release.mjs` / `scripts/encrypt-config.ts`）。核对：`npx eslint . --format json` 后按文件比对计数。
 
 Rust 侧另跑 `cargo +stable test cloudcli -- --list` 确认本批次新测试真在二进制里（批次 1 被「编译失败复用旧二进制」骗过一次）。
 
