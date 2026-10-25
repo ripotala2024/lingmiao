@@ -42,6 +42,17 @@
   4. **Windows 的 WebView2 localStorage 注入时机完全未实测**，随批次 4 交。上游文档指出 Windows 的 init script 行为与 macOS 不同（「scripts are always added to subframes」）。
   5. **`incognito(true)` 下具体哪些 CloudCLI 界面偏好会丢，未逐项清点**。
 
+  **全分支 review 抓出四条，全部已修（`f93029a`）：**
+
+  1. **右栏入口无法从它自己 tooltip 指示的状态里恢复**，而且失败完全静默。入口只在 `visible` 翻转或收到 `APP_SETTINGS_CHANGED_EVENT` 时重探，但设置对话框挂在**同一个** `ProjectPage` 里（`TaskPanel` → `SidebarFooterActions`），开关对话框时 `visible` 不变；而整个 `app-settings/cloudcli/` 目录里只有 `OpenModeCard` 派发过那个事件——`ServiceCard` 的启停与 `AccountCard` 的存凭据都只更新面板自己的 state。于是：用户点入口看到「请先启动 CloudCLI 服务（设置 › CloudCLI）」，照做、启动服务、连好账号、关掉对话框、再点——**还是灰的，tooltip 还是那句**，唯一出路是切到别的项目再切回来。组件注释里「过时状态的代价是点一下得到一个 toast」那条权衡在这里不成立：过时状态是 `disabled`，而禁用的按钮点不出 click、也就拿不到 toast，用户得到的是沉默。改为 `CloudCliPanel::refresh` 广播该事件（监听方已存在）。
+  2. **归属标记失败的 toast 把 i18n key 裸着插进中文句子。** `fetch_token` 的错误串本批次改成了纯 key（对设置面板那条路径是对的，它 `t(error)`），但 `cloudcli_hand_off_session` 经 `cached_or_fresh_token` 走到它，而 `App.tsx` 用 `String(e)` 插进 `"本地已放手，但 CloudCLI 没记上归属：{error}"`——用户看到的是一句中文里混着 `cloudcli.login.unreachable`。**JWT 过期判定还扩大了这条路径**：原先旧 token 会短路、连接错误以中文散文冒泡（`"CloudCLI 服务不可达"`），现在过期被判出、`fetch_token` 真跑、裸 key 胜出。抽了纯函数 `describeHandoffError` 统一过一道 `t()`——它查不到 key 时原样返回，所以对同一命令另外四个返回中文散文的分支是恒等变换。
+  3. **两条打开路径解析到不同地址。** webview 走 `resolve_base_url`（用户配置 > marker > 默认），外部浏览器走 `service.url`（只是服务 marker）。凭据表单的地址字段占位符明说「留空则跟随正在运行的服务」，所以非空是受支持的状态——填过地址的用户翻一下 §7.1 的开关，同一个按钮会打开两台不同的服务器。改用 `auth.baseUrl`（由 `cloudcli_auth_status` 经同一个 `resolve_base_url` 算出）。token 注入在两种情况下都是同源的，所以这是一致性问题而非安全问题。
+  4. **重开已开着的窗口先付一次登录往返。** `launch_token()` 可能发 `POST /api/auth/login`，而它排在 `get_webview_window` 查重**之前**；窗口已开时那次往返的结果没有用处（脚本只在建窗时注入），还把「查重 → 建窗」之间的窗口拉长了一个网络往返，而查重本来就是为了防重复建窗。早返回整段上移。
+
+  > 第 2 条的**接线点没有测试覆盖**：纯函数有两条测试（key 被翻译 / 中文散文原样通过），但「`App.tsx` 的两处 `showToast` 真的改用了它」只有编译期保证——`App.tsx` 是 1969 行根组件，仓库里没有任何测试导入它。
+
+  **reviewer 确认成立的安全面**（逐条读码核实，不是看注释）：origin 守卫用严格不等 + 完整 origin + 在 `setItem` 之前，两个参数都 `serde_json` 转义，而 `resolve_launch` 先挡掉非 http(s) 与 opaque origin，所以到不了格式化串的输入本来就会被引号包住；Tauri 的 `initialization_script` 是仅主框架（`initialization_script_for_all_frames` 是另一个 builder 方法），而 Windows 上 wry 无条件注入子框架时，iframe 的 `window.location.origin` 是它自己的 origin，守卫仍然 fail-closed；`incognito(true)` 确实映射到 `nonPersistentDataStore`，token 随窗口消失；`on_window_event` 的守卫在 macOS 与 Windows 两个分支都正确，非 `main` 不调 `prevent_close()` 所以真的会关。
+
   **顺带修了一个与批次 3 无关的既有 flaky 测试**（单独一个 commit）：`cloudcli::service::tests::stopping_*` 两条都往进程级单例 `SERVICE_CHILD` 塞自己的子进程，cargo 并行跑时后到的那条会 `take()` 走前一条的句柄，`terminate_service_child` 于是返回 `Ok(None)`、断言 panic。在基线 bd9f417 上实测 8 次失败 3 次。它会随机挡住每个 task 的测试门禁，所以作为前置先修（加测试专用串行锁，12 次复跑全绿）。
 
 - feat(settings): CloudCLI 面板新增 Node 环境与安装/更新两张卡片（批次 2），并落地 Spec A §3.5 的三层降级。面板现在能回答「本机 node 够不够、CloudCLI 装没装、要不要更新」，缺环境时给一条可执行的出路——自动装、把带诊断上下文的提示词交给 Claude、或复制命令自己装。卡片顺序即依赖顺序（node → 安装 → 服务 → 账号），顺序错了用户会从最下面开始试、一路撞禁用按钮。
