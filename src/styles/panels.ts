@@ -1497,6 +1497,16 @@ export const panels = {
     borderRadius: 6,
     background: "var(--bg-secondary)",
   },
+  /** 第三层降级的官方文档链接。按钮尺寸对齐 `hooksPanelSecondaryBtn`。 */
+  cloudcliDocsLink: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 4,
+    padding: "4px 10px",
+    fontSize: 11.5,
+    color: "var(--text-hint)",
+    textDecoration: "none",
+  },
 
   // 感谢页（ThanksPanel）
   thanksBody: {
