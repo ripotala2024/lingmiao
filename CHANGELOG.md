@@ -34,7 +34,9 @@
 
   **本机已验的**：node 22.12.0 绿勾、cloudcli 1.37.5.4、npm latest 实查 1.37.5、**不出更新按钮**（本批次核心交付，`live_probe_matches_this_machine` 固化了这个状态）；探测出的版本串干净（dotenv 噪音被滤掉）；包管理器探到 `nvm` 与 `brew`；诊断提示词导出后人工检查，带着真实的 `macos 27.0.1` / node / cloudcli 版本 / 包管理器 / 镜像源 / `better-sqlite3` 提示（`live_install_plan_for_manual_review` 可重跑）；latest 查询失败（离线）时既不说「已是最新」也不说「要更新」——查 latest 是网络请求，离线是常态，闪一下假结论比什么都不说更糟。
 
-  **顺带记录一个既有缺陷**（本批次不修，只在文案上说清）：`OPEN_AGENT_UPGRADE_EVENT` 的唯一监听方在 `ProjectPage`，而 `App.tsx` 的 `!activeProject` 分支说明它与 `WelcomePage` 互斥渲染，所以从项目选择页点安装会**静默无反应**。claude / codex 的升级按钮与 happy 登录同样命中这条，是既有缺陷而非本批次引入。本批次在有安装动作时加一句「安装命令会送到你当前打开的那个项目的内嵌终端，请先打开一个项目」，不改事件机制（超范围）。
+  **顺带记录一个既有缺陷**（本批次不修，只在文案上说清）：`OPEN_AGENT_UPGRADE_EVENT` 这条「把单行命令送进内嵌终端」的通路有两个问题，claude / codex 的升级按钮与 happy 登录同样命中，是既有缺陷而非本批次引入。① **冷启动后没打开过任何项目时没有接收方**——`mountedProjectIds` 初值是空数组、只在用户点开项目时填，而项目选择页左下角自己有设置入口，所以「启动 → 不开项目 → 进设置 → 点安装」这条路上事件派发出去无人监听，完全静默。② **开了多个项目时命令投给全部 `ProjectPage`**——监听器是每个实例各挂一个且回调里没有 `visible` 判断，开 3 个项目就 3 个终端各跑一遍，`npm install -g` 并发抢同一个全局目录（CloudCLI 那条要 10 分钟且会编译 `better-sqlite3`），不可见的项目还被强制打开了 shell 面板。本批次在有安装动作时加一句「安装命令会送到你当前打开的那个项目的内嵌终端，请先打开一个项目」，不改事件机制（超范围）。修复提示词见 `docs/superpowers/prompts/fix-agent-upgrade-event-no-receiver.md`。
+
+  > **更正（2026-10-26）**：这条缺陷最初被归因为「`ProjectPage` 与 `WelcomePage` 互斥渲染」，**那是错的**。`App.tsx` 对 `mountedProjects` 逐个常驻挂载 `ProjectPage`，用 `visible` prop 切 CSS 显隐（`display: none`），而 `WelcomePage` 只是叠在上层的一个 layer——它出现时 `ProjectPage` 并没有卸载，监听器仍然挂着。错误来源是只看了 `App.tsx` 的 `!activeProject` 分支就下结论，没读到上面的 `mountedProjects.map`。真实原因是上面那两条。
 
   **沿用批次 1 的分批偏差声明**：Spec A §3.10 要求首次合入即交齐全部证据，用户在 2026-10-25 明确要求分批，用户指示优先于设计文档的流程约束。推迟项：§5.2 右栏入口、§5.3 webview + token 注入、§7.1 sample 对照（批次 3）；§5.4 远程服务器列表、§3.9 Windows 全链路实测（批次 4）。
 

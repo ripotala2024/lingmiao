@@ -255,10 +255,13 @@ export function CloudCliPanel() {
         <div style={s.hooksPanelHint}>{t("cloudcli.degrade.promptCopied")}</div>
       ) : null}
 
-      {/* `OPEN_AGENT_UPGRADE_EVENT` 的唯一监听方在 `ProjectPage`，而 `App.tsx:1927`
-          的 `!activeProject` 分支说明它与 `WelcomePage` 互斥渲染。从项目选择页点
-          安装会静默无反应——这是既有缺陷（claude/codex 升级与 happy 登录同样命中），
-          本批次只在文案上说清命令会送到哪里，不改事件机制（超范围）。 */}
+      {/* `OPEN_AGENT_UPGRADE_EVENT` 的接收方是 `ProjectPage`，而它只在用户点开过项目
+          后才挂载（`App.tsx` 的 `mountedProjects.map`，初值空数组）。所以冷启动后直接
+          从项目选择页进设置点安装，事件派发出去无人监听、完全静默。另外监听器是每个
+          `ProjectPage` 实例各挂一个且回调无 `visible` 判断，开多个项目时命令会在每个
+          终端各跑一遍。两条都是既有缺陷（claude/codex 升级与 happy 登录同样命中），
+          本批次只在文案上说清命令会送到哪里，不改事件机制（超范围）。
+          修复提示词：`docs/superpowers/prompts/fix-agent-upgrade-event-no-receiver.md` */}
       {needsInstallAction ? (
         <div style={s.hooksPanelHint}>{t("cloudcli.install.needsProjectHint")}</div>
       ) : null}

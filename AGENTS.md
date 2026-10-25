@@ -79,7 +79,9 @@ ErrorBoundary  (全局兜底)
 >
 > **「node 版本不够」绝不提供自动切换**（`canAutoInstallNode` 只在 `missing` 态为 true，`DegradeActions` 另有 `copyOnly` prop 把会执行的按钮整组关掉）——nvm 切版本会让当前版本下的全局包（codex / bun / claude-mem worker / cloudcli 自己）集体从 PATH 消失，这是难以撤销的连带伤害，不该由「装 CloudCLI」触发。
 >
-> **诊断提示词走剪贴板，不送进 shell**：`ShellTerminalPanel::sendCommand` 直接 `invoke("send_input")` 写 PTY 不做转义，多行 markdown 会被逐行当命令执行，其中的反引号还会触发命令替换。安装命令（单行）才走 `OPEN_AGENT_UPGRADE_EVENT`。注意该事件的唯一监听方在 `ProjectPage`，与 `WelcomePage` 互斥渲染——从项目选择页点安装会静默无反应，这是既有缺陷（claude/codex 升级与 happy 登录同样命中），面板只在文案上说清。
+> **诊断提示词走剪贴板，不送进 shell**：`ShellTerminalPanel::sendCommand` 直接 `invoke("send_input")` 写 PTY 不做转义，多行 markdown 会被逐行当命令执行，其中的反引号还会触发命令替换。安装命令（单行）才走 `OPEN_AGENT_UPGRADE_EVENT`。
+>
+> **`OPEN_AGENT_UPGRADE_EVENT` / `OPEN_HAPPY_LOGIN_EVENT` 这条通路有既有缺陷**（claude/codex 升级与 happy 登录同样命中，非 CloudCLI 引入）：① 冷启动后没打开过任何项目时 `mountedProjectIds` 是空数组，一个 `ProjectPage` 都没挂，派发出去无人监听、完全静默，而项目选择页自己有设置入口；② 监听器是每个 `ProjectPage` 实例各挂一个且回调里没有 `visible` 判断，开多个项目时命令会在每个终端各跑一遍（`npm install -g` 抢同一个全局目录）。**不是**「与 `WelcomePage` 互斥渲染」——`App.tsx` 对 `mountedProjects` 逐个常驻挂载、用 `visible` 切 CSS 显隐，WelcomePage 只是上层 layer，ProjectPage 并不卸载。修复提示词见 `docs/superpowers/prompts/fix-agent-upgrade-event-no-receiver.md`。
 
 状态从 `App.tsx` 通过 props 向下传递；异步更新通过 Tauri 通道/事件向上传递：
 - **agent 任务输出** — 通过 `tauri::ipc::Channel<String>`（前端 `new Channel<string>()`）由 `run_task` / `resume_task` 的 `onOutput` 参数传入，绕过事件总线的全局广播，直投 `useTerminalManager` 的批量写入流程
