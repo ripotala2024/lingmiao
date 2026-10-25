@@ -12,6 +12,7 @@ import {
   Store,
   KeyRound,
   ExternalLink,
+  Cloud,
 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
@@ -40,7 +41,8 @@ import { LingmiaoInitPanel } from "./app-settings/LingmiaoInitPanel";
 import { LingmiaoMarketplacePanel } from "./app-settings/LingmiaoMarketplacePanel";
 import { LingmiaoSettingsPanel } from "./app-settings/LingmiaoSettingsPanel";
 import { getAgentSettingsFilePath } from "./app-settings/shared";
-import { HAPPY_ENABLED } from "../featureFlags";
+import { CloudCliPanel } from "./app-settings/cloudcli/CloudCliPanel";
+import { CLOUDCLI_ENABLED, HAPPY_ENABLED } from "../featureFlags";
 import type { AgentKey, AppSettingsNavItem, NavKey, NavSection } from "./app-settings/types";
 
 const NAV_ITEMS: AppSettingsNavItem[] = [
@@ -66,6 +68,7 @@ const NAV_ITEMS: AppSettingsNavItem[] = [
     lang: "toml",
   },
   { key: "happy", labelKey: "appSettings.happy", section: "agents", logo: happyLogo },
+  { key: "cloudcli", labelKey: "appSettings.cloudcli", section: "agents", icon: Cloud },
   { key: "lingmiao-settings", labelKey: "appSettings.lingmiao.settings", section: "lingmiao", icon: KeyRound },
   { key: "skills", labelKey: "appSettings.lingmiao.skills", section: "lingmiao", icon: Blocks },
   { key: "lingmiao-init", labelKey: "appSettings.lingmiao.init", section: "lingmiao", icon: Boxes },
@@ -75,10 +78,16 @@ const NAV_ITEMS: AppSettingsNavItem[] = [
 
 /**
  * 侧边导航实际渲染的条目。happy 下线期间隐去 Happy 面板入口；
- * `happyEnabled` 作为形参是为了让开关两态都能被测试覆盖，无需 mock 模块。
+ * 两个开关作为形参是为了让各自两态都能被测试覆盖，无需 mock 模块。
  */
-export function visibleNavItems(happyEnabled = HAPPY_ENABLED): AppSettingsNavItem[] {
-  return happyEnabled ? NAV_ITEMS : NAV_ITEMS.filter((item) => item.key !== "happy");
+export function visibleNavItems(
+  happyEnabled = HAPPY_ENABLED,
+  cloudcliEnabled = CLOUDCLI_ENABLED,
+): AppSettingsNavItem[] {
+  const hidden = new Set<NavKey>();
+  if (!happyEnabled) hidden.add("happy");
+  if (!cloudcliEnabled) hidden.add("cloudcli");
+  return hidden.size === 0 ? NAV_ITEMS : NAV_ITEMS.filter((item) => !hidden.has(item.key));
 }
 
 const SECTION_ORDER: NavSection[] = ["application", "agents", "lingmiao", "community", "about"];
@@ -259,6 +268,8 @@ export function AppSettingsDialog({
             <HooksPanel key="hooks" />
           ) : activeNav === "happy" ? (
             <HappyPanel key="happy" />
+          ) : activeNav === "cloudcli" ? (
+            <CloudCliPanel key="cloudcli" />
           ) : activeNav === "skills" ? (
             <SkillsPanel key="skills" />
           ) : activeNav === "lingmiao-init" ? (

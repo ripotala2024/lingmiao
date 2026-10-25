@@ -15,3 +15,12 @@
  * 任务的 resume / 浏览器打开照旧可用。
  */
 export const HAPPY_ENABLED: boolean = false;
+
+/**
+ * CloudCLI 设置面板入口。当前**启用**——批次 1 就要能用，不是下线态。
+ *
+ * 开关存在的理由与 happy 不同：它不是为了下线，而是为了在后续批次（Node 环境、
+ * 安装管理、webview 入口、远程列表）出问题时能一键摘掉整个面板入口，而不必回滚
+ * 已合入的代码。门控点只有 `AppSettingsDialog.tsx::visibleNavItems`。
+ */
+export const CLOUDCLI_ENABLED: boolean = true;
