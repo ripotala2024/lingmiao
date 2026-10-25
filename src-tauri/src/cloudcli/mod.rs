@@ -10,6 +10,10 @@ mod auth;
 pub mod env;
 /// JWT 过期判定。纯函数、无命令，所以只需 `mod`——没有 `__cmd__*` 宏要带出去。
 mod jwt;
+/// 同理（与 `service` / `env` / `install` 一样）：webview 入口命令含
+/// `#[tauri::command]`，须以 `cloudcli::webview::*` 的完整路径注册到
+/// `invoke_handler!`——`pub use` 带不走连带生成的 `__cmd__*` 宏。
+pub mod webview;
 /// 同理：安装决策命令须以 `cloudcli::install::*` 完整路径注册。
 pub mod install;
 /// `#[tauri::command]` 会连带生成 `__cmd__*` 宏，而 `pub use` 带不走宏——
@@ -279,8 +283,7 @@ async fn cached_or_fresh_token(
 
 /// 返回一个**当下可用**的 JWT，供 webview 入口注入。缓存里有且没过期就用它，
 /// 否则按保存的凭据重登。没配凭据 → `Err("cloudcli.credentials.missing")`。
-// 唯一消费者是 `webview::cloudcli_open_window`（同批次下一步加入）。
-#[allow(dead_code)]
+// 唯一消费者是 `webview::cloudcli_open_window`。
 pub(super) async fn launch_token() -> Result<String, String> {
     let cfg = tokio::task::spawn_blocking(load_config)
         .await
