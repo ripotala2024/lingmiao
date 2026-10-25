@@ -30,6 +30,119 @@ export interface CloudCliAuthStatus {
 }
 
 /**
+ * 与 Rust `ToolProbe` 对应。**三态**，不许合并：
+ * - `path = null` → 没装
+ * - `path` 有值、`version = null` → `probeFailed`，探测失败
+ * - 两者都有 → 正常
+ *
+ * 把「探测失败」显示成「没装」会让用户去装一个其实已经存在的环境。
+ */
+export interface ToolProbe {
+  path: string | null;
+  version: string | null;
+  probeFailed: boolean;
+}
+
+/** 与 Rust `CloudCliEnvStatus` 对应。 */
+export interface CloudCliEnvStatus {
+  node: ToolProbe;
+  cloudcli: ToolProbe;
+  nodeSatisfied: boolean;
+  minNodeMajor: number;
+  packageManagers: string[];
+}
+
+/** 与 Rust `InstallCommand` 对应。`label` 是 i18n key。 */
+export interface InstallCommand {
+  label: string;
+  command: string;
+}
+
+/** 与 Rust `CloudCliInstallPlan` 对应。 */
+export interface CloudCliInstallPlan {
+  nodeCommands: InstallCommand[];
+  cloudcliCommand: InstallCommand;
+  updateCommand: InstallCommand;
+  diagnosticPrompt: string;
+  docsUrl: string;
+}
+
+export type NodeCardState = "missing" | "outdated" | "ok" | "probeFailed";
+
+/**
+ * Node 卡片的四态。
+ *
+ * **判定顺序要紧**：先看 `probeFailed`（有路径但版本读不出来），再看路径是否为空
+ * （missing），最后才看 `nodeSatisfied`。顺序反了会把 `probeFailed` 吃进 `outdated`，
+ * 于是界面显示「版本不够」而实际上我们根本不知道版本是多少。
+ */
+export function nodeCardState(env: CloudCliEnvStatus): NodeCardState {
+  if (env.node.probeFailed) return "probeFailed";
+  if (!env.node.path) return "missing";
+  return env.nodeSatisfied ? "ok" : "outdated";
+}
+
+/**
+ * 能否提供「自动安装 node」的按钮。
+ *
+ * **只有 `missing` 才允许**（Review Focus 4）。`outdated` 一律 false：点下去 nvm 会切
+ * 版本，用户当前版本下的全局包（codex / bun / claude-mem worker / cloudcli 自己）集体
+ * 「消失」。这是难以撤销的连带伤害，不该由一个「装 CloudCLI」的动作触发
+ * （Spec A §5.1 卡片一）。`probeFailed` 同样 false——状态未知时不该动环境。
+ *
+ * 还要求 `plan.nodeCommands` 非空：一个包管理器都没探到时给按钮，点下去什么都不会
+ * 发生（Review Focus 5），该落到第三层的手动命令 + 文档链接。
+ */
+export function canAutoInstallNode(
+  env: CloudCliEnvStatus,
+  plan: CloudCliInstallPlan,
+): boolean {
+  return nodeCardState(env) === "missing" && plan.nodeCommands.length > 0;
+}
+
+export type InstallCardState = "missing" | "installed" | "probeFailed";
+
+/** 卡片二的三态，与 `nodeCardState` 同一套判据（只是没有「版本不够」这一档）。 */
+export function installCardState(env: CloudCliEnvStatus): InstallCardState {
+  if (env.cloudcli.probeFailed) return "probeFailed";
+  return env.cloudcli.path ? "installed" : "missing";
+}
+
+/**
+ * 本机 CloudCLI 是否落后于 npm latest。
+ *
+ * **只比前三段**，与 Rust 的 `cloudcli::env::needs_update` 同语义，后者照的是上游
+ * `isNewerVersion`（`claudecodeui/server/modules/cli/cli.service.ts:70`，循环条件
+ * 就是 `partIndex < 3`）。两侧共用同一组测试用例。
+ *
+ * 为什么判定在前端：npm latest 由前端查（走 `fetch_latest_agent_version` 的 15 分钟
+ * 缓存），Rust 侧拿不到 latest。
+ *
+ * 本机版本是四段（`1.37.5.4`），npm 上是三段（`1.37.5`）。朴素字符串比较会把本机判成
+ * 「比 latest 新」，`parseFloat` 会得到 `1.37`。任一侧缺失或非法 → `false`：谎称有更新
+ * 等于让用户跑一次 10 分钟的安装换来什么都没变。
+ */
+export function cloudcliUpdateAvailable(
+  local: string | null,
+  latest: string | null,
+): boolean {
+  const seg = (v: string | null, i: number): number | null => {
+    const raw = v?.trim().split(".")[i];
+    if (raw === undefined || raw === "" || !/^\d+$/.test(raw)) return null;
+    return Number(raw);
+  };
+  // 首段必须两边都解析成功，否则版本未知。
+  if (seg(local, 0) === null || seg(latest, 0) === null) return false;
+  for (let i = 0; i < 3; i += 1) {
+    // 缺段补 0：`1.37` 与 `1.37.0` 应判为相等。
+    const l = seg(local, i) ?? 0;
+    const r = seg(latest, i) ?? 0;
+    if (r !== l) return r > l;
+  }
+  return false;
+}
+
+/**
  * 能否停止服务。
  *
  * 外部启动的服务（用户自己在终端起的、或官方桌面版起的）一律不能停——

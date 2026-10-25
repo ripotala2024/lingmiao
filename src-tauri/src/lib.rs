@@ -442,6 +442,7 @@ pub fn run() {
             cloudcli::service::cloudcli_service_status,
             cloudcli::service::cloudcli_start_service,
             cloudcli::service::cloudcli_stop_service,
+            cloudcli::install::cloudcli_env_and_plan,
             analytics::read_session_metrics,
             session::read_session_messages,
             session::repair_session_path,

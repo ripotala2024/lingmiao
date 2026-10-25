@@ -1161,6 +1161,9 @@ fn agent_npm_package(agent: &str) -> Option<&'static str> {
         "claude" => Some("@anthropic-ai/claude-code"),
         "codex" => Some("@openai/codex"),
         "happy" => Some("happy-coder"),
+        // CloudCLI 不是 agent，但 CloudCliPanel 复用这条通路查 npm latest——
+        // 这样直接继承 LATEST_VERSION_CACHE 的 15 分钟缓存与 8s 超时。
+        "cloudcli" => Some("@cloudcli-ai/cloudcli"),
         _ => None,
     }
 }
@@ -1354,6 +1357,9 @@ mod tests {
         assert_eq!(agent_npm_package("claude"), Some("@anthropic-ai/claude-code"));
         assert_eq!(agent_npm_package("codex"), Some("@openai/codex"));
         assert_eq!(agent_npm_package("happy"), Some("happy-coder"));
+        // CloudCLI 不是 agent，但复用这条通路查 npm latest——那样能直接继承
+        // 15 分钟缓存与 8s 超时，不必在 cloudcli 模块里再写一份。
+        assert_eq!(agent_npm_package("cloudcli"), Some("@cloudcli-ai/cloudcli"));
         assert_eq!(agent_npm_package("unknown"), None);
     }
 
