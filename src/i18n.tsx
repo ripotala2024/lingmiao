@@ -174,7 +174,9 @@ export const translations: Record<AppLanguage, Record<string, string>> = {
     "cloudcli.node.installViaWinget": "Install node via winget",
     "cloudcli.degrade.askClaude": "Let Claude handle it",
     "cloudcli.degrade.askClaudeHint":
-      "Sends a prompt carrying your real environment to the embedded shell. LingMiao cannot capture the install output, so paste the error from the terminal yourself.",
+      "Copies a prompt carrying your real environment. Paste it into a Claude task. LingMiao cannot capture the install output, so paste the terminal error too.",
+    "cloudcli.degrade.promptCopied":
+      "Prompt copied. Paste it into a new Claude task, and add the error from the embedded terminal.",
     "cloudcli.degrade.copyPrompt": "Copy prompt",
     "cloudcli.degrade.copyPromptHint": "Copy the diagnostic prompt so you can read it before sending.",
     "cloudcli.degrade.docs": "Official docs",
@@ -1064,7 +1066,9 @@ export const translations: Record<AppLanguage, Record<string, string>> = {
     "cloudcli.node.installViaWinget": "用 winget 安装 node",
     "cloudcli.degrade.askClaude": "交给 Claude 处理",
     "cloudcli.degrade.askClaudeHint":
-      "把带着你真实环境信息的提示词送进内嵌终端。灵妙拿不到安装过程的输出，终端里的报错请你自己贴给它。",
+      "复制一段带着你真实环境信息的提示词，粘贴到一个 Claude 任务里。灵妙拿不到安装过程的输出，终端里的报错也请一起贴上。",
+    "cloudcli.degrade.promptCopied":
+      "提示词已复制。粘贴到一个新的 Claude 任务里，再把内嵌终端里的报错一起贴上。",
     "cloudcli.degrade.copyPrompt": "复制提示词",
     "cloudcli.degrade.copyPromptHint": "复制诊断提示词，发出去之前可以先看一眼里面带了什么。",
     "cloudcli.degrade.docs": "官方文档",
