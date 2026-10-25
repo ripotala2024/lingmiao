@@ -148,6 +148,14 @@ export const translations: Record<AppLanguage, Record<string, string>> = {
     "cloudcli.login.failed": "Login failed.",
     "cloudcli.credentials.empty": "Username and password are both required.",
     "cloudcli.credentials.missing": "No CloudCLI credentials saved yet.",
+    "cloudcli.openMode.title": "How to open CloudCLI",
+    "cloudcli.openMode.toggle": "Open in a built-in window",
+    "cloudcli.openMode.webviewHint":
+      "灵妙 opens CloudCLI in its own window and signs you in automatically.",
+    "cloudcli.openMode.externalHint":
+      "CloudCLI opens in your system browser, where you sign in by hand. The session lasts 7 days, so in practice that is once a week.",
+    "cloudcli.openMode.writableWarning":
+      "This page is not a read-only dashboard: it can start and resume sessions, commit and push, and read and write files on this machine.",
     "cloudcli.launch.serviceDown": "Start the CloudCLI service first (Settings › CloudCLI).",
     "cloudcli.launch.noCredentials": "Connect a CloudCLI account first (Settings › CloudCLI).",
     "cloudcli.launch.badAddress": "The CloudCLI address is not a valid http(s) URL.",
@@ -1049,6 +1057,13 @@ export const translations: Record<AppLanguage, Record<string, string>> = {
     "cloudcli.login.failed": "登录失败。",
     "cloudcli.credentials.empty": "用户名和密码都不能为空。",
     "cloudcli.credentials.missing": "还没有保存 CloudCLI 凭据。",
+    "cloudcli.openMode.title": "CloudCLI 的打开方式",
+    "cloudcli.openMode.toggle": "用内建窗口打开",
+    "cloudcli.openMode.webviewHint": "灵妙用自己的窗口打开 CloudCLI，并自动登录。",
+    "cloudcli.openMode.externalHint":
+      "用系统浏览器打开，需要手动登录一次。登录态有 7 天，实际上是一周一次。",
+    "cloudcli.openMode.writableWarning":
+      "这个页面不是只读看板：它能新建和恢复会话、能提交和推送、能读写本机文件。",
     "cloudcli.launch.serviceDown": "请先启动 CloudCLI 服务（设置 › CloudCLI）。",
     "cloudcli.launch.noCredentials": "请先连接 CloudCLI 账号（设置 › CloudCLI）。",
     "cloudcli.launch.badAddress": "CloudCLI 地址不是合法的 http(s) 链接。",

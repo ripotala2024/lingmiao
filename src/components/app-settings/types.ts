@@ -92,6 +92,11 @@ export interface AppSettings {
   use_sideloaded_conpty: boolean;
   /** 项目打开时是否默认展开右侧文件面板（FileExplorer） */
   open_file_panel_on_project_open: boolean;
+  /**
+   * 右栏 CloudCLI 入口的打开方式：true = 内建 webview 窗口（注入 token、免登录），
+   * false = 系统浏览器（要手动登录）。Spec A §7.1 的退路开关。
+   */
+  cloudcli_open_in_webview: boolean;
   claude_model_catalog: AgentModelCatalog;
   codex_model_catalog: AgentModelCatalog;
 }
@@ -119,6 +124,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   terminal_copy_on_select: false,
   use_sideloaded_conpty: true,
   open_file_panel_on_project_open: true,
+  cloudcli_open_in_webview: true,
   claude_model_catalog: EMPTY_AGENT_MODEL_CATALOG,
   codex_model_catalog: EMPTY_AGENT_MODEL_CATALOG,
 };

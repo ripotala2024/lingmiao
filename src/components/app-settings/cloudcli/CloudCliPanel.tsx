@@ -6,6 +6,7 @@ import { dispatchShellCommand } from "../shellCommandEvent";
 import { AccountCard, type HandFillInput } from "./AccountCard";
 import { InstallCard } from "./InstallCard";
 import { NodeCard } from "./NodeCard";
+import { OpenModeCard } from "./OpenModeCard";
 import { ServiceCard } from "./ServiceCard";
 import type {
   CloudCliAuthStatus,
@@ -268,6 +269,8 @@ export function CloudCliPanel() {
         onReset={reset}
         onRefresh={refresh}
       />
+
+      <OpenModeCard busy={busy} />
 
       {error ? <div style={s.hooksPanelErrorRow}>{t(error)}</div> : null}
     </div>

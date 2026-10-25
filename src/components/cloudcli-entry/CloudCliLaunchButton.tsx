@@ -5,7 +5,7 @@ import { Cloud } from "lucide-react";
 import { IconButton } from "../IconButton";
 import { useToast } from "../Toast";
 import { useI18n } from "../../i18n";
-import { APP_SETTINGS_CHANGED_EVENT } from "../app-settings/types";
+import { APP_SETTINGS_CHANGED_EVENT, type AppSettings } from "../app-settings/types";
 import type {
   CloudCliAuthStatus,
   CloudCliServiceStatus,
@@ -66,7 +66,7 @@ export function CloudCliLaunchButton({ visible }: { visible: boolean }) {
     const [svc, au, settings] = await Promise.allSettled([
       invoke<CloudCliServiceStatus>("cloudcli_service_status"),
       invoke<CloudCliAuthStatus>("cloudcli_auth_status"),
-      invoke<{ cloudcli_open_in_webview: boolean }>("load_app_settings"),
+      invoke<AppSettings>("load_app_settings"),
     ]);
     setService(svc.status === "fulfilled" ? svc.value : SERVICE_UNKNOWN);
     setAuth(au.status === "fulfilled" ? au.value : AUTH_UNKNOWN);

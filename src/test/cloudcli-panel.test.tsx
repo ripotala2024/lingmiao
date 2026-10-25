@@ -108,6 +108,10 @@ function wire(
         return opts.failLatest
           ? Promise.reject("offline")
           : Promise.resolve(opts.latest ?? "1.37.5");
+      // 卡片五（OpenModeCard）自己读打开方式偏好。走 default 分支会 resolve undefined，
+      // 让卡片落到「读不到设置」的兜底路径——那不是这组测试想观察的状态。
+      case "load_app_settings":
+        return Promise.resolve({ cloudcli_open_in_webview: true });
       default:
         return Promise.resolve();
     }
