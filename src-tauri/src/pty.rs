@@ -1271,6 +1271,89 @@ fn terminate_child_graceful(child: &mut (dyn portable_pty::Child + Send + Sync))
     let _ = child.kill();
 }
 
+/// 为什么要放开本地进程。两种原因走同一条终止路径，差异只在 `release_plan` 那张表里。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ReleaseKind {
+    /// 用户取消任务：工作不要了。
+    Cancel,
+    /// 驱动权转交 CloudCLI：工作还在继续，只是换了地方。
+    HandOff,
+}
+
+/// 一次放手该怎么收场。两个字段都是用户可见行为，别靠记忆维护——有测试锁着。
+struct ReleasePlan {
+    /// emit 给前端的 task-status。转走置 `handed_off`：显示成「已取消」是错的。
+    emit_status: &'static str,
+    /// 是否清掉 `.lingmiao/attachments/<taskId>/`。转走**不清**：附件路径已写进
+    /// 提示词，CloudCLI 侧的 agent 还要按那些路径读图。
+    cleanup_attachments: bool,
+    /// 发信号前是否先摘掉 pty reader / master。**两种情况都必须是 false。**
+    ///
+    /// 2026-10-25 A/B 实测：CLI 的 cleanup 阶段仍要往 pty 写（删 registry 就在
+    /// cleanup 里）。读端不消费 → buffer 满 → write 阻塞 → cleanup 跑不完 →
+    /// `~/.claude/sessions/<pid>.json` 残留 → CloudCLI 的 `isTakeoverSafe` 因
+    /// status 不在白名单而拒绝接管，会话困到 60 分钟信任窗口过期。
+    /// 所以只发信号，由 exit monitor 善后，绝不照 `reset_task_process` 的顺序来。
+    detach_pty_before_signal: bool,
+}
+
+fn release_plan(kind: ReleaseKind) -> ReleasePlan {
+    match kind {
+        ReleaseKind::Cancel => ReleasePlan {
+            emit_status: "cancelled",
+            cleanup_attachments: true,
+            detach_pty_before_signal: false,
+        },
+        ReleaseKind::HandOff => ReleasePlan {
+            emit_status: "handed_off",
+            cleanup_attachments: false,
+            detach_pty_before_signal: false,
+        },
+    }
+}
+
+/// 放开一个任务持有的本地进程。`cancel_task` 与 `hand_off_task` 的公共实现。
+fn release_task_process(
+    app: &AppHandle,
+    task_manager: &TaskManager,
+    task_id: &str,
+    project_path: &str,
+    kind: ReleaseKind,
+) {
+    let plan = release_plan(kind);
+
+    task_manager.cancelled_tasks.lock().insert(task_id.to_string());
+    task_manager.manually_completed_tasks.lock().remove(task_id);
+
+    let child_arc = task_manager.child_handles.lock().get(task_id).cloned();
+    if let Some(arc) = child_arc {
+        if let Ok(mut child) = arc.lock() {
+            // 优雅终止：claude 借此跑 cleanup 删掉 registry（转走的前提），
+            // happy 借此跑 cleanup(archive:false) 清僵尸态并保留会话可 resume。
+            // 注意不在此处摘 pty——见 ReleasePlan::detach_pty_before_signal。
+            debug_assert!(!plan.detach_pty_before_signal);
+            terminate_child_graceful(child.as_mut());
+        }
+    } else {
+        // Orphaned/interrupted tasks have no live child in this app process.
+        // Avoid leaving a stale cancellation marker that would affect a later manual resume.
+        task_manager.cancelled_tasks.lock().remove(task_id);
+    }
+
+    // 释放已声明的会话路径，确保相同提示词的任务可以重新运行
+    release_claimed_session_paths(task_manager, task_id);
+
+    let _ = app.emit(
+        "task-status",
+        serde_json::json!({ "task_id": task_id, "status": plan.emit_status }),
+    );
+
+    if plan.cleanup_attachments {
+        let _ = fs::remove_dir_all(task_attachments_dir(project_path, task_id));
+    }
+    crate::event_watcher::cleanup_task_events(task_id);
+}
+
 #[tauri::command]
 pub async fn cancel_task(
     app: AppHandle,
@@ -1278,36 +1361,34 @@ pub async fn cancel_task(
     task_id: String,
     project_path: String,
 ) -> Result<(), String> {
-    task_manager.cancelled_tasks.lock().insert(task_id.clone());
-    task_manager
-        .manually_completed_tasks
-        .lock()
-        .remove(&task_id);
-
-    let child_arc = task_manager.child_handles.lock().get(&task_id).cloned();
-    if let Some(arc) = child_arc {
-        if let Ok(mut child) = arc.lock() {
-            // 优雅终止：happy 借此跑 cleanup(archive:false) 清僵尸态并保留会话可 resume。
-            terminate_child_graceful(child.as_mut());
-        }
-    } else {
-        // Orphaned/interrupted tasks have no live child in this app process.
-        // Avoid leaving a stale cancellation marker that would affect a later manual resume.
-        task_manager.cancelled_tasks.lock().remove(&task_id);
-    }
-
-    // 释放已声明的会话路径，确保相同提示词的任务可以重新运行
-    release_claimed_session_paths(&task_manager, &task_id);
-
-    let _ = app.emit(
-        "task-status",
-        serde_json::json!({ "task_id": task_id, "status": "cancelled" }),
+    release_task_process(
+        &app,
+        &task_manager,
+        &task_id,
+        &project_path,
+        ReleaseKind::Cancel,
     );
+    Ok(())
+}
 
-    // 清理任务附件
-    let _ = fs::remove_dir_all(task_attachments_dir(&project_path, &task_id));
-    crate::event_watcher::cleanup_task_events(&task_id);
-
+/// 把驱动权交给 CloudCLI：终止本地进程但保留任务与附件。
+///
+/// 与 `cancel_task` 的唯一区别见 `release_plan`。调用方（前端）在本命令返回后
+/// 才去 `POST /handoff` 标记归属——顺序反了会开双写窗口。
+#[tauri::command]
+pub async fn hand_off_task(
+    app: AppHandle,
+    task_manager: State<'_, TaskManager>,
+    task_id: String,
+    project_path: String,
+) -> Result<(), String> {
+    release_task_process(
+        &app,
+        &task_manager,
+        &task_id,
+        &project_path,
+        ReleaseKind::HandOff,
+    );
     Ok(())
 }
 
@@ -1872,6 +1953,7 @@ mod happy_cmd_tests {
 #[cfg(all(test, unix))]
 mod terminate_tests {
     use super::*;
+    use std::io::Read;
     use std::thread;
     use std::time::Duration;
 
@@ -1908,6 +1990,109 @@ mod terminate_tests {
             42,
             "应发 SIGTERM 让进程跑 TERM trap 优雅退出（exit 42），实际 exit_code={}",
             status.exit_code()
+        );
+    }
+
+    // 转走与取消共用一条终止路径，差异全在这张表里。表错了的后果都是用户可见的：
+    // status 错 → 任务显示成「已取消」（转走不是取消，工作还在继续）；
+    // 清附件错 → CloudCLI 侧 agent 按提示词里的路径读图读不到。
+    #[test]
+    fn hand_off_release_plan_differs_from_cancel_in_two_places() {
+        let cancel = release_plan(ReleaseKind::Cancel);
+        let hand_off = release_plan(ReleaseKind::HandOff);
+
+        assert_eq!(cancel.emit_status, "cancelled");
+        assert_eq!(hand_off.emit_status, "handed_off");
+
+        assert!(cancel.cleanup_attachments, "取消要清附件");
+        assert!(
+            !hand_off.cleanup_attachments,
+            "转走**不能**清附件——路径已写进提示词，CloudCLI 侧 agent 还要读"
+        );
+    }
+
+    // 2026-10-25 实测（A/B 两组）：busy 态 SIGTERM 后 registry 能否被 CLI 自己删掉，
+    // 取决于**信号发出后是否继续消费 PTY 输出**。cleanup 阶段 CLI 仍要往 pty 写，
+    // 读端不消费 → buffer 满 → write 阻塞 → cleanup 跑不完 → registry 残留 →
+    // CloudCLI 的 isTakeoverSafe 因 status 不在白名单而拒绝接管，会话困到 60 分钟
+    // 信任窗口过期。所以终止路径**不得**先摘掉 pty reader/master 再发信号。
+    #[test]
+    fn hand_off_release_plan_keeps_pty_attached_for_cleanup_drain() {
+        assert!(
+            !release_plan(ReleaseKind::HandOff).detach_pty_before_signal,
+            "转走必须保持 pty reader 存活，否则 CLI 的 cleanup 写 pty 时阻塞、删不掉 registry"
+        );
+        assert!(
+            !release_plan(ReleaseKind::Cancel).detach_pty_before_signal,
+            "取消同理（既有行为，防回退）"
+        );
+    }
+
+    // 上一条测的是「计划里不摘 pty」，这条测真因本身：同一个在 TERM trap 里写大量
+    // 输出的进程，读端持续消费时能跑完 trap，读端不消费时卡死。守住的是「为什么
+    // 不能摘 pty」这个事实不被后人当成多余的谨慎删掉。
+    #[test]
+    fn draining_pty_lets_term_trap_finish_writing() {
+        fn run(drain: bool) -> Option<u32> {
+            let pair = pty_system()
+                .openpty(PtySize {
+                    rows: 24,
+                    cols: 80,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                })
+                .expect("openpty");
+            let mut reader = pair.master.try_clone_reader().expect("reader");
+            let mut cmd = CommandBuilder::new("sh");
+            // trap 里写 ~256KB，远超 pty buffer（典型 64KB 以下）。读端不消费必然阻塞。
+            cmd.args([
+                "-c",
+                "trap 'i=0; while [ $i -lt 2048 ]; do \
+                 printf \"%0128d\\n\" $i; i=$((i+1)); done; exit 42' TERM; sleep 10 & wait",
+            ]);
+            let mut child = pair.slave.spawn_command(cmd).expect("spawn");
+            drop(pair.slave);
+
+            let draining = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(drain));
+            let flag = draining.clone();
+            let pump = thread::spawn(move || {
+                let mut buf = [0u8; 8192];
+                while flag.load(std::sync::atomic::Ordering::Relaxed) {
+                    match reader.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
+                }
+            });
+
+            thread::sleep(Duration::from_millis(300));
+            terminate_child_graceful(child.as_mut());
+
+            // 给 trap 充分时间；卡住的那一侧不会在 3 秒内退出。
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            let mut code = None;
+            while std::time::Instant::now() < deadline {
+                if let Ok(Some(st)) = child.try_wait() {
+                    code = Some(st.exit_code());
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            draining.store(false, std::sync::atomic::Ordering::Relaxed);
+            let _ = child.kill();
+            let _ = pump.join();
+            code
+        }
+
+        assert_eq!(
+            run(true),
+            Some(42),
+            "读端持续消费时，TERM trap 应能写完全部输出并以 42 退出"
+        );
+        assert_ne!(
+            run(false),
+            Some(42),
+            "读端不消费时 trap 会在写 pty 时阻塞、跑不完——这正是不能提前摘掉 pty reader 的原因"
         );
     }
 }

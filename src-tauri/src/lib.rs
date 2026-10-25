@@ -356,6 +356,7 @@ pub fn run() {
             pty::resume_task,
             pty::fork_task,
             pty::cancel_task,
+            pty::hand_off_task,
             pty::complete_task,
             pty::get_active_task_ids,
             pty::save_task_image_attachments,
