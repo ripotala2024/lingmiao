@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "../../../i18n";
 import s from "../../../styles";
-import { OPEN_AGENT_UPGRADE_EVENT, type AgentUpgradeDetail } from "../types";
+import { dispatchShellCommand } from "../shellCommandEvent";
 import { AccountCard, type HandFillInput } from "./AccountCard";
 import { InstallCard } from "./InstallCard";
 import { NodeCard } from "./NodeCard";
@@ -136,18 +136,14 @@ export function CloudCliPanel() {
    * 代价是拿不到退出码与完成信号。所以这里置 busy 只为防连点（Review Focus 7），
    * 真正的判据是用户点刷新后的探测结果——装上了版本号就会变。
    */
-  const runCommand = useCallback(
-    (command: string) => {
-      if (!command) return;
-      setBusy(true);
-      window.dispatchEvent(
-        new CustomEvent<AgentUpgradeDetail>(OPEN_AGENT_UPGRADE_EVENT, { detail: { command } }),
-      );
-      // 内嵌 shell 不回报完成，busy 只能靠超时自解；否则按钮永久禁用。
-      window.setTimeout(() => setBusy(false), 3000);
-    },
-    [],
-  );
+  const runCommand = useCallback((command: string) => {
+    // 送不出去（没有项目在前台）时不置 busy——那会让按钮白禁用 3 秒，而命令并没跑。
+    // 界面上这种状态下按钮本就是禁用的，这里只是不依赖那个前提。
+    if (!dispatchShellCommand(command)) return;
+    setBusy(true);
+    // 内嵌 shell 不回报完成，busy 只能靠超时自解；否则按钮永久禁用。
+    window.setTimeout(() => setBusy(false), 3000);
+  }, []);
 
   /**
    * 第二层降级：把诊断提示词交给 claude。**复制到剪贴板，不送进 shell。**
@@ -156,10 +152,6 @@ export function CloudCliPanel() {
    * 不做任何转义。提示词是多行 markdown，送进去会被 shell 逐行当命令执行，
    * 其中的反引号（`` `@cloudcli-ai/cloudcli` ``）还会触发命令替换。
    */
-  /** 界面上存在任何会派发 shell 命令的按钮时，才提示「命令送到当前项目的终端」。 */
-  const needsInstallAction =
-    (!env.node.path && plan.nodeCommands.length > 0) || !env.cloudcli.path;
-
   const askClaude = useCallback(() => {
     if (!plan.diagnosticPrompt) return;
     navigator.clipboard?.writeText(plan.diagnosticPrompt).catch(() => {});
@@ -255,13 +247,9 @@ export function CloudCliPanel() {
         <div style={s.hooksPanelHint}>{t("cloudcli.degrade.promptCopied")}</div>
       ) : null}
 
-      {/* `OPEN_AGENT_UPGRADE_EVENT` 的唯一监听方在 `ProjectPage`，而 `App.tsx:1927`
-          的 `!activeProject` 分支说明它与 `WelcomePage` 互斥渲染。从项目选择页点
-          安装会静默无反应——这是既有缺陷（claude/codex 升级与 happy 登录同样命中），
-          本批次只在文案上说清命令会送到哪里，不改事件机制（超范围）。 */}
-      {needsInstallAction ? (
-        <div style={s.hooksPanelHint}>{t("cloudcli.install.needsProjectHint")}</div>
-      ) : null}
+      {/* 「命令送到哪个终端」的说明现在由 `DegradeActions` 在按钮旁边就地给出，且只在
+          真的没有项目在前台（按钮因此禁用）时才出现。原先那句是无条件提示，在已经开着
+          项目、命令本来就能跑的时候同样显示，属于不成立的告警。 */}
 
       <ServiceCard
         status={service}

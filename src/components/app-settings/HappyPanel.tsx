@@ -4,7 +4,7 @@ import { ArrowUpCircle, Check, CheckCircle2, XCircle, RefreshCw } from "lucide-r
 import { useI18n } from "../../i18n";
 import s from "../../styles";
 import type { AppSettings, HappyAuthStatus, HappyEffectiveUrls } from "./types";
-import { OPEN_HAPPY_LOGIN_EVENT } from "./types";
+import { dispatchHappyLogin, useShellCommandReceiverAvailable } from "./shellCommandEvent";
 import { useAgentLatestVersion } from "./useAgentLatestVersion";
 
 function StatusIcon({ ok }: { ok: boolean }) {
@@ -72,7 +72,7 @@ export function HappyPanel() {
   } = useAgentLatestVersion("happy", version);
 
   const triggerLogin = (force: boolean) => {
-    window.dispatchEvent(new CustomEvent(OPEN_HAPPY_LOGIN_EVENT, { detail: { force } }));
+    dispatchHappyLogin(force);
   };
 
   const logout = useCallback(async () => {
@@ -149,6 +149,13 @@ export function HappyPanel() {
 
   const loggedIn = !!auth?.logged_in;
   const disabled = busy || !available;
+  /**
+   * 登录与升级都要在内嵌终端里跑，没有项目在前台时跑不了（见 `shellCommandEvent.ts`）。
+   * 登出不在此列——它走 `invoke`，不需要终端。
+   */
+  const canRunInShell = useShellCommandReceiverAvailable();
+  const shellDisabled = disabled || !canRunInShell;
+  const shellBlockedHint = canRunInShell ? undefined : t("shellCommand.needsOpenProject");
 
   return (
     <div style={s.hooksPanelBody}>
@@ -180,18 +187,13 @@ export function HappyPanel() {
                 <button
                   type="button"
                   onClick={triggerUpgrade}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 4,
-                    padding: "3px 9px",
-                    fontSize: 11.5,
-                    border: "1px solid var(--accent)",
-                    borderRadius: 6,
-                    background: "transparent",
-                    color: "var(--accent)",
-                    cursor: "pointer",
-                  }}
+                  disabled={!canRunInShell}
+                  title={shellBlockedHint}
+                  style={
+                    canRunInShell
+                      ? s.agentUpgradeBtn
+                      : { ...s.agentUpgradeBtn, ...s.agentUpgradeBtnDisabled }
+                  }
                 >
                   <ArrowUpCircle size={13} />
                   {t("appSettings.upgradeToVersion", { version: latestVersion })}
@@ -234,8 +236,13 @@ export function HappyPanel() {
         ) : null}
         <div style={s.hooksPanelActions}>
           <button
-            style={disabled ? { ...s.hooksPanelPrimaryBtn, ...s.hooksPanelBtnDisabled } : s.hooksPanelPrimaryBtn}
-            disabled={disabled}
+            style={
+              shellDisabled
+                ? { ...s.hooksPanelPrimaryBtn, ...s.hooksPanelBtnDisabled }
+                : s.hooksPanelPrimaryBtn
+            }
+            disabled={shellDisabled}
+            title={shellBlockedHint}
             onClick={() => triggerLogin(false)}
           >
             {loggedIn ? t("appSettings.happy.relogin") : t("appSettings.happy.login")}

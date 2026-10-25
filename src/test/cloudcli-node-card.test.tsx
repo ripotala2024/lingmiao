@@ -10,6 +10,7 @@ import {
   type ToolProbe,
 } from "../components/app-settings/cloudcli/types";
 import { translations } from "../i18n";
+import { ShellReceiverHarness } from "./shellReceiverHarness";
 
 // `t` 返回 key 本身（批次 1 的约定，让断言钉在 key 而非易变文案上），但**保留参数**——
 // 「版本不够时显示实际版本」这条测的就是版本号有没有到 DOM，丢了参数就测不到。
@@ -70,22 +71,28 @@ function planWith(over: Partial<CloudCliInstallPlan>): CloudCliInstallPlan {
 const PLAN_WITH_NVM = planWith({});
 const PLAN_NO_PM = planWith({ nodeCommands: [] });
 
+/**
+ * 默认把接收端一起挂上：这些用例测的是卡片按状态给什么动作，而「有没有项目在前台」
+ * 是另一个维度，单列在 §「没有项目在前台时」里测。
+ */
 function renderNodeCard(env: CloudCliEnvStatus, over: Record<string, unknown> = {}) {
   return render(
-    <NodeCard
-      env={env}
-      plan={PLAN_WITH_NVM}
-      busy={false}
-      onRunCommand={vi.fn()}
-      onAskClaude={vi.fn()}
-      onRefresh={vi.fn()}
-      {...over}
-    />,
+    <ShellReceiverHarness>
+      <NodeCard
+        env={env}
+        plan={PLAN_WITH_NVM}
+        busy={false}
+        onRunCommand={vi.fn()}
+        onAskClaude={vi.fn()}
+        onRefresh={vi.fn()}
+        {...over}
+      />
+    </ShellReceiverHarness>,
   );
 }
 
-function renderDegrade(over: Record<string, unknown> = {}) {
-  return render(
+function renderDegrade(over: Record<string, unknown> = {}, withReceiver = true) {
+  const node = (
     <DegradeActions
       commands={[NVM_CMD]}
       prompt="诊断上下文"
@@ -94,8 +101,9 @@ function renderDegrade(over: Record<string, unknown> = {}) {
       onRunCommand={vi.fn()}
       onAskClaude={vi.fn()}
       {...over}
-    />,
+    />
   );
+  return render(withReceiver ? <ShellReceiverHarness>{node}</ShellReceiverHarness> : node);
 }
 
 describe("Node 卡片的状态判定", () => {
@@ -242,5 +250,52 @@ describe("三层降级", () => {
       screen.getByText("cloudcli.node.installViaNvm").closest("button")!.disabled,
     ).toBe(true);
     expect(screen.getByText("cloudcli.degrade.askClaude").closest("button")!.disabled).toBe(true);
+  });
+});
+
+/**
+ * 缺陷 A 的界面出路：命令在「你正查看的那个项目」的内嵌终端里跑，冷启动后还没打开过
+ * 项目时没有终端能跑。那种状态下第一层禁用并说明原因，第二三层（复制 / 交给 Claude /
+ * 文档）照常——它们不依赖终端。
+ */
+describe("没有项目在前台时", () => {
+  it("执行按钮禁用并给出可见原因", () => {
+    renderDegrade({}, false);
+    const btn = screen.getByText("cloudcli.node.installViaNvm").closest("button")!;
+    expect(btn.disabled).toBe(true);
+    expect(btn.title).toBe("shellCommand.needsOpenProject");
+    // 禁用按钮的 title 多数浏览器不触发，所以原因必须另有一行可见文案
+    expect(screen.getByText("shellCommand.needsOpenProject")).toBeTruthy();
+  });
+
+  it("点不动：禁用按钮不会派发命令", () => {
+    const onRunCommand = vi.fn();
+    renderDegrade({ onRunCommand }, false);
+    fireEvent.click(screen.getByText("cloudcli.node.installViaNvm"));
+    expect(onRunCommand).not.toHaveBeenCalled();
+  });
+
+  it("不依赖终端的那几层照常可用", () => {
+    const onAskClaude = vi.fn();
+    renderDegrade({ onAskClaude }, false);
+    fireEvent.click(screen.getByText("cloudcli.degrade.askClaude"));
+    expect(onAskClaude).toHaveBeenCalled();
+    expect(screen.getByText("cloudcli.degrade.docs")).toBeTruthy();
+    expect(screen.getByText("nvm install 22 && nvm use 22")).toBeTruthy();
+  });
+
+  it("copyOnly 态不给那句提示（没有执行按钮，提示会无所指）", () => {
+    renderDegrade({ copyOnly: true }, false);
+    expect(screen.queryByText("shellCommand.needsOpenProject")).toBeNull();
+  });
+
+  it("有接收端时按钮可点且无提示", () => {
+    const onRunCommand = vi.fn();
+    renderDegrade({ onRunCommand });
+    const btn = screen.getByText("cloudcli.node.installViaNvm").closest("button")!;
+    expect(btn.disabled).toBe(false);
+    expect(screen.queryByText("shellCommand.needsOpenProject")).toBeNull();
+    fireEvent.click(btn);
+    expect(onRunCommand).toHaveBeenCalledWith("nvm install 22 && nvm use 22");
   });
 });

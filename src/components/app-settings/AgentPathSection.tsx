@@ -6,6 +6,7 @@ import { useI18n } from "../../i18n";
 import { normalizeSendShortcut } from "../../shortcuts";
 import s from "../../styles";
 import { useAgentLatestVersion } from "./useAgentLatestVersion";
+import { useShellCommandReceiverAvailable } from "./shellCommandEvent";
 import {
   APP_SETTINGS_CHANGED_EVENT,
   DEFAULT_APP_SETTINGS,
@@ -68,19 +69,6 @@ const upToDateStyle: React.CSSProperties = {
   gap: 4,
   fontSize: 11,
   color: "var(--success)",
-};
-
-const upgradeBtnStyle: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 4,
-  padding: "3px 9px",
-  fontSize: 11.5,
-  border: "1px solid var(--accent)",
-  borderRadius: 6,
-  background: "transparent",
-  color: "var(--accent)",
-  cursor: "pointer",
 };
 
 const actionButtonStyle: React.CSSProperties = {
@@ -256,6 +244,8 @@ export function AgentPathSection({ agentKey }: { agentKey: AgentKey }) {
     versionValue,
     { getSettings: () => settings },
   );
+  /** 升级命令要在内嵌终端里跑，没有项目在前台时跑不了（见 `shellCommandEvent.ts`）。 */
+  const canRunInShell = useShellCommandReceiverAvailable();
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 18, flexShrink: 0 }}>
@@ -336,10 +326,24 @@ export function AgentPathSection({ agentKey }: { agentKey: AgentKey }) {
           <div style={latestRowStyle}>
             {checking && <span style={checkingStyle}>{t("appSettings.checkingLatest")}</span>}
             {!checking && latest && hasUpdate && (
-              <button type="button" style={upgradeBtnStyle} onClick={triggerUpgrade}>
+              <button
+                type="button"
+                style={
+                  canRunInShell
+                    ? s.agentUpgradeBtn
+                    : { ...s.agentUpgradeBtn, ...s.agentUpgradeBtnDisabled }
+                }
+                disabled={!canRunInShell}
+                title={canRunInShell ? undefined : t("shellCommand.needsOpenProject")}
+                onClick={triggerUpgrade}
+              >
                 <ArrowUpCircle size={13} />
                 {t("appSettings.upgradeToVersion", { version: latest })}
               </button>
+            )}
+            {/* 禁用按钮上的 title 多数浏览器不触发，原因另给一行可见文案。 */}
+            {!checking && latest && hasUpdate && !canRunInShell && (
+              <span style={checkingStyle}>{t("shellCommand.needsOpenProject")}</span>
             )}
             {!checking && latest && !hasUpdate && (
               <span style={upToDateStyle}>

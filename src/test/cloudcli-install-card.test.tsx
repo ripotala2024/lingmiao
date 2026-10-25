@@ -11,6 +11,7 @@ import {
 import { translations } from "../i18n";
 // 与 Rust 的 `cloudcli::env::needs_update` 共用的版本比较用例。
 import versionCases from "../components/app-settings/cloudcli/version-cases.json";
+import { ShellReceiverHarness } from "./shellReceiverHarness";
 
 vi.mock("../i18n", async () => {
   const actual = await vi.importActual<typeof import("../i18n")>("../i18n");
@@ -63,6 +64,11 @@ const PLAN: CloudCliInstallPlan = {
   docsUrl: "https://www.npmjs.com/package/@cloudcli-ai/cloudcli",
 };
 
+/**
+ * `hasReceiver` 默认 true：这些用例测的是卡片按 env / latest / nodeReady 给什么动作，
+ * 而「有没有项目在前台」是另一个维度（见 `shellCommandEvent.ts`），单独在
+ * §「没有项目在前台时」里测。
+ */
 function renderInstallCard(over: {
   env: CloudCliEnvStatus;
   plan?: CloudCliInstallPlan;
@@ -70,6 +76,7 @@ function renderInstallCard(over: {
   checkingLatest?: boolean;
   busy?: boolean;
   nodeReady?: boolean;
+  hasReceiver?: boolean;
 }) {
   const {
     env,
@@ -78,8 +85,9 @@ function renderInstallCard(over: {
     checkingLatest = false,
     busy = false,
     nodeReady = true,
+    hasReceiver = true,
   } = over;
-  return render(
+  const card = (
     <InstallCard
       env={env}
       plan={plan}
@@ -90,8 +98,9 @@ function renderInstallCard(over: {
       onRunCommand={vi.fn()}
       onAskClaude={vi.fn()}
       onRefresh={vi.fn()}
-    />,
+    />
   );
+  return render(hasReceiver ? <ShellReceiverHarness>{card}</ShellReceiverHarness> : card);
 }
 
 describe("CloudCLI 更新判定（必须与 Rust needs_update 同语义）", () => {
@@ -221,6 +230,59 @@ describe("安装卡片", () => {
     renderInstallCard({ env: envWith({ cloudcli: failedProbe("/n/cloudcli") }) });
     expect(screen.getByText("cloudcli.install.refresh")).toBeTruthy();
     expect(screen.queryByText("cloudcli.install.install")).toBeNull();
+  });
+});
+
+/**
+ * 缺陷 A：命令在「你正查看的那个项目」的内嵌终端里跑，冷启动后还没打开过项目时
+ * 没有终端能跑它。沿用 `needsNode` 的做法：禁用而非隐藏 + 说明原因。
+ */
+describe("没有项目在前台时", () => {
+  const MISSING_CLOUDCLI = { cloudcli: MISSING };
+
+  it("安装按钮禁用并说明原因", () => {
+    renderInstallCard({ env: envWith(MISSING_CLOUDCLI), hasReceiver: false });
+    const btn = screen.getByText("cloudcli.install.install").closest("button")!;
+    expect(btn.disabled).toBe(true);
+    expect(btn.title).toBe("shellCommand.needsOpenProject");
+    // 禁用按钮的 title 多数浏览器不触发，原因必须另有一行可见文案
+    expect(screen.getByText("shellCommand.needsOpenProject")).toBeTruthy();
+  });
+
+  it("更新按钮同样禁用", () => {
+    renderInstallCard({
+      env: envWith({ cloudcli: probe("/n/cloudcli", "1.37.0") }),
+      latest: "1.37.5",
+      hasReceiver: false,
+    });
+    const btn = screen.getByText("cloudcli.install.update").closest("button")!;
+    expect(btn.disabled).toBe(true);
+    expect(btn.title).toBe("shellCommand.needsOpenProject");
+  });
+
+  it("node 也不达标时先说 node（依赖链更靠前的那条）", () => {
+    // 两条原因并存：开个项目但 node 还是不够，按钮照样点不动——所以该说的是 node。
+    renderInstallCard({
+      env: envWith({ cloudcli: MISSING, nodeSatisfied: false }),
+      nodeReady: false,
+      hasReceiver: false,
+    });
+    const btn = screen.getByText("cloudcli.install.install").closest("button")!;
+    expect(btn.disabled).toBe(true);
+    expect(btn.title).toBe("cloudcli.install.needsNode");
+    expect(screen.queryByText("shellCommand.needsOpenProject")).toBeNull();
+  });
+
+  it("已装且最新时不出那条提示（没有执行按钮）", () => {
+    renderInstallCard({ env: envWith({}), latest: "1.37.5", hasReceiver: false });
+    expect(screen.queryByText("shellCommand.needsOpenProject")).toBeNull();
+  });
+
+  it("有项目在前台时按钮可点且无提示", () => {
+    renderInstallCard({ env: envWith(MISSING_CLOUDCLI) });
+    const btn = screen.getByText("cloudcli.install.install").closest("button")!;
+    expect(btn.disabled).toBe(false);
+    expect(screen.queryByText("shellCommand.needsOpenProject")).toBeNull();
   });
 });
 

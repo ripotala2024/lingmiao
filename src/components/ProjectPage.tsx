@@ -37,11 +37,7 @@ import { useToast } from "./Toast";
 import { useProjectPanels } from "../hooks/useProjectPanels";
 import { resolveProjectGitContext, useGitRoots } from "../hooks/useGitRoots";
 import { useI18n } from "../i18n";
-import {
-  OPEN_AGENT_UPGRADE_EVENT,
-  OPEN_HAPPY_LOGIN_EVENT,
-  type AgentUpgradeDetail,
-} from "./app-settings/types";
+import { useShellCommandReceiver } from "./app-settings/shellCommandEvent";
 import { HAPPY_ENABLED } from "../featureFlags";
 import s from "../styles";
 
@@ -395,27 +391,14 @@ export function ProjectPage({
     }
   }, []);
 
-  // 收到 Happy 登录事件：把登录命令送进内嵌 shell（复用 pending 机制）。
-  useEffect(() => {
-    const onLogin = (e: Event) => {
-      const force = (e as CustomEvent<{ force?: boolean }>).detail?.force;
-      const cmd = force ? "happy auth login --force\n" : "happy auth login\n";
-      if (showShellTerminal && shellRef.current) {
-        shellRef.current.sendCommand(cmd);
-      } else {
-        pendingCmdRef.current = cmd;
-        setShowShellTerminal(true);
-      }
-    };
-    window.addEventListener(OPEN_HAPPY_LOGIN_EVENT, onLogin);
-    return () => window.removeEventListener(OPEN_HAPPY_LOGIN_EVENT, onLogin);
-  }, [showShellTerminal]);
-
-  // 收到 agent 升级事件：把升级命令送进内嵌 shell（复用 pending 机制）。
-  useEffect(() => {
-    const onUpgrade = (e: Event) => {
-      const command = (e as CustomEvent<AgentUpgradeDetail>).detail?.command;
-      if (!command) return;
+  /**
+   * agent 升级 / happy 登录 / CloudCLI 安装命令的落地点（复用 pending 机制）。
+   *
+   * 守卫是 `visible`：多个项目同时挂载，少了它命令会在每个项目的终端各跑一遍，
+   * 且不可见的项目被强行打开 shell 面板。注册与派发两端见 `shellCommandEvent.ts`。
+   */
+  const runShellCommandFromSettings = useCallback(
+    (command: string) => {
       const cmd = `${command}\n`;
       if (showShellTerminal && shellRef.current) {
         shellRef.current.sendCommand(cmd);
@@ -423,10 +406,11 @@ export function ProjectPage({
         pendingCmdRef.current = cmd;
         setShowShellTerminal(true);
       }
-    };
-    window.addEventListener(OPEN_AGENT_UPGRADE_EVENT, onUpgrade);
-    return () => window.removeEventListener(OPEN_AGENT_UPGRADE_EVENT, onUpgrade);
-  }, [showShellTerminal]);
+    },
+    [showShellTerminal],
+  );
+
+  useShellCommandReceiver({ enabled: visible, onCommand: runShellCommandFromSettings });
 
   const handleShellClose = useCallback(() => {
     setShowShellTerminal(false);

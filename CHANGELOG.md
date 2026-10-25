@@ -1,5 +1,19 @@
 # Changelog
 
+- fix(settings): 修掉「把命令送进内嵌终端」这条通路的无接收方与错投。agent 升级、happy 登录、CloudCLI 安装共用一条 window 事件通路，接收方是 `ProjectPage`。两个缺陷同源于「`ProjectPage` 为**每个**打开过的项目常驻挂载」（`App.tsx` 的 `mountedProjects.map`，用 `visible` prop 切 CSS 显隐，并不卸载）：① 冷启动后没打开过任何项目时 `mountedProjectIds` 是空数组，一个接收方都没有，命令派发出去无人执行、**完全静默**，而项目选择页自己有设置入口，这条路用户真能走到；② 开了多个项目时每个实例各收一遍，`npm install -g` 在几个终端并发跑抢同一个全局目录（CloudCLI 那条要 10 分钟且会编译 `better-sqlite3`），不可见的项目还被强行打开 shell 面板。
+
+  **两端收口到 `app-settings/shellCommandEvent.ts`**，组件不再自己 `addEventListener` / `dispatchEvent`。② 由接收端只在 `enabled: visible` 时监听解决（同一时刻最多一个接收方，就是用户正看着的那个）。① 由接收端注册表解决：接收端挂载期间登记自己，派发方通过 `useShellCommandReceiverAvailable()` **提前**知道有没有人能接，没有就把按钮禁掉并说明原因（`shellCommand.needsOpenProject`），而不是派发出去等一个不会来的结果。禁用而非隐藏 + title 说明原因沿用仓库既有做法（`ServiceCard` / `InstallCard` 的 `needsNode`）。
+
+  **为什么用注册表而不是让派发方判断「现在有没有活动项目」**：后者是在第二个地方重新推导同一个事实，接收端条件一改就会错位；注册表问的是真正的监听者。**注册表必须用 `useSyncExternalStore` 读**——真实结构里消费者（设置面板的按钮）是接收端的后代，子 effect 先跑，于是消费者先订阅、接收端后注册；自己写的 `useEffect` + `useState` 版本会在那个窗口里读到过期值，表现为「开着项目但按钮是灰的」。有一条测试专钉这个挂载顺序。
+
+  **禁用按钮的 `title` 多数浏览器不触发**（鼠标事件被吞），所以原因另给一行可见文案，而不是只挂 title。那行只在确实有执行按钮时出现：`copyOnly` 态（node 版本不够，绝不自动切版本）没有按钮，这句会无所指；node 也不达标时先说 `needsNode`——它在依赖链上更靠前，开个项目但 node 还是不够按钮照样点不动，两句一起出会分散注意。
+
+  **删掉了批次 2 那句 `cloudcli.install.needsProjectHint`**：它是无条件提示，在已经开着项目、命令本来就能跑的时候同样显示，属于不成立的告警。现在的说明由按钮旁边就地给出，且只在真的没有接收方时出现。
+
+  **诊断提示词仍然走剪贴板，没有「统一」成事件派发**：`ShellTerminalPanel::sendCommand` 直接 `invoke("send_input")` 写 PTY 不做转义，多行 markdown 会被 shell 逐行当命令执行，其中的反引号还会触发命令替换。这条通路只能送单行命令。
+
+  回归测试分三层：`shell-command-event.test.tsx` 钉通路本身（多项目只投可见那个、无接收端时派发方得知未送达、`visible` 翻转即时生效、挂载顺序）；`shell-command-wiring.test.ts` **全量扫 `git ls-files src`** 钉住两端不许绕过那个模块——绕过的写法在单元测试里照样「能跑」，只在真机特定状态下出错，没有这条护栏回归了不会有测试变红；`agent-upgrade-needs-project.test.tsx` 与各 CloudCLI 卡片测试钉界面两态。`pnpm test` 1176/1176、`pnpm build`、`pnpm lint` 均通过；Rust 侧零改动。
+
 - feat(settings): CloudCLI 面板新增 Node 环境与安装/更新两张卡片（批次 2），并落地 Spec A §3.5 的三层降级。面板现在能回答「本机 node 够不够、CloudCLI 装没装、要不要更新」，缺环境时给一条可执行的出路——自动装、把带诊断上下文的提示词交给 Claude、或复制命令自己装。卡片顺序即依赖顺序（node → 安装 → 服务 → 账号），顺序错了用户会从最下面开始试、一路撞禁用按钮。
 
   **安装动作全部走内嵌 shell，不在 Rust 里 spawn。** 三条都是实测出来的硬理由：① 非 nvm 环境下 `npm install -g` 要写 `/usr/local/lib/node_modules`，需要密码，而 Rust spawn 的 stdin 是 `null`，密码提示无处输入，表现为进程**永久卡住而不是报错**；② nvm 是 shell function 不是可执行文件（本机实测 `which nvm` 返回的是 `.zshrc` 里的函数定义，`sh -c 'nvm --version'` 报 command not found），Rust 根本调不到；③ 10 分钟的编译需要实时输出，而内嵌 shell 本来就是实时的——Spec A §5.1 卡片二要求「进度反馈且不阻塞 UI」，走内嵌 shell 这条设计压力直接消失，不必自造日志流与进度条（§5.1 原文是「建议」后台任务 + 实时日志，属建议而非硬约束）。**代价是灵妙拿不到退出码与报错输出**，补偿是**探测结果就是判据**：装上了版本号就会变，这比解析退出码可靠（npm 有时退 0 但包是坏的）。连带后果是安装按钮的 busy 只能靠 3 秒超时自解（内嵌 shell 不回报完成，不自解按钮会永久禁用），防的是连点出并发 `npm install` 抢同一个全局目录，真正的完成判据是用户点刷新。
@@ -34,7 +48,11 @@
 
   **本机已验的**：node 22.12.0 绿勾、cloudcli 1.37.5.4、npm latest 实查 1.37.5、**不出更新按钮**（本批次核心交付，`live_probe_matches_this_machine` 固化了这个状态）；探测出的版本串干净（dotenv 噪音被滤掉）；包管理器探到 `nvm` 与 `brew`；诊断提示词导出后人工检查，带着真实的 `macos 27.0.1` / node / cloudcli 版本 / 包管理器 / 镜像源 / `better-sqlite3` 提示（`live_install_plan_for_manual_review` 可重跑）；latest 查询失败（离线）时既不说「已是最新」也不说「要更新」——查 latest 是网络请求，离线是常态，闪一下假结论比什么都不说更糟。
 
-  **顺带记录一个既有缺陷**（本批次不修，只在文案上说清）：`OPEN_AGENT_UPGRADE_EVENT` 的唯一监听方在 `ProjectPage`，而 `App.tsx` 的 `!activeProject` 分支说明它与 `WelcomePage` 互斥渲染，所以从项目选择页点安装会**静默无反应**。claude / codex 的升级按钮与 happy 登录同样命中这条，是既有缺陷而非本批次引入。本批次在有安装动作时加一句「安装命令会送到你当前打开的那个项目的内嵌终端，请先打开一个项目」，不改事件机制（超范围）。
+  **顺带记录一个既有缺陷**（本批次不修，只在文案上说清）：`OPEN_AGENT_UPGRADE_EVENT` 这条「把单行命令送进内嵌终端」的通路有两个问题，claude / codex 的升级按钮与 happy 登录同样命中，是既有缺陷而非本批次引入。① **冷启动后没打开过任何项目时没有接收方**——`mountedProjectIds` 初值是空数组、只在用户点开项目时填，而项目选择页左下角自己有设置入口，所以「启动 → 不开项目 → 进设置 → 点安装」这条路上事件派发出去无人监听，完全静默。② **开了多个项目时命令投给全部 `ProjectPage`**——监听器是每个实例各挂一个且回调里没有 `visible` 判断，开 3 个项目就 3 个终端各跑一遍，`npm install -g` 并发抢同一个全局目录（CloudCLI 那条要 10 分钟且会编译 `better-sqlite3`），不可见的项目还被强制打开了 shell 面板。本批次在有安装动作时加一句「安装命令会送到你当前打开的那个项目的内嵌终端，请先打开一个项目」，不改事件机制（超范围）。修复提示词见 `docs/superpowers/prompts/fix-agent-upgrade-event-no-receiver.md`。
+
+  > **更正（2026-10-26）**：这条缺陷最初被归因为「`ProjectPage` 与 `WelcomePage` 互斥渲染」，**那是错的**。`App.tsx` 对 `mountedProjects` 逐个常驻挂载 `ProjectPage`，用 `visible` prop 切 CSS 显隐（`display: none`），而 `WelcomePage` 只是叠在上层的一个 layer——它出现时 `ProjectPage` 并没有卸载，监听器仍然挂着。错误来源是只看了 `App.tsx` 的 `!activeProject` 分支就下结论，没读到上面的 `mountedProjects.map`。真实原因是上面那两条。
+  >
+  > **已修（2026-10-26）**：两条缺陷与那句无条件提示都已处理，见下面「shell 命令通路」那条。
 
   **沿用批次 1 的分批偏差声明**：Spec A §3.10 要求首次合入即交齐全部证据，用户在 2026-10-25 明确要求分批，用户指示优先于设计文档的流程约束。推迟项：§5.2 右栏入口、§5.3 webview + token 注入、§7.1 sample 对照（批次 3）；§5.4 远程服务器列表、§3.9 Windows 全链路实测（批次 4）。
 
