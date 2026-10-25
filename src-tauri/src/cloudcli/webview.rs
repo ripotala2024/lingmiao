@@ -72,6 +72,19 @@ pub(super) fn injection_script(origin: &str, token: &str) -> String {
 pub async fn cloudcli_open_window(app: tauri::AppHandle) -> Result<(), String> {
     use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
+    // 已存在则聚焦不重建：`build()` 对重复 label 返回 Err，不先查就建，第二次点
+    // 入口得到的是一个错误提示而不是已经开着的那个窗口被拉到前面。
+    //
+    // **这一步必须在取 token 之前**：`launch_token` 可能发一次 `POST /api/auth/login`，
+    // 而窗口已经开着时那次往返的结果没有用处（脚本只在建窗时注入）。放在后面还会
+    // 把「查重 → 建窗」之间的窗口拉长一个网络往返，而查重本来就是为了防重复建窗。
+    if let Some(existing) = app.get_webview_window(WINDOW_LABEL) {
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
     // 地址来源与 `cloudcli_auth_status` 一致（用户配置 > 服务 marker > 默认）。
     // 这不是风格统一：面板上「已连接 http://localhost:3001」与入口打开的地址必须是
     // 同一个，否则注入的 origin 和打开的 origin 不是一个。
@@ -81,15 +94,6 @@ pub async fn cloudcli_open_window(app: tauri::AppHandle) -> Result<(), String> {
     let launch = resolve_launch(&base)?;
     let token = super::launch_token().await?;
     let script = injection_script(&launch.origin, &token);
-
-    // 已存在则聚焦不重建：`build()` 对重复 label 返回 Err，不先查就建，第二次点
-    // 入口得到的是一个错误提示而不是已经开着的那个窗口被拉到前面。
-    if let Some(existing) = app.get_webview_window(WINDOW_LABEL) {
-        let _ = existing.unminimize();
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        return Ok(());
-    }
 
     let url = tauri::Url::parse(&launch.url).map_err(|_| "cloudcli.launch.badAddress".to_string())?;
     WebviewWindowBuilder::new(&app, WINDOW_LABEL, WebviewUrl::External(url))

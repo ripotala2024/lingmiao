@@ -5,6 +5,7 @@ import {
   buildHandoffConfirmPoints,
   buildCloudCliSessionUrl,
   canStartHandOff,
+  describeHandoffError,
   deriveHandBackBlockedReason,
   handOffSequence,
   resolveHandBackOutcome,
@@ -32,6 +33,29 @@ function task(over: Partial<Task> = {}): Task {
     ...over,
   };
 }
+
+describe("归属标记失败的文案", () => {
+  // 真实 t()：查不到 key 时原样返回（i18n.tsx 的 `?? key`）。
+  const realT = (k: string) => translations.zh[k] ?? translations.en[k] ?? k;
+
+  it("后端返回的 i18n key 必须被翻译，不能裸着插进句子", () => {
+    // fetch_token 的错误串是纯 key，而 cloudcli_hand_off_session 把它原样冒泡。
+    // 不翻译的话用户看到「本地已放手，但 CloudCLI 没记上归属：
+    // cloudcli.login.unreachable」——一句中文里混着一个点分标识符。
+    const msg = describeHandoffError("cloudcli.login.unreachable", realT);
+    expect(msg).toBe(translations.zh["cloudcli.login.unreachable"]);
+    expect(msg).not.toContain("cloudcli.login");
+  });
+
+  it("既有的中文散文原样通过，不被这道翻译改坏", () => {
+    // 同一个命令的另外四个分支返回的是中文句子（"CloudCLI 服务不可达" 等）。
+    // t() 对它们是恒等变换，所以加这道处理不会反过来弄坏它们。
+    expect(describeHandoffError("CloudCLI 服务不可达", realT)).toBe("CloudCLI 服务不可达");
+    expect(describeHandoffError("CloudCLI 标记归属失败: HTTP 500", realT)).toBe(
+      "CloudCLI 标记归属失败: HTTP 500",
+    );
+  });
+});
 
 describe("切走的二次确认", () => {
   // 设计文档反目标第 3 条：不可逆操作没有提示即失败。

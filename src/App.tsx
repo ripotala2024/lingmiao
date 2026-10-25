@@ -35,6 +35,7 @@ import {
 } from "./taskNormalize";
 import {
   canStartHandOff,
+  describeHandoffError,
   resolveHandBackOutcome,
   type HandoffEligibility,
 } from "./components/running-view/handoffActions";
@@ -1026,7 +1027,10 @@ function App() {
     try {
       await invoke("cloudcli_hand_off_session", { sessionId: task.claudeSessionId });
     } catch (e: unknown) {
-      showToast(t("handoff.markFailed", { error: String(e) }), "warning");
+      // 走 describeHandoffError 而不是 String(e)：这条路径经 cached_or_fresh_token
+      // 到 fetch_token，后者的错误串是纯 i18n key，裸着插进句子用户会看到
+      // 「…没记上归属：cloudcli.login.unreachable」。
+      showToast(t("handoff.markFailed", { error: describeHandoffError(e, t) }), "warning");
     }
   }
 
@@ -1087,7 +1091,7 @@ function App() {
         await invoke("cloudcli_hand_back_session", { sessionId: task.claudeSessionId });
       } catch (e: unknown) {
         // 交回标记失败不阻断本地 resume——resume 起的是我们自己的进程。
-        showToast(t("handoff.markFailed", { error: String(e) }), "warning");
+        showToast(t("handoff.markFailed", { error: describeHandoffError(e, t) }), "warning");
       }
     }
     handleResumeTask(taskId);

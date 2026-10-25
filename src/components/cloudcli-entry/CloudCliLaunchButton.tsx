@@ -87,6 +87,8 @@ export function CloudCliLaunchButton({ visible }: { visible: boolean }) {
 
   const state = cloudCliLaunchState(service, auth);
   const blockedKey = launchBlockedReasonKey(state);
+  // 两条打开路径必须解析到同一个地址。`ready` 态蕴含它非空（见 launchState）。
+  const launchUrl = auth.baseUrl.trim() || service.url;
 
   const handleClick = useCallback(async () => {
     if (blockedKey || opening) return;
@@ -96,8 +98,13 @@ export function CloudCliLaunchButton({ visible }: { visible: boolean }) {
         await invoke("cloudcli_open_window");
       } else {
         // 退路：外部浏览器拿不到注入，停在登录页。这是已知代价，不是 bug。
-        // url 必定非空——`ready` 态蕴含 `service.url` 有值（见 launchState）。
-        await openUrl(service.url as string);
+        //
+        // **地址用 `auth.baseUrl` 而不是 `service.url`**：前者由
+        // `cloudcli_auth_status` 经 `resolve_base_url` 算出（用户配置 > 服务 marker
+        // > 默认），与 webview 路径同一个来源；后者只是服务 marker。用户在凭据表单
+        // 里填过地址时两者不同（占位符明说「留空则跟随正在运行的服务」，所以非空是
+        // 受支持的状态），拿 marker 去开就是同一个按钮在开关两态下打开两台服务器。
+        await openUrl(launchUrl as string);
       }
     } catch (e) {
       // 后端错误串是纯 i18n key（不拼状态码），直接 t() 即可。
@@ -105,7 +112,7 @@ export function CloudCliLaunchButton({ visible }: { visible: boolean }) {
     } finally {
       setOpening(false);
     }
-  }, [blockedKey, opening, openInWebview, service.url, showToast, t]);
+  }, [blockedKey, opening, openInWebview, launchUrl, showToast, t]);
 
   return (
     <IconButton

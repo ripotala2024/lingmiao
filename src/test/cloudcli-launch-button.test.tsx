@@ -88,6 +88,23 @@ describe("入口按钮的呈现", () => {
     expect(invokeMock).not.toHaveBeenCalledWith("cloudcli_open_window");
   });
 
+  it("两条打开路径必须解析到同一个地址", async () => {
+    // 用户在凭据表单里填了地址（占位符明说「留空则跟随正在运行的服务」，所以
+    // 非空是受支持的状态）。此时 resolve_base_url 优先用户配置，而 service.url
+    // 来自服务 marker——两者不同。拿 service.url 去 openUrl，就是同一个按钮在
+    // 开关两态下打开两台不同的服务器。
+    //
+    // auth.baseUrl 由 cloudcli_auth_status 经同一个 resolve_base_url 算出，
+    // 所以它才是与 webview 路径一致的那个地址。
+    renderButton({
+      visible: true,
+      settings: { cloudcli_open_in_webview: false },
+      auth: { ...AUTH_CONNECTED, baseUrl: "http://192.168.5.21:3001" },
+    });
+    fireEvent.click(await screen.findByTitle("toolbar.cloudcli"));
+    await waitFor(() => expect(openUrl).toHaveBeenCalledWith("http://192.168.5.21:3001"));
+  });
+
   it("服务没跑时禁用，并用 title 说明原因", async () => {
     renderButton({ visible: true, service: SERVICE_STOPPED });
     const btn = (await screen.findByTitle("cloudcli.launch.serviceDown")) as HTMLButtonElement;

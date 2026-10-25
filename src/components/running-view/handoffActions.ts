@@ -112,3 +112,22 @@ export function buildCloudCliSessionUrl(
   if (!baseUrl?.trim() || !sessionId?.trim()) return null;
   return `${baseUrl.trim().replace(/\/+$/, "")}/session/${sessionId.trim()}`;
 }
+
+/**
+ * 把后端抛上来的归属标记错误转成人话，供 `handoff.markFailed` 的 `{error}` 插值。
+ *
+ * `cloudcli` 模块的错误串**两种形状混用**：`cloudcli_hand_off_session` 自己的分支
+ * 返回中文散文（`"CloudCLI 服务不可达"`），而它经 `cached_or_fresh_token` 走到的
+ * `fetch_token` 返回纯 i18n key（`"cloudcli.login.unreachable"`）。直接 `String(e)`
+ * 插进句子，后者会让用户看到「本地已放手，但 CloudCLI 没记上归属：
+ * cloudcli.login.unreachable」。
+ *
+ * 所以这里统一过一道 `t()`——它查不到 key 时原样返回（`i18n.tsx` 的 `?? key`），
+ * 对中文散文那条是恒等变换。
+ */
+export function describeHandoffError(
+  error: unknown,
+  t: (key: string) => string,
+): string {
+  return t(String(error));
+}
