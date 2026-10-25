@@ -146,6 +146,7 @@ export type TaskStatus =
   | "awaiting_review"
   | "detached"
   | "interrupted"
+  | "handed_off"
   | "done"
   | "failed"
   | "cancelled";
@@ -166,6 +167,10 @@ export interface Task {
   /** 任务状态最近一次变更的时间戳；左侧任务列表按此字段排序与分组。缺省时回落到 createdAt。 */
   updatedAt?: number;
   attentionRequestedAt?: number;
+  /** 驱动权转交给 CloudCLI 的时间戳（**epoch ms**，与本接口其余时间戳一致）。
+   *  仅 status === "handed_off" 时有意义。注意与 CloudCLI 的同名字段区分：
+   *  那边 `handedOffAt` 是 ISO 字符串（见 cloudcli.rs::HandoffEligibility）。 */
+  handedOffAt?: number;
   starred?: boolean;
   failureReason?: string;
   codexSessionId?: string;
@@ -216,6 +221,7 @@ export const STATUS_LABEL: Record<TaskStatus, string> = {
   awaiting_review: "Awaiting review",
   detached: "Terminal disconnected",
   interrupted: "Interrupted",
+  handed_off: "Handed off to CloudCLI",
   done: "Done",
   failed: "Failed",
   cancelled: "Cancelled",

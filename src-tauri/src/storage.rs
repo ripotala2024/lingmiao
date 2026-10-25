@@ -66,6 +66,9 @@ pub struct Task {
     pub updated_at: Option<i64>,
     #[serde(rename = "attentionRequestedAt", skip_serializing_if = "Option::is_none")]
     pub attention_requested_at: Option<i64>,
+    /// 驱动权转交给 CloudCLI 的时间戳（epoch ms）。仅 status == "handed_off" 时有意义。
+    #[serde(rename = "handedOffAt", default, skip_serializing_if = "Option::is_none")]
+    pub handed_off_at: Option<i64>,
     #[serde(rename = "claudeSessionId", skip_serializing_if = "Option::is_none")]
     pub claude_session_id: Option<String>,
     #[serde(rename = "claudeSessionPath", skip_serializing_if = "Option::is_none")]

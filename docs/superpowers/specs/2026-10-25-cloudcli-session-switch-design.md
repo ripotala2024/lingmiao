@@ -103,6 +103,21 @@ relying on it or running it again.]
 
 **附带结论**：CLI 收到 SIGTERM 后会跑 cleanup，但那条合成 tool_result 自己也警告了「这次调用是否生效未知」。所以切走后第一件该做的事是看 git diff——如果 agent 正在写文件的中途被终止，文件可能半完成。
 
+**5. `busy` 态补测（2026-10-25 实测，补齐「必须实测」第 1 项）：registry 消失的前提是 SIGTERM 后继续消费 PTY 输出。**
+
+A/B 两分支各跑一次，唯一变量是 SIGTERM 后读不读 `fd`：
+
+| SIGTERM 后 | registry | 进程 |
+| --- | --- | --- |
+| 持续 `read(fd)`（drain） | **0.46s 消失** | 已退出 |
+| 停止读（stall） | **25s 仍在**，`status: "busy"` 残留 | 仍存活 |
+
+真因：cleanup 阶段 CLI 仍要往 pty 写，读端不消费 → buffer 满 → `write` 阻塞 → cleanup 跑不完，而删 registry 就在 cleanup 里。
+
+> ⚠️ **这是对实现的硬性约束**：`hand_off_task` 必须保持 pty reader 与 master 存活，只发信号、由 exit monitor 善后——**不得**照 `reset_task_process`（`pty.rs:1364`）的顺序先 `remove_pty_handles` 再 kill。灵妙的 `spawn_pty_reader` 常驻，生产路径天然落在 drain 分支；但顺序写错就会复现 stall，表现为「CloudCLI 上看不到可接管」，且会话困到 60 分钟信任窗口过期，极难归因。
+>
+> 顺带修正首次探测的误判：最初测出「busy 下 SIGTERM 被忽略」，是因为探测脚本 SIGTERM 后停止读 fd。单次实验不足以下结论，A/B 才锁住真因。
+
 ## 双写漏洞：CloudCLI 不杀进程也能抢走
 
 **这是本设计必须解决的核心问题，不是未来风险。** 链路现在就通，不需要任何新代码。

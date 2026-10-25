@@ -29,6 +29,7 @@ import { DEFAULT_UI_FONT, getDefaultMonoFont, isAutoDefaultMonoFont } from "./ty
 import type { FontFamily, ProjectAvatarStyle } from "./types";
 import { quoteFontName } from "./utils/fonts";
 import { readWithLegacyKey } from "./utils/legacyStorage";
+import { normalizeInterruptedTasksOnStartup } from "./taskNormalize";
 import { WelcomePage } from "./components/WelcomePage";
 import { ProjectPage } from "./components/ProjectPage";
 import { GitImportDialog } from "./components/GitImportDialog";
@@ -184,45 +185,6 @@ interface ProjectViewState {
 
 function createDefaultProjectViewState(): ProjectViewState {
   return { selectedTaskId: null, isNewTask: true };
-}
-
-function normalizeInterruptedTasksOnStartup(
-  tasks: Task[],
-  activeTaskIds: Set<string>,
-): {
-  tasks: Task[];
-  changedProjectIds: Set<string>;
-} {
-  const interruptedAt = Date.now();
-  const changedProjectIds = new Set<string>();
-  const normalized = tasks.map((task) => {
-    const hasLiveChild = activeTaskIds.has(task.id);
-    if (!isActiveTaskStatus(task.status) && !(task.status === "interrupted" && hasLiveChild)) {
-      return task;
-    }
-
-    if (hasLiveChild) {
-      if (task.status === "detached") return task;
-      changedProjectIds.add(task.projectId);
-      return {
-        ...task,
-        status: "detached" as TaskStatus,
-        updatedAt: interruptedAt,
-        attentionRequestedAt: task.attentionRequestedAt ?? interruptedAt,
-      };
-    }
-
-    if (task.status === "interrupted") return task;
-    changedProjectIds.add(task.projectId);
-    return {
-      ...task,
-      status: "interrupted" as TaskStatus,
-      updatedAt: interruptedAt,
-      attentionRequestedAt: task.attentionRequestedAt ?? interruptedAt,
-    };
-  });
-
-  return { tasks: normalized, changedProjectIds };
 }
 
 function shouldIgnoreTaskStatusTransition(current: TaskStatus, next: TaskStatus): boolean {
