@@ -92,17 +92,21 @@ export function CloudCliPanel() {
   const [promptCopied, setPromptCopied] = useState(false);
 
   const refresh = useCallback(async () => {
-    const [ev, pl, svc, au] = await Promise.allSettled([
-      invoke<CloudCliEnvStatus>("cloudcli_env_status"),
-      invoke<CloudCliInstallPlan>("cloudcli_install_plan"),
+    // 环境与安装计划走**同一个命令**：计划是探测结果的纯函数，分两个命令会让
+    // 每次刷新把 `which` + `--version` 跑两轮，而代价最大的恰是「工具没装」那条路
+    // （每次 miss 触发一次交互登录 shell，实测四次合计 4.3s）。
+    const [envPlan, svc, au] = await Promise.allSettled([
+      invoke<[CloudCliEnvStatus, CloudCliInstallPlan]>("cloudcli_env_and_plan"),
       invoke<CloudCliServiceStatus>("cloudcli_service_status"),
       invoke<CloudCliAuthStatus>("cloudcli_auth_status"),
     ]);
     // 各自 fulfilled 才覆盖，失败的那一路保持降级值而非清空另一路。
-    setEnv(ev.status === "fulfilled" ? ev.value : ENV_UNKNOWN);
-    setPlan(pl.status === "fulfilled" ? pl.value : PLAN_UNKNOWN);
+    setEnv(envPlan.status === "fulfilled" ? envPlan.value[0] : ENV_UNKNOWN);
+    setPlan(envPlan.status === "fulfilled" ? envPlan.value[1] : PLAN_UNKNOWN);
     setService(svc.status === "fulfilled" ? svc.value : SERVICE_UNKNOWN);
     setAuth(au.status === "fulfilled" ? au.value : AUTH_UNKNOWN);
+    // 刷新后重新呈现复制结果，否则那条提示会永久留在面板上（#5）。
+    setPromptCopied(false);
   }, []);
 
   /** 查 npm latest。离线是常态——失败就把 latest 留 null，卡片据此不下结论。 */

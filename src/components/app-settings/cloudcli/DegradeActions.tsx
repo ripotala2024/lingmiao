@@ -73,26 +73,32 @@ export function DegradeActions({
             </button>
           ))}
 
-        {/* 第二层：交给 Claude。始终可点。 */}
-        <button
-          type="button"
-          style={busy ? { ...s.hooksPanelSecondaryBtn, ...s.hooksPanelBtnDisabled } : s.hooksPanelSecondaryBtn}
-          disabled={busy}
-          title={t("cloudcli.degrade.askClaudeHint")}
-          onClick={onAskClaude}
-        >
-          <Sparkles size={12} />
-          {t("cloudcli.degrade.askClaude")}
-        </button>
-        <button
-          type="button"
-          style={s.hooksPanelSecondaryBtn}
-          title={t("cloudcli.degrade.copyPromptHint")}
-          onClick={() => copy(prompt)}
-        >
-          <Copy size={12} />
-          {t("cloudcli.degrade.copyPrompt")}
-        </button>
+        {/* 第二层：交给 Claude。只要有提示词就始终可点。
+            提示词为空（探测拿不到计划）时整组不渲染——「复制提示词」会静默复制一个
+            空串，用户粘进 Claude 里什么都没有，比没有这个按钮更糟。 */}
+        {prompt ? (
+          <>
+            <button
+              type="button"
+              style={busy ? { ...s.hooksPanelSecondaryBtn, ...s.hooksPanelBtnDisabled } : s.hooksPanelSecondaryBtn}
+              disabled={busy}
+              title={t("cloudcli.degrade.askClaudeHint")}
+              onClick={onAskClaude}
+            >
+              <Sparkles size={12} />
+              {t("cloudcli.degrade.askClaude")}
+            </button>
+            <button
+              type="button"
+              style={s.hooksPanelSecondaryBtn}
+              title={t("cloudcli.degrade.copyPromptHint")}
+              onClick={() => copy(prompt)}
+            >
+              <Copy size={12} />
+              {t("cloudcli.degrade.copyPrompt")}
+            </button>
+          </>
+        ) : null}
 
         {/* 第三层的另一半：官方文档。 */}
         <a style={s.cloudcliDocsLink} href={docsUrl} target="_blank" rel="noreferrer">

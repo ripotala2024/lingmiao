@@ -1,0 +1,29 @@
+{
+  "_why": "版本比较的用例由 Rust 的 cloudcli::env::needs_update 与前端的 cloudcliUpdateAvailable 共用。两份实现必须同语义（照上游 isNewerVersion 只比前三段），而共用这一份 fixture 是让「其中一侧改坏」变得可检测的唯一手段——各自抄一份的话改坏那侧的测试照样全绿。",
+  "_source": "claudecodeui/server/modules/cli/cli.service.ts:70（循环条件 partIndex < 3）",
+  "cases": [
+    {
+      "local": "1.37.5.4",
+      "latest": "1.37.5",
+      "expected": false,
+      "why": "本机真实状态：四段本机版本 vs 三段 npm latest。只比前三段 → 不需要更新"
+    },
+    { "local": "1.37.5", "latest": "1.37.5", "expected": false, "why": "完全相同" },
+    { "local": "1.37.5.4", "latest": "1.37.6", "expected": true, "why": "第三段落后" },
+    { "local": "1.37.5", "latest": "1.38.0", "expected": true, "why": "第二段落后" },
+    { "local": "1.37.5", "latest": "2.0.0", "expected": true, "why": "主版本落后" },
+    { "local": "1.38.0", "latest": "1.37.9", "expected": false, "why": "本机更新" },
+    {
+      "local": "1.37.5.1",
+      "latest": "1.37.5.9",
+      "expected": false,
+      "why": "第四段的差异一律不构成更新需求"
+    },
+    { "local": "1.37", "latest": "1.37.0", "expected": false, "why": "缺段补 0，判为相等" },
+    { "local": "1.37.0", "latest": "1.37", "expected": false, "why": "反向同理" },
+    { "local": "", "latest": "1.37.5", "expected": false, "why": "本机版本未知时不谎称有更新" },
+    { "local": "1.37.5", "latest": "", "expected": false, "why": "latest 未知（离线）时同理" },
+    { "local": "unknown", "latest": "1.37.5", "expected": false, "why": "非法版本串保守处理" },
+    { "local": "1.37.5", "latest": "1.a.6", "expected": false, "why": "latest 中段非法" }
+  ]
+}

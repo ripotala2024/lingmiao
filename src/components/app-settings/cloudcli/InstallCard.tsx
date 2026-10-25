@@ -47,7 +47,11 @@ export function InstallCard({
   const local = env.cloudcli.version;
   // latest 未知（查询中或失败）时不下任何结论。
   const latestKnown = !checkingLatest && !!latest;
-  const updatable = latestKnown && cloudcliUpdateAvailable(local, latest);
+  // 计划探测失败时命令是空串（`PLAN_UNKNOWN`）。空命令的按钮点下去什么都不发生，
+  // 还会把 busy 置 3 秒连带把刷新按钮变灰——比没有按钮更糟（Review Focus 5）。
+  const hasCommand = !!plan.cloudcliCommand.command;
+  const updatable =
+    latestKnown && !!plan.updateCommand.command && cloudcliUpdateAvailable(local, latest);
   const upToDate = latestKnown && state === "installed" && !updatable;
 
   return (
@@ -98,8 +102,18 @@ export function InstallCard({
 
       {busy ? <div style={s.hooksPanelHint}>{t("cloudcli.install.inShellHint")}</div> : null}
 
+      {/* 探测不到安装计划这件事要说出来。静静少几个按钮会让用户以为功能缺失，
+          而 `PLAN_UNKNOWN` 的命令是空串——给出来就是个点下去什么都不发生的按钮
+          （Review Focus 5）。 */}
+      {!hasCommand ? (
+        <div style={s.cloudcliWarnRow}>
+          <AlertTriangle size={14} color="var(--warning)" />
+          <span>{t("cloudcli.install.planFailed")}</span>
+        </div>
+      ) : null}
+
       <div style={s.hooksPanelActions}>
-        {state === "missing" ? (
+        {state === "missing" && hasCommand ? (
           <button
             type="button"
             style={
@@ -138,7 +152,7 @@ export function InstallCard({
       </div>
 
       {/* 装不上时的出路。已装且最新的情况下不堆这些按钮。 */}
-      {state === "missing" ? (
+      {state === "missing" && hasCommand ? (
         <DegradeActions
           commands={[plan.cloudcliCommand]}
           prompt={plan.diagnosticPrompt}

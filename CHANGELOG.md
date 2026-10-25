@@ -16,6 +16,18 @@
 
   **§3.5 的第二层从「失败时自动弹」改成「随时可点」，且改为复制到剪贴板而非送进 shell。** 前者是因为安装走内嵌 shell 后灵妙拿不到退出码，**没有可触发的失败时刻**；后者是读代码核实的结果——`ShellTerminalPanel::sendCommand` 直接 `invoke("send_input")` 把字节写进 PTY，不做任何转义，而诊断提示词是多行 markdown，送进去会被 shell 逐行当命令执行，其中的反引号（`` `@cloudcli-ai/cloudcli` ``、`` `--registry=...` ``）还会触发命令替换。**与 Spec A §3.5 的另一处偏差**：它明确列了「完整报错输出」作为提示词的一项，而灵妙拿不到，所以提示词末尾改为明确请用户自己把终端里的报错贴上，不假装有。提示词的其余内容全部来自探测、不依赖报错：操作系统与版本、实际 node 版本与是否达标、cloudcli 版本、探测到的包管理器、推荐命令、镜像源、卡在哪一步，并点名 `better-sqlite3` 本地编译是安装失败的主要来源（macOS 需 Xcode CLT，Windows 需 node-gyp + MSVC）。
 
+  **Homebrew 那条命令必须带 `brew link`，否则用户被彻底锁死。** `node@22` 是 keg-only 的（实测 `brew info node@22` → "not symlinked into /opt/homebrew"，`ls /opt/homebrew/bin/node*` 无匹配），只跑 `brew install node@22` 的话 brew 报成功而 node 永远不在 PATH 上：卡片继续显示「未检测到 node」，`restartHint` 让用户重启也没用（keg-only 与 PATH 缓存无关），而 node 不达标又让 CloudCLI 的安装按钮一直禁用——「有 brew、没 nvm、没 node」的 mac 用户整个面板不可用，唯一出路是第二层的交给 Claude。所以命令是 `brew install node@22 && brew link --overwrite --force node@22`。**没有改用无版本号的 `brew install node`**：那是 current（26.x），而 `better-sqlite3` 对很新的 node 常常既没有预编译包也编译不过，而它正是安装失败的头号来源；保留 `node@22` 与上游 `.nvmrc` 一致。这条是分支审查从 `brew info` 推出来的——它落在 CHANGELOG 标注的「未真机实测」路径里，说明那批路径需要的是代码级复查而不只是延期。
+
+  **兜底探测用 `which -p` 而不是 `command -v`。** nvm 的 lazy-load 配置把 `node` 定义成 shell function（本机 `~/.zshrc:113`），而 `command -v` 会按名字返回函数——实测 `zsh -l -i -c 'command -v node'` 输出裸 `node`，非绝对路径，被过滤掉。于是这个专为「刚用 nvm 装完 node」写的兜底，对 nvm 恰好失效。`which -p` 跳过函数与别名、只查 PATH，实测返回 `/Users/sirius/.nvm/versions/node/v22.12.0/bin/node`。之前看起来没问题只是因为本机 `.zshrc` 另外无条件把所有 nvm bin 目录塞进 PATH，`detect_path` 直接就命中了，兜底根本没被走到。
+
+  **环境探测与安装计划合成一个命令（`cloudcli_env_and_plan`）。** 计划是探测结果的纯函数，分两个命令会让面板每次刷新把 `which node` / `which cloudcli` / `which brew` / `node --version` / `cloudcli --version` 跑两轮。代价最大的恰是出问题的那条路：每个「没装」的工具都触发一次交互登录 shell（`-l -i`），实测四次这样的 spawn 合计 4.3s，于是「完全没装 node」的用户每点一次刷新都要等两遍。
+
+  **算不出安装计划时不渲染空命令的按钮。** node 卡片本来靠 `nodeCommands.length > 0` 挡住了，但安装卡片此前只看 `nodeReady`——而降级值里 `cloudcliCommand.command` 是空串，于是按钮可点、点了什么都不发生，还顺带把 busy 置 3 秒把旁边的刷新按钮一起变灰；「复制提示词」更糟，会静默复制一个空串，用户粘进 Claude 里什么都没有。现在命令为空时整组按钮不渲染，并明说「没能算出这台机器上该用的安装命令，点一次刷新；一直失败就照官方文档手动装」——第三层的文档链接不依赖探测，始终在。
+
+  **版本解析放宽到接受 prerelease，但仍锚定行首。** 要求整行都是数字段的话，`node --version` 在 RC / nightly 上的 `v23.0.0-rc.1` 会解析失败 → 卡片说「找到了 node 但读不出版本号」且不给任何安装出路，而那是个合法安装。现在从行首截取 `数字(.数字)+` 并丢掉后缀。**锚定行首不可去**：否则 `Listening on http://127.0.0.1:3001` 会被当成版本 `127.0.0.1`，major 127 过门禁，界面报「node 环境就绪」而我们根本没读到版本。
+
+  **两份版本比较实现现在共用一份 fixture**（`src/components/app-settings/cloudcli/version-cases.json`，Rust 侧走 `include_str!`）。此前两边各抄一组用例，所谓「跨语言语义锚点」是句空话——改坏其中一侧，那侧的测试照样全绿。改成共用后实测有效：把 fixture 里本机那条的期望值改成 `true`，Rust 与 TS 两侧同时红。
+
   **包管理器优先级是实现者判断**（Spec A §5.1 允许调整但要求在 PR 说明）：mac **nvm 优先**（装在用户目录、不要 sudo，且与本机现状一致），无则 Homebrew；Windows **winget 优先**（系统自带、无需先装工具），无则 nvm-windows。一个包管理器都探测不到时 `node_install_commands` 返回**空 Vec**，前端据此落到第三层（可复制的命令串 + 官方文档链接）——不能给一个点下去什么都不发生的按钮。安装命令统一带 `--registry=https://registry.npmmirror.com`（AGENTS.md 镜像源规范，10 分钟里下载占相当一部分），更新命令钉 `@latest`（不钉的话 npm 可能直接复用本地缓存里的旧版本）。
 
   **「没装 node」「node 版本不够」「Windows 的 winget / nvm-windows」三条路径未真机实测**，如实标注而不是含混过去。原因是本机 node 22.12.0 已达标且由 nvm 管理、且无 winget。覆盖到什么程度：判定与呈现有纯函数单测 + 组件测试（`missing` / `outdated` / `probeFailed` 三态各自渲染、`canAutoInstallNode` 在 `outdated` 下返回 false），Windows 的命令串有分支测试（`is_windows` 做成参数而非 `cfg!`，两平台分支都参与编译、都在 mac 上被覆盖——这是 §3.9 在本机唯一能验的部分）；**真实安装、真实切版本、Windows 真机全链路都没有证据**，随批次 4 交。**明确没有用临时 PATH 隔离硬造**：`env PATH=/usr/bin:/bin` 起灵妙能造出「没 node」，但那同时废掉 claude / codex / git 的路径，面板之外的功能全坏，观测到的现象不可归因。本批次最大的未知是「没装 node → 装 → 立刻识别到」这条好路径——兜底逻辑（交互 shell 回退 + 重启提示）有测试，但兜底是否够用没有真机证据。

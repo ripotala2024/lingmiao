@@ -59,6 +59,18 @@ const PLAN = {
   docsUrl: "https://www.npmjs.com/package/@cloudcli-ai/cloudcli",
 };
 
+/**
+ * 算不出安装计划时的形状，与 `CloudCliPanel` 的 `PLAN_UNKNOWN` 一致：
+ * 命令与提示词都是空串，只剩文档链接。用来验「空命令不渲染成可点按钮」。
+ */
+const PLAN_EMPTY = {
+  nodeCommands: [],
+  cloudcliCommand: { label: "cloudcli.install.install", command: "" },
+  updateCommand: { label: "cloudcli.install.update", command: "" },
+  diagnosticPrompt: "",
+  docsUrl: "https://www.npmjs.com/package/@cloudcli-ai/cloudcli",
+};
+
 function wire(
   opts: {
     service?: unknown;
@@ -83,10 +95,14 @@ function wire(
         return opts.failAuth
           ? Promise.reject("auth boom")
           : Promise.resolve(opts.auth ?? AUTH_CONNECTED);
-      case "cloudcli_env_status":
-        return opts.failEnv ? Promise.reject("env boom") : Promise.resolve(opts.env ?? ENV_OK);
-      case "cloudcli_install_plan":
-        return opts.failPlan ? Promise.reject("plan boom") : Promise.resolve(opts.plan ?? PLAN);
+      // 环境与计划是同一个命令（一次刷新只探一遍环境）。`failEnv` 与 `failPlan`
+      // 分开保留：前者模拟整路 IPC 失败，后者模拟「探到了环境但算不出命令」。
+      case "cloudcli_env_and_plan":
+        if (opts.failEnv) return Promise.reject("env boom");
+        return Promise.resolve([
+          opts.env ?? ENV_OK,
+          opts.failPlan ? PLAN_EMPTY : (opts.plan ?? PLAN),
+        ]);
       case "fetch_latest_agent_version":
         return opts.failLatest
           ? Promise.reject("offline")
@@ -303,13 +319,15 @@ describe("CloudCLI 面板", () => {
 describe("CloudCLI 面板（四卡片）", () => {
   beforeEach(() => invokeMock.mockReset());
 
-  it("四路探测并行，单路失败不影响其他卡片", async () => {
-    // 沿用批次 1 的 Promise.allSettled 约束，只是从两路扩到四路
+  it("三路探测并行，单路失败不影响其他卡片", async () => {
+    // 沿用批次 1 的 Promise.allSettled 约束。环境与计划合成一路（一次只探一遍），
+    // 所以是三路而不是四路，但四张卡片各自降级的要求不变。
     wire({ failEnv: true });
     render(<CloudCliPanel />);
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("cloudcli_env_status"));
-    expect(invokeMock).toHaveBeenCalledWith("cloudcli_install_plan");
-    // env 探测失败 → node 卡片降级为「没装」，但服务与账号卡片照常
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("cloudcli_env_and_plan"));
+    expect(invokeMock).toHaveBeenCalledWith("cloudcli_service_status");
+    expect(invokeMock).toHaveBeenCalledWith("cloudcli_auth_status");
+    // env 探测失败 → 前两张卡片降级为「没装」，但服务与账号卡片照常
     expect(screen.getByText("cloudcli.node.state.missing")).toBeTruthy();
     expect(screen.getByText("cloudcli.account.connected")).toBeTruthy();
   });
@@ -329,6 +347,32 @@ describe("CloudCLI 面板（四卡片）", () => {
     render(<CloudCliPanel />);
     await waitFor(() => expect(screen.getByText("cloudcli.node.state.missing")).toBeTruthy());
     expect(screen.queryByText("cloudcli.node.installViaNvm")).toBeNull();
+  });
+
+  it("plan 探测失败时 CloudCLI 卡片也不给死按钮", async () => {
+    // Review Focus 5 的另一半：node 卡片靠 nodeCommands.length>0 挡住了，
+    // 安装卡片此前只看 nodeReady。PLAN_UNKNOWN 的 cloudcliCommand.command 是空串，
+    // 于是按钮可点、点了 runCommand 早退什么都不发生，还顺带把 busy 置 3 秒
+    // 把旁边的刷新按钮一起变灰。
+    wire({ env: { ...ENV_OK, cloudcli: MISSING_PROBE }, failPlan: true });
+    render(<CloudCliPanel />);
+    await waitFor(() => expect(screen.getByText("cloudcli.install.state.missing")).toBeTruthy());
+    expect(screen.queryByText("cloudcli.install.install")).toBeNull();
+    // 探测拿不到计划这件事要说出来，而不是静静少几个按钮
+    expect(screen.getByText("cloudcli.install.planFailed")).toBeTruthy();
+  });
+
+  it("提示词为空时不给「交给 Claude」与「复制提示词」", async () => {
+    // 否则「复制提示词」会静默复制一个空串，用户粘进 Claude 里什么都没有
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    wire({ env: { ...ENV_OK, node: MISSING_PROBE, nodeSatisfied: false }, failPlan: true });
+    render(<CloudCliPanel />);
+    await waitFor(() => expect(screen.getByText("cloudcli.node.state.missing")).toBeTruthy());
+    expect(screen.queryByText("cloudcli.degrade.askClaude")).toBeNull();
+    expect(screen.queryByText("cloudcli.degrade.copyPrompt")).toBeNull();
+    // 文档链接是第三层的底，它不依赖探测，必须还在
+    expect(screen.getByText("cloudcli.degrade.docs")).toBeTruthy();
   });
 
   it("卡片顺序是 node → 安装 → 服务 → 账号（即依赖顺序）", async () => {
@@ -375,6 +419,32 @@ describe("CloudCLI 面板（四卡片）", () => {
     expect(writeText).toHaveBeenCalledWith(PLAN.diagnosticPrompt);
     expect(spy).not.toHaveBeenCalled();
     window.removeEventListener(OPEN_AGENT_UPGRADE_EVENT, spy);
+  });
+
+  it("一次刷新只探一遍环境", async () => {
+    // 环境与安装计划分两个命令的话，每次刷新要跑两轮 which + --version。
+    // 代价最大的恰是「工具没装」那条路：每次 miss 触发一次交互登录 shell。
+    wire();
+    render(<CloudCliPanel />);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("cloudcli_env_and_plan"));
+    expect(invokeMock.mock.calls.filter((c) => c[0] === "cloudcli_env_and_plan").length).toBe(1);
+    // 旧的两个命令不该再存在
+    expect(invokeMock.mock.calls.some((c) => c[0] === "cloudcli_env_status")).toBe(false);
+    expect(invokeMock.mock.calls.some((c) => c[0] === "cloudcli_install_plan")).toBe(false);
+  });
+
+  it("刷新后清掉「提示词已复制」，不让它永久留在面板上", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    wire({ env: { ...ENV_OK, cloudcli: MISSING_PROBE } });
+    render(<CloudCliPanel />);
+    await waitFor(() => expect(screen.getByText("cloudcli.degrade.askClaude")).toBeTruthy());
+    fireEvent.click(screen.getByText("cloudcli.degrade.askClaude").closest("button")!);
+    await waitFor(() => expect(screen.getByText("cloudcli.degrade.promptCopied")).toBeTruthy());
+    fireEvent.click(screen.getByText("cloudcli.install.refresh").closest("button")!);
+    await waitFor(() =>
+      expect(screen.queryByText("cloudcli.degrade.promptCopied")).toBeNull(),
+    );
   });
 
   it("查 latest 走 fetch_latest_agent_version，agent 是 cloudcli", async () => {

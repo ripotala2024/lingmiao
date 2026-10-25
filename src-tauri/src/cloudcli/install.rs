@@ -100,10 +100,9 @@ pub(super) fn node_install_commands(
         if pm.winget {
             out.push(InstallCommand::new(
                 "cloudcli.node.installViaWinget",
-                format!(
-                    "winget install OpenJS.NodeJS.LTS -e \
-                     --accept-source-agreements --accept-package-agreements"
-                ),
+                "winget install OpenJS.NodeJS.LTS -e \
+                 --accept-source-agreements --accept-package-agreements"
+                    .to_string(),
             ));
         }
         if pm.nvm_windows {
@@ -120,9 +119,26 @@ pub(super) fn node_install_commands(
             ));
         }
         if pm.homebrew {
+            // **`brew link` 不可省**：`node@N` 是 keg-only 的（本机实测
+            // `brew info node@22` → "not symlinked into /opt/homebrew"，且
+            // `ls /opt/homebrew/bin/node*` 无匹配）。只跑 install 的话 brew 报成功
+            // 而 node 永远不在 PATH 上，卡片继续显示「未检测到 node」，重启也没用
+            // （keg-only 与 PATH 缓存无关）——而 node 不达标又让 CloudCLI 的安装按钮
+            // 一直禁用，用户被彻底锁死。
+            //
+            // 为什么不用无版本号的 `brew install node`：那是 current（26.x），而
+            // `better-sqlite3` 对很新的 node 常常既没有预编译包也编译不过，而它正是
+            // 安装失败的头号来源。保留 `node@N` 与上游 `.nvmrc` 一致。
+            //
+            // `--overwrite` 在这条路径上没有可覆盖对象：命令只在「完全没装 node」时
+            // 出现（`canAutoInstallNode` 只在 `missing` 态为真），此时
+            // `/opt/homebrew/bin/node` 不存在——否则 `detect_path` 就找到了。
             out.push(InstallCommand::new(
                 "cloudcli.node.installViaBrew",
-                format!("brew install node@{MIN_NODE_MAJOR}"),
+                format!(
+                    "brew install node@{MIN_NODE_MAJOR} && \
+                     brew link --overwrite --force node@{MIN_NODE_MAJOR}"
+                ),
             ));
         }
     }
@@ -229,18 +245,19 @@ fn stage_for(node_satisfied: bool) -> &'static str {
     }
 }
 
-// ── Tauri 命令 ───────────────────────────────────────────────────────────────
-
-/// 探一次环境，组装成完整的安装计划。**不执行任何命令。**
-#[tauri::command]
-pub async fn cloudcli_install_plan() -> Result<CloudCliInstallPlan, String> {
-    let (status, pm) = env::probe_env_with_managers().await?;
-    // `sw_vers` / `ver` 是进程启动，不能在 async 上下文里直接跑。
-    let os_version = tokio::task::spawn_blocking(os_version)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let node_commands = node_install_commands(cfg!(windows), &pm);
+/// 给定**已探好的**环境结果组装安装计划。纯函数，不碰任何子进程。
+///
+/// 抽成纯函数是为了让 `cloudcli_env_status` 与 `cloudcli_install_plan` 共用一次探测。
+/// 两个命令各自探一遍的话，面板每次刷新要跑两轮 `which` + `--version`；而代价最大的
+/// 恰是出问题的那条路——每个「没装」的工具都会触发一次交互登录 shell（`-l -i`），
+/// 实测四次这样的 spawn 合计 4.3s，用户每点一次刷新都要等两遍。
+pub(super) fn plan_from_env(
+    status: &env::CloudCliEnvStatus,
+    pm: &PackageManagers,
+    is_windows: bool,
+    os_version: &str,
+) -> CloudCliInstallPlan {
+    let node_commands = node_install_commands(is_windows, pm);
     let cloudcli_command = cloudcli_install_command(false);
     let update_command = cloudcli_install_command(true);
 
@@ -254,7 +271,7 @@ pub async fn cloudcli_install_plan() -> Result<CloudCliInstallPlan, String> {
 
     let ctx = DiagnosticContext {
         os: std::env::consts::OS.to_string(),
-        os_version,
+        os_version: os_version.to_string(),
         node_version: status.node.version.clone(),
         node_satisfied: status.node_satisfied,
         cloudcli_version: status.cloudcli.version.clone(),
@@ -263,26 +280,62 @@ pub async fn cloudcli_install_plan() -> Result<CloudCliInstallPlan, String> {
         stage: stage_for(status.node_satisfied).to_string(),
     };
 
-    Ok(CloudCliInstallPlan {
+    CloudCliInstallPlan {
         node_commands,
         cloudcli_command,
         update_command,
         diagnostic_prompt: diagnostic_prompt(&ctx),
         docs_url: DOCS_URL.to_string(),
-    })
+    }
+}
+
+// ── Tauri 命令 ───────────────────────────────────────────────────────────────
+
+/// 探一次环境，连带算出安装计划。**不执行任何命令。**
+///
+/// 返回 `(状态, 计划)` 而不是分两个命令，为的是一次刷新只探一遍环境
+/// （理由见 `plan_from_env`）。前端据此一次 invoke 拿齐两张卡片要的全部数据。
+#[tauri::command]
+pub async fn cloudcli_env_and_plan() -> Result<(env::CloudCliEnvStatus, CloudCliInstallPlan), String>
+{
+    let (status, pm) = env::probe_env_with_managers().await?;
+    // `sw_vers` / `ver` 是进程启动，不能在 async 上下文里直接跑。
+    let os_version = tokio::task::spawn_blocking(os_version)
+        .await
+        .map_err(|e| e.to_string())?;
+    let plan = plan_from_env(&status, &pm, cfg!(windows), &os_version);
+    Ok((status, plan))
 }
 
 /// 操作系统版本号。拿不到时返回 `unknown` 而不是报错——提示词少一项信息
 /// 远好过整个降级层不可用。
+/// 必须走 `configure_background_command`：Windows 上不加 `CREATE_NO_WINDOW` 会在
+/// 每次面板刷新时闪一个控制台窗口（仓库里另外 20 处 `Command` 调用都加了）。
 fn os_version() -> String {
     #[cfg(target_os = "macos")]
-    let probe = std::process::Command::new("sw_vers").arg("-productVersion").output();
+    let mut cmd = {
+        let mut c = std::process::Command::new("sw_vers");
+        c.arg("-productVersion");
+        c
+    };
     #[cfg(target_os = "windows")]
-    let probe = std::process::Command::new("cmd").args(["/C", "ver"]).output();
+    let mut cmd = {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "ver"]);
+        c
+    };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let probe = std::process::Command::new("uname").arg("-r").output();
+    let mut cmd = {
+        let mut c = std::process::Command::new("uname");
+        c.arg("-r");
+        c
+    };
 
-    probe
+    cmd.stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    crate::subprocess::configure_background_command(&mut cmd);
+
+    cmd.output()
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
@@ -326,7 +379,30 @@ mod tests {
         };
         let cmds = node_install_commands(false, &brew_only);
         assert_eq!(cmds.len(), 1);
-        assert!(cmds[0].command.contains("brew install node@22"));
+        assert!(cmds[0].command.contains("brew install"));
+    }
+
+    #[test]
+    fn homebrew_command_puts_node_on_path_not_just_in_the_cellar() {
+        // `node@22` 是 keg-only（本机实测 `brew info node@22`：
+        // "node@22 is keg-only, which means it was not symlinked into /opt/homebrew"，
+        // 且 `ls /opt/homebrew/bin/node*` 无匹配）。
+        //
+        // 只给 `brew install node@22` 的后果是**用户被锁死**：brew 报成功，但 node 永远
+        // 不在 PATH 上，卡片继续显示「未检测到 node」，而 `restartHint` 让用户重启也没用
+        // （keg-only 与 PATH 缓存无关）。node 不达标又让 CloudCLI 安装按钮一直禁用，
+        // 于是整个面板对「有 brew、没 nvm、没 node」的 mac 用户不可用。
+        let brew_only = PackageManagers {
+            homebrew: true,
+            ..Default::default()
+        };
+        let cmd = &node_install_commands(false, &brew_only)[0].command;
+        // 要么用非 keg-only 的无版本号 formula，要么装完显式 link。
+        let lands_on_path = !cmd.contains("node@") || cmd.contains("brew link");
+        assert!(
+            lands_on_path,
+            "keg-only 的 node@N 装完不在 PATH 上，必须 link 或改用无版本号 formula：{cmd}"
+        );
     }
 
     #[test]
@@ -438,7 +514,7 @@ mod tests {
     #[ignore = "依赖本机环境，需手动跑并人工检查输出"]
     fn live_install_plan_for_manual_review() {
         let rt = tokio::runtime::Runtime::new().unwrap();
-        let plan = rt.block_on(cloudcli_install_plan()).expect("探测永不应返回 Err");
+        let (_, plan) = rt.block_on(cloudcli_env_and_plan()).expect("探测永不应返回 Err");
         println!("--- nodeCommands ---");
         for c in &plan.node_commands {
             println!("[{}] {}", c.label, c.command);

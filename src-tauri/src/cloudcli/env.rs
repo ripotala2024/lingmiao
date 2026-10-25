@@ -105,18 +105,37 @@ pub struct CloudCliEnvStatus {
 /// `No .env file found or error reading it: ENOENT ... .env`。整段当版本串的
 /// 表现是卡片上显示一长串英文报错而不是版本号。
 ///
-/// 不用正则 crate（仓库没这个依赖），手写字符判定：取第一条形如
-/// `v?数字(.数字)+` 的行，剥掉前导 `v`。
+/// 不用正则 crate（仓库没这个依赖），手写字符判定：取第一条以 `v?数字` 开头的行，
+/// 从行首截取 `数字(.数字)+` 这一段。
+///
+/// **从行首截取而不是要求整行都是数字段**：node 在 RC / nightly 上输出
+/// `v23.0.0-rc.1`，要求整行匹配会让它解析失败 → `probeFailed` → 卡片说
+/// 「找到了 node 但读不出版本号」且不给安装出路，而那是个合法安装。
+/// prerelease 后缀直接丢掉——版本门禁只看 major。
+///
+/// **仍然锚定行首**：不这样做的话 `Listening on http://127.0.0.1:3001` 会被当成
+/// 版本 `127.0.0.1`，major 127 过门禁，界面报「node 环境就绪」而我们根本没读到版本。
 pub(super) fn parse_version_output(stdout: &str) -> Option<String> {
     stdout.lines().find_map(|line| {
-        let candidate = line.trim().strip_prefix('v').unwrap_or(line.trim());
-        if candidate.is_empty() || !candidate.contains('.') {
+        let candidate = line.trim();
+        let candidate = candidate.strip_prefix('v').unwrap_or(candidate);
+        // 行首必须是数字，否则这行不是版本输出。
+        if !candidate.starts_with(|c: char| c.is_ascii_digit()) {
             return None;
         }
-        let all_segments_numeric = candidate
-            .split('.')
-            .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()));
-        all_segments_numeric.then(|| candidate.to_string())
+        // 截到第一个既非数字也非点的字符为止，丢掉 prerelease / build 后缀。
+        let numeric: String = candidate
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
+        // 去掉截断后可能留下的尾点（`1.2.` → `1.2`）。
+        let numeric = numeric.trim_end_matches('.');
+        // 至少两段才算版本号：单个数字（`22`）更可能是别的输出里的数字。
+        let segments_ok = numeric.contains('.')
+            && numeric
+                .split('.')
+                .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()));
+        segments_ok.then(|| numeric.to_string())
     })
 }
 
@@ -144,8 +163,9 @@ pub(super) fn node_satisfies(version: &str) -> bool {
 /// **没有生产调用方是刻意的**：npm latest 由前端查（复用
 /// `fetch_latest_agent_version` 的 15 分钟缓存），Rust 侧拿不到 latest，
 /// 所以真正做判定的是前端的 `cloudcliUpdateAvailable`。这个函数是那份实现的
-/// **权威语义参照**——两侧共用同一组测试用例，任一侧改坏都会被这里的测试抓到。
-/// 删掉它等于让前端那份判定失去唯一的跨语言锚点。
+/// **权威语义参照**——两侧的测试读同一份 fixture
+/// （`src/components/app-settings/cloudcli/version-cases.json`），
+/// 任一侧改坏都会在那组用例上翻车。删掉它等于让前端那份判定失去跨语言锚点。
 #[allow(dead_code)]
 pub(super) fn needs_update(local: &str, latest: &str) -> bool {
     let seg = |v: &str, i: usize| -> Option<u32> {
@@ -191,9 +211,27 @@ async fn read_version(path: &str) -> Option<String> {
 /// 会走空 → 面板显示「还是没装」→ 用户的合理反应是再装一遍。
 /// 这里用**交互**登录 shell（`-l -i`）重查一次：交互 shell 会 source `.zshrc`，
 /// 而 nvm 的 PATH 注入就在那里。只在「探测走空」时触发，不给常态加开销。
+///
+/// **不能用 `command -v`**：nvm 的 lazy-load 配置把 `node` 定义成 shell function
+/// （本机 `~/.zshrc:113`），而 `command -v` 会把函数按名字返回——实测
+/// `zsh -l -i -c 'command -v node'` 输出裸 `node`。那样这个兜底对它的目标场景
+/// （刚用 nvm 装完 node）恰好失效。`which -p` 跳过函数与别名、只查 PATH。
+fn fallback_probe_script(binary: &str) -> String {
+    format!("which -p {binary}")
+}
+
+/// 兜底输出是否是一个可用路径。
+///
+/// 挡掉非路径输出：别的 shell / 别的配置可能回 `node: aliased to ...` 这类描述，
+/// 而把它当路径去 spawn 会得到一个没有线索的失败。
+fn accept_fallback_path(stdout: &str) -> Option<String> {
+    let path = stdout.trim();
+    (!path.is_empty() && PathBuf::from(path).is_absolute()).then(|| path.to_string())
+}
+
 async fn shell_fallback_path(binary: &str) -> Option<String> {
     let shell = crate::platform::default_shell_command().program;
-    let script = format!("command -v {binary}");
+    let script = fallback_probe_script(binary);
     let mut cmd = tokio::process::Command::new(shell);
     cmd.args(["-l", "-i", "-c", &script])
         .stdin(std::process::Stdio::null())
@@ -204,8 +242,7 @@ async fn shell_fallback_path(binary: &str) -> Option<String> {
         .await
         .ok()?
         .ok()?;
-    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (!path.is_empty() && PathBuf::from(&path).is_absolute()).then_some(path)
+    accept_fallback_path(&String::from_utf8_lossy(&out.stdout))
 }
 
 /// 探一个工具：先 `detect_path`，走空再回退交互 shell，拿到路径再读版本。
@@ -256,20 +293,15 @@ fn detect_package_managers() -> PackageManagers {
     }
 }
 
-/// 一次探齐卡片一与卡片二所需的全部状态。
+/// 一次探齐卡片一与卡片二所需的全部状态，连结构化的 `PackageManagers` 一起返回。
+///
+/// `install.rs` 需要结构化版本（按平台挑命令），前端只需要名字列表。一起返回是为了
+/// 整个面板一次刷新只探一遍——`detect_path("brew")` 是个 `which` 子进程，探两遍纯属
+/// 浪费，而「工具没装」时每次 miss 还要多付一次交互登录 shell。
 ///
 /// **永不因单项失败而 `Err`**（Global Constraints）：每个子项各自降级成
 /// `missing` 或 `probe_failed`。前端继续用 `Promise.allSettled` 编排，
 /// 「没装」「版本不够」「探测失败」在界面上是三种不同呈现。
-pub(super) async fn probe_env() -> Result<CloudCliEnvStatus, String> {
-    probe_env_with_managers().await.map(|(status, _)| status)
-}
-
-/// 同上，但连结构化的 `PackageManagers` 一起返回。
-///
-/// `install.rs` 需要结构化版本（按平台挑命令），前端只需要名字列表。
-/// 合成一次探测而不是分两个命令各探一遍——`detect_path("brew")` 是个
-/// `which` 子进程，探两遍纯属浪费。
 pub(super) async fn probe_env_with_managers() -> Result<(CloudCliEnvStatus, PackageManagers), String>
 {
     let node = probe_tool("node").await;
@@ -292,45 +324,58 @@ pub(super) async fn probe_env_with_managers() -> Result<(CloudCliEnvStatus, Pack
     ))
 }
 
-// ── Tauri 命令 ───────────────────────────────────────────────────────────────
-
-/// 环境探测。**探测不到不是错误**：返回三态的 `ToolProbe`，面板据此分别呈现。
-#[tauri::command]
-pub async fn cloudcli_env_status() -> Result<CloudCliEnvStatus, String> {
-    probe_env().await
-}
+// 环境探测没有独立命令：前端一次 `cloudcli_env_and_plan`（`install.rs`）同时拿到
+// 状态与安装计划，这样一次刷新只探一遍环境。分成两个命令会让每次刷新跑两轮
+// `which` + `--version`，而代价最大的恰是「工具没装」那条路（每次 miss 触发一次
+// 交互登录 shell，实测四次合计 4.3s）。
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// 与前端 `cloudcliUpdateAvailable` **共用**的版本比较用例。
+    ///
+    /// 共用而不是各抄一份是重点：抄一份的话改坏其中一侧，那侧的测试照样全绿，
+    /// 两份实现静默分叉，而本机那个「四段 vs 三段」的状态会先在界面上翻车。
+    /// fixture 走 `include_str!`，所以文件被删或改坏会在编译期 / 测试期暴露。
     #[test]
-    fn four_segment_local_version_is_not_newer_than_three_segment_latest() {
-        // 本机真实状态：cloudcli --version 给 1.37.5.4，npm latest 是 1.37.5。
-        // 上游自己的 isNewerVersion（claudecodeui/server/modules/cli/cli.service.ts:70）
-        // 只比前三段，所以这是「不需要更新」。
-        // 判错的后果是用户第一次打开面板就看到一个假的更新提示。
-        assert!(!needs_update("1.37.5.4", "1.37.5"));
-        // 反向也不该更新（本机版本更"长"不代表更旧）
-        assert!(!needs_update("1.37.5", "1.37.5"));
-    }
+    fn needs_update_matches_the_shared_cases_with_the_frontend() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            local: String,
+            latest: String,
+            expected: bool,
+            why: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct Fixture {
+            cases: Vec<Case>,
+        }
 
-    #[test]
-    fn needs_update_compares_first_three_segments_only() {
-        assert!(needs_update("1.37.5.4", "1.37.6"));
-        assert!(needs_update("1.37.5", "1.38.0"));
-        assert!(needs_update("1.37.5", "2.0.0"));
-        assert!(!needs_update("1.38.0", "1.37.9"));
-        // 第四段的差异一律不构成更新需求
-        assert!(!needs_update("1.37.5.1", "1.37.5.9"));
-    }
+        const RAW: &str = include_str!("../../../src/components/app-settings/cloudcli/version-cases.json");
+        let fixture: Fixture = serde_json::from_str(RAW).expect("fixture 必须是合法 JSON");
+        assert!(fixture.cases.len() >= 10, "用例太少说明 fixture 被削过");
 
-    #[test]
-    fn malformed_versions_never_claim_an_update() {
-        // 解析不出来时谎称有更新，会让用户去跑一次 10 分钟的安装换来什么都没变
-        assert!(!needs_update("", "1.37.5"));
-        assert!(!needs_update("1.37.5", ""));
-        assert!(!needs_update("unknown", "1.37.5"));
+        for c in &fixture.cases {
+            assert_eq!(
+                needs_update(&c.local, &c.latest),
+                c.expected,
+                "{} vs {} 应为 {}（{}）",
+                c.local,
+                c.latest,
+                c.expected,
+                c.why
+            );
+        }
+
+        // fixture 必须盖住本机真实状态，否则共用它没有意义。
+        assert!(
+            fixture
+                .cases
+                .iter()
+                .any(|c| c.local == "1.37.5.4" && c.latest == "1.37.5" && !c.expected),
+            "fixture 必须含本机真实状态 1.37.5.4 vs 1.37.5 → 不需要更新"
+        );
     }
 
     #[test]
@@ -341,6 +386,36 @@ mod tests {
         let mixed = "No .env file found or error reading it: ENOENT: no such file \
                      or directory, open '/Users/x/.nvm/.../.env'\n1.37.5.4\n";
         assert_eq!(parse_version_output(mixed).as_deref(), Some("1.37.5.4"));
+    }
+
+    #[test]
+    fn version_parsing_accepts_prerelease_node() {
+        // 要求整行都是数字段的话，`node --version` 在 RC / nightly 上的输出
+        // （`v23.0.0-rc.1`）会解析失败 → `probeFailed` → 卡片说「找到了 node，
+        // 但读不出版本号」且不给任何安装出路。而那是个合法安装。
+        assert_eq!(
+            parse_version_output("v23.0.0-rc.1\n").as_deref(),
+            Some("23.0.0"),
+            "取前导的数字段，后缀丢掉——版本门禁只看 major"
+        );
+        assert_eq!(
+            parse_version_output("v22.12.0-nightly20240101abc\n").as_deref(),
+            Some("22.12.0"),
+        );
+        assert!(node_satisfies("23.0.0"), "prerelease 的 major 照样该过门禁");
+    }
+
+    #[test]
+    fn version_parsing_does_not_mistake_an_ip_for_a_version() {
+        // 放宽成「取行内前导数字段」之后要确认噪音行仍被挡住。
+        // `127.0.0.1` 被当成版本的后果是 major=127 → 「node 环境就绪」，
+        // 而实际上我们根本没读到版本。
+        assert!(
+            parse_version_output("Listening on http://127.0.0.1:3001\n").is_none(),
+            "行首不是版本号就不该从行中间捞一个出来"
+        );
+        assert!(parse_version_output("command not found\n").is_none());
+        assert!(parse_version_output("  \n\n").is_none());
     }
 
     #[test]
@@ -374,7 +449,9 @@ mod tests {
     #[ignore = "依赖本机环境，需手动跑"]
     fn live_probe_matches_this_machine() {
         let rt = tokio::runtime::Runtime::new().unwrap();
-        let env = rt.block_on(probe_env()).expect("探测永不应返回 Err");
+        let (env, _) = rt
+            .block_on(probe_env_with_managers())
+            .expect("探测永不应返回 Err");
         println!("{env:#?}");
 
         let node_version = env.node.version.as_deref().expect("本机装了 node");
@@ -408,6 +485,75 @@ mod tests {
         assert!(
             env.package_managers.contains(&"nvm".to_string()),
             "本机有 ~/.nvm/nvm.sh（nvm 是 shell function，探测走文件存在而非 which）"
+        );
+    }
+
+    #[test]
+    fn env_status_and_install_plan_share_one_probe() {
+        // 两个命令各自探一遍的话，面板每次刷新就跑两轮
+        // `which node` / `which cloudcli` / `which brew` / `node --version` /
+        // `cloudcli --version`——而且这正好抵消了 `probe_env_with_managers`
+        // 合并探测的目的。
+        //
+        // 代价最大的恰是出问题的那条路：每个「没装」的工具都会触发一次交互登录
+        // shell（`-l -i`），实测四次这样的 spawn 合计 4.3s，而「完全没装 node」的
+        // 用户每点一次刷新都要等两遍。
+        //
+        // 判据：`cloudcli_install_plan` 必须能接收已探好的结果，而不是自己再探。
+        let probed = CloudCliEnvStatus {
+            node: ToolProbe::found("/n/v22/bin/node", "22.12.0"),
+            cloudcli: ToolProbe::missing(),
+            node_satisfied: true,
+            min_node_major: MIN_NODE_MAJOR,
+            package_managers: vec!["nvm".into()],
+        };
+        let pm = PackageManagers {
+            nvm: true,
+            ..Default::default()
+        };
+        // 纯函数版本：给定探测结果直接出计划，不碰任何子进程。
+        let plan = super::super::install::plan_from_env(&probed, &pm, false, "15.1");
+        assert_eq!(plan.node_commands.len(), 1, "有 nvm 就该给出 node 命令");
+        assert!(plan.diagnostic_prompt.contains("22.12.0"), "提示词要带上已探到的版本");
+        assert!(
+            plan.diagnostic_prompt.contains("cloudcli-install"),
+            "node 达标时卡点是 cloudcli 安装"
+        );
+    }
+
+    #[test]
+    fn fallback_probe_script_skips_shell_functions() {
+        // `command -v node` 在 nvm 的 lazy-load 配置下返回的是**函数名** `node`，不是路径
+        // （本机 `~/.zshrc:113` 就是 `node() { ... \. "$NVM_DIR/nvm.sh"; node "$@"; }`，
+        // 实测 `zsh -l -i -c 'command -v node'` → `node`）。
+        //
+        // 这个兜底存在的唯一理由就是「刚装完 node、OnceLock 里的 PATH 是旧的」
+        // （Review Focus 3），而 nvm 恰是最常见的那种装法——用 `command -v` 等于这个
+        // 兜底对它的目标场景失效，表现为用户装完 node 仍看到「未检测到 node」。
+        //
+        // `which -p` 跳过函数与别名、只查 PATH（zsh/bash 都支持）。
+        let script = fallback_probe_script("node");
+        assert!(
+            !script.contains("command -v"),
+            "command -v 会把 shell function 当成结果返回：{script}"
+        );
+        assert!(script.contains("which -p"), "需要跳过函数的查法：{script}");
+        assert!(script.contains("node"));
+    }
+
+    #[test]
+    fn fallback_probe_rejects_non_path_output() {
+        // 即便换了查法，也仍要挡住非路径输出——别的 shell / 别的配置可能回别的东西。
+        assert_eq!(accept_fallback_path("node"), None, "裸名字不是路径");
+        assert_eq!(accept_fallback_path(""), None);
+        assert_eq!(
+            accept_fallback_path("node: aliased to /x/node"),
+            None,
+            "which 的别名描述不是路径"
+        );
+        assert_eq!(
+            accept_fallback_path("  /Users/x/.nvm/versions/node/v22.12.0/bin/node \n"),
+            Some("/Users/x/.nvm/versions/node/v22.12.0/bin/node".to_string()),
         );
     }
 

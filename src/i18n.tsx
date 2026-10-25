@@ -197,6 +197,8 @@ export const translations: Record<AppLanguage, Record<string, string>> = {
       "Running in the embedded terminal. Watch the progress there — LingMiao cannot tell when it finishes, so refresh once it is done.",
     "cloudcli.install.needsProjectHint":
       "Install commands go to the embedded terminal of the project you have open. Open a project first — from the project picker there is no terminal to receive them.",
+    "cloudcli.install.planFailed":
+      "Could not work out the install command for this machine. Hit Refresh; if it keeps failing, install from the official docs below.",
     "appSettings.language": "Language",
     "appSettings.appLanguage": "App Language",
     "appSettings.languageHint": "Controls the language used by the Lingmiao interface.",
@@ -1091,6 +1093,8 @@ export const translations: Record<AppLanguage, Record<string, string>> = {
       "正在内嵌终端里跑。进度去那边看——灵妙拿不到完成信号，装完请点一次刷新。",
     "cloudcli.install.needsProjectHint":
       "安装命令会送到你当前打开的那个项目的内嵌终端。请先打开一个项目——在项目选择页没有终端接收它。",
+    "cloudcli.install.planFailed":
+      "没能算出这台机器上该用的安装命令。点一次刷新；一直失败就照下面的官方文档手动装。",
     "appSettings.language": "语言",
     "appSettings.appLanguage": "应用语言",
     "appSettings.languageHint": "控制灵妙界面的显示语言。",

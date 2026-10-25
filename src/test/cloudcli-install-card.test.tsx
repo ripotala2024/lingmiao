@@ -9,6 +9,8 @@ import {
   type ToolProbe,
 } from "../components/app-settings/cloudcli/types";
 import { translations } from "../i18n";
+// 与 Rust 的 `cloudcli::env::needs_update` 共用的版本比较用例。
+import versionCases from "../components/app-settings/cloudcli/version-cases.json";
 
 vi.mock("../i18n", async () => {
   const actual = await vi.importActual<typeof import("../i18n")>("../i18n");
@@ -85,29 +87,27 @@ function renderInstallCard(over: {
 }
 
 describe("CloudCLI 更新判定（必须与 Rust needs_update 同语义）", () => {
-  it("四段本机版本 vs 三段 npm latest → 不需要更新", () => {
-    // 本机真实状态：1.37.5.4 vs npm 的 1.37.5。
-    // 朴素字符串比较会判成「本机更新」，parseFloat 会得到 1.37。
-    // 上游 isNewerVersion 只比前三段，这是正确行为而不是 bug。
-    expect(cloudcliUpdateAvailable("1.37.5.4", "1.37.5")).toBe(false);
-    expect(cloudcliUpdateAvailable("1.37.5", "1.37.5")).toBe(false);
-  });
+  // 用例来自与 Rust 共用的 fixture。**共用而不是各抄一份**是重点：抄一份的话
+  // 改坏其中一侧，那侧的测试照样全绿，两份实现静默分叉。
+  it.each(versionCases.cases)(
+    "$local vs $latest → $expected（$why）",
+    ({ local, latest, expected }) => {
+      expect(cloudcliUpdateAvailable(local, latest)).toBe(expected);
+    },
+  );
 
-  it("前三段真的落后才算需要更新", () => {
-    expect(cloudcliUpdateAvailable("1.37.5.4", "1.37.6")).toBe(true);
-    expect(cloudcliUpdateAvailable("1.37.5", "1.38.0")).toBe(true);
-    expect(cloudcliUpdateAvailable("1.37.5", "2.0.0")).toBe(true);
-    expect(cloudcliUpdateAvailable("1.38.0", "1.37.9")).toBe(false);
-    expect(cloudcliUpdateAvailable("1.37.5.1", "1.37.5.9")).toBe(false);
-  });
-
-  it("版本缺失或非法时不谎称有更新", () => {
-    // 谎称有更新 = 让用户跑一次 10 分钟的安装换来什么都没变
-    expect(cloudcliUpdateAvailable("", "1.37.5")).toBe(false);
-    expect(cloudcliUpdateAvailable("1.37.5", "")).toBe(false);
+  it("null 也不谎称有更新（TS 侧特有：Rust 用 &str 表达不了 null）", () => {
     expect(cloudcliUpdateAvailable("1.37.5", null)).toBe(false);
     expect(cloudcliUpdateAvailable(null, "1.37.5")).toBe(false);
-    expect(cloudcliUpdateAvailable("unknown", "1.37.5")).toBe(false);
+    expect(cloudcliUpdateAvailable(null, null)).toBe(false);
+  });
+
+  it("fixture 本身要盖住本机那个状态，否则共用它没有意义", () => {
+    const real = versionCases.cases.find(
+      (c) => c.local === "1.37.5.4" && c.latest === "1.37.5",
+    );
+    expect(real, "fixture 必须含本机真实状态 1.37.5.4 vs 1.37.5").toBeTruthy();
+    expect(real!.expected).toBe(false);
   });
 });
 
