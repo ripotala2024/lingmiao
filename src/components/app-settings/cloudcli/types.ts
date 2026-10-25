@@ -100,6 +100,48 @@ export function canAutoInstallNode(
   return nodeCardState(env) === "missing" && plan.nodeCommands.length > 0;
 }
 
+export type InstallCardState = "missing" | "installed" | "probeFailed";
+
+/** 卡片二的三态，与 `nodeCardState` 同一套判据（只是没有「版本不够」这一档）。 */
+export function installCardState(env: CloudCliEnvStatus): InstallCardState {
+  if (env.cloudcli.probeFailed) return "probeFailed";
+  return env.cloudcli.path ? "installed" : "missing";
+}
+
+/**
+ * 本机 CloudCLI 是否落后于 npm latest。
+ *
+ * **只比前三段**，与 Rust 的 `cloudcli::env::needs_update` 同语义，后者照的是上游
+ * `isNewerVersion`（`claudecodeui/server/modules/cli/cli.service.ts:70`，循环条件
+ * 就是 `partIndex < 3`）。两侧共用同一组测试用例。
+ *
+ * 为什么判定在前端：npm latest 由前端查（走 `fetch_latest_agent_version` 的 15 分钟
+ * 缓存），Rust 侧拿不到 latest。
+ *
+ * 本机版本是四段（`1.37.5.4`），npm 上是三段（`1.37.5`）。朴素字符串比较会把本机判成
+ * 「比 latest 新」，`parseFloat` 会得到 `1.37`。任一侧缺失或非法 → `false`：谎称有更新
+ * 等于让用户跑一次 10 分钟的安装换来什么都没变。
+ */
+export function cloudcliUpdateAvailable(
+  local: string | null,
+  latest: string | null,
+): boolean {
+  const seg = (v: string | null, i: number): number | null => {
+    const raw = v?.trim().split(".")[i];
+    if (raw === undefined || raw === "" || !/^\d+$/.test(raw)) return null;
+    return Number(raw);
+  };
+  // 首段必须两边都解析成功，否则版本未知。
+  if (seg(local, 0) === null || seg(latest, 0) === null) return false;
+  for (let i = 0; i < 3; i += 1) {
+    // 缺段补 0：`1.37` 与 `1.37.0` 应判为相等。
+    const l = seg(local, i) ?? 0;
+    const r = seg(latest, i) ?? 0;
+    if (r !== l) return r > l;
+  }
+  return false;
+}
+
 /**
  * 能否停止服务。
  *
