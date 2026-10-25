@@ -43,6 +43,7 @@ import { useToast } from "./components/Toast";
 import { isHideWindowShortcut, isToggleKanbanShortcut } from "./shortcuts";
 import { APP_PLATFORM } from "./platform";
 import { ProjectAppearanceProvider } from "./hooks/useProjectAppearance";
+import { useHandoffReconciliation } from "./hooks/useHandoffReconciliation";
 import { normalizeProjectAvatar } from "./projectAvatar";
 import { useTerminalManager } from "./hooks/useTerminalManager";
 import { useWorktreeDiffStats } from "./hooks/useWorktreeDiffStats";
@@ -1017,6 +1018,21 @@ function App() {
       showToast(t("handoff.markFailed", { error: String(e) }), "warning");
     }
   }
+
+  // 窗口重获焦点时与 CloudCLI 对一次账：对方若已标记持有而我这边还当成自己的，
+  // 立即放手（不询问），消除双写窗口；对方若交回了则落到 interrupted 等用户 resume。
+  useHandoffReconciliation({
+    tasks,
+    onHandOff: async (taskId) => {
+      try {
+        await releaseTaskLocally(taskId);
+      } catch (e: unknown) {
+        showToast(t("handoff.failed", { error: String(e) }), "error");
+      }
+    },
+    onInterrupt: (taskId) => updateTaskStatus(taskId, "interrupted"),
+    onAutoReleased: () => showToast(t("handoff.autoReleased"), "warning"),
+  });
 
   /** 把驱动权接回本地：先问对方能不能交回，再 resume。 */
   async function handleHandBackTask(taskId: string) {
