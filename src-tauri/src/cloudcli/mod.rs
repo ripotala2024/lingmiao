@@ -8,6 +8,8 @@
 mod auth;
 /// 同理：环境探测命令须以 `cloudcli::env::*` 完整路径注册。
 pub mod env;
+/// 同理：安装决策命令须以 `cloudcli::install::*` 完整路径注册。
+pub mod install;
 /// `#[tauri::command]` 会连带生成 `__cmd__*` 宏，而 `pub use` 带不走宏——
 /// 服务相关命令必须以 `cloudcli::service::*` 的完整路径注册到 `invoke_handler!`。
 pub mod service;

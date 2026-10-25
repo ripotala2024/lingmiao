@@ -262,24 +262,34 @@ fn detect_package_managers() -> PackageManagers {
 /// `missing` 或 `probe_failed`。前端继续用 `Promise.allSettled` 编排，
 /// 「没装」「版本不够」「探测失败」在界面上是三种不同呈现。
 pub(super) async fn probe_env() -> Result<CloudCliEnvStatus, String> {
+    probe_env_with_managers().await.map(|(status, _)| status)
+}
+
+/// 同上，但连结构化的 `PackageManagers` 一起返回。
+///
+/// `install.rs` 需要结构化版本（按平台挑命令），前端只需要名字列表。
+/// 合成一次探测而不是分两个命令各探一遍——`detect_path("brew")` 是个
+/// `which` 子进程，探两遍纯属浪费。
+pub(super) async fn probe_env_with_managers() -> Result<(CloudCliEnvStatus, PackageManagers), String>
+{
     let node = probe_tool("node").await;
     let cloudcli = probe_tool("cloudcli").await;
     let package_managers = tokio::task::spawn_blocking(detect_package_managers)
         .await
         .map_err(|e| e.to_string())?;
 
-    let node_satisfied = node
-        .version
-        .as_deref()
-        .is_some_and(node_satisfies);
+    let node_satisfied = node.version.as_deref().is_some_and(node_satisfies);
 
-    Ok(CloudCliEnvStatus {
-        node,
-        cloudcli,
-        node_satisfied,
-        min_node_major: MIN_NODE_MAJOR,
-        package_managers: package_managers.names(),
-    })
+    Ok((
+        CloudCliEnvStatus {
+            node,
+            cloudcli,
+            node_satisfied,
+            min_node_major: MIN_NODE_MAJOR,
+            package_managers: package_managers.names(),
+        },
+        package_managers,
+    ))
 }
 
 // ── Tauri 命令 ───────────────────────────────────────────────────────────────
