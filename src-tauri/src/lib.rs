@@ -13,6 +13,7 @@ pub mod common_config;
 mod lingmiao;
 mod lingmiao_apply;
 mod lingmiao_usage;
+mod cloudcli;
 mod config;
 mod dev_tools;
 mod event_watcher;
@@ -421,6 +422,11 @@ pub fn run() {
             happy::happy_stop_session,
             happy::happy_auth_status,
             happy::happy_auth_logout,
+            cloudcli::cloudcli_config_status,
+            cloudcli::cloudcli_save_config,
+            cloudcli::cloudcli_handoff_eligibility,
+            cloudcli::cloudcli_hand_off_session,
+            cloudcli::cloudcli_hand_back_session,
             analytics::read_session_metrics,
             session::read_session_messages,
             session::repair_session_path,
