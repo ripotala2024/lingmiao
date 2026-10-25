@@ -73,6 +73,9 @@ export function ProjectPage({
   onDiscardWorktree,
   onReconnectTask,
   onMarkTaskDone,
+  onHandOffTask,
+  onHandBackTask,
+  cloudCliBaseUrl,
   onInput,
   onResize,
   onRegisterTerminal,
@@ -150,6 +153,9 @@ export function ProjectPage({
   onDiscardWorktree: (id: string) => Promise<void>;
   onReconnectTask: (id: string) => void;
   onMarkTaskDone: (id: string) => void;
+  onHandOffTask: (id: string) => void;
+  onHandBackTask: (id: string) => void;
+  cloudCliBaseUrl?: string;
   onInput: (taskId: string, data: string) => void;
   onResize: (taskId: string, cols: number, rows: number) => void;
   onRegisterTerminal: (
@@ -651,6 +657,9 @@ export function ProjectPage({
                   }
                   onReconnect={() => onReconnectTask(task.id)}
                   onMarkDone={() => onMarkTaskDone(task.id)}
+                  onHandOff={() => onHandOffTask(task.id)}
+                  onHandBack={() => onHandBackTask(task.id)}
+                  cloudCliBaseUrl={cloudCliBaseUrl}
                   onInput={(data) => onInput(task.id, data)}
                   onResize={(cols, rows) => onResize(task.id, cols, rows)}
                   onRegisterTerminal={(fn) => onRegisterTerminal(task.id, fn)}
