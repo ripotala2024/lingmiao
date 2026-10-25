@@ -783,6 +783,7 @@ export function ProjectPage({
         onOpenSearch={() => setShowFileSearch(true)}
         onOpenSettings={() => setShowSettings(true)}
         showSkillStore={!hubMode}
+        visible={visible}
       />
 
       {showFileSearch && (

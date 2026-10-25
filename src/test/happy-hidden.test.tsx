@@ -6,6 +6,11 @@ import { RightToolbar } from "../components/RightToolbar";
 import { HAPPY_ENABLED } from "../featureFlags";
 
 vi.mock("../i18n", () => ({ useI18n: () => ({ t: (k: string) => k }) }));
+// 右栏现在挂着 CloudCLI 入口，它会自行探测服务/认证状态（CloudCliLaunchButton）。
+// 这里只关心 happy 按钮的显隐，所以给探测一个最小的降级返回。
+vi.mock("@tauri-apps/api/core", () => ({ invoke: () => Promise.reject(new Error("no backend")) }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
+vi.mock("../components/Toast", () => ({ useToast: () => ({ showToast: vi.fn() }) }));
 
 // 断言一律与 HAPPY_ENABLED 联动，不把「当前是关闭态」本身锁进测试——
 // 否则恢复开关的那个 PR 会在 CI 里红，而「改一个常量即恢复」是本功能的核心承诺。
@@ -45,6 +50,7 @@ describe("happy 下线开关", () => {
         onToggleTerminal={() => {}}
         onOpenSearch={() => {}}
         onOpenSettings={() => {}}
+        visible
       />,
     );
     expect(screen.queryByTitle("toolbar.happySessions") !== null).toBe(HAPPY_ENABLED);

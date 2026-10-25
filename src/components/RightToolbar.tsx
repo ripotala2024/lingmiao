@@ -3,7 +3,8 @@ import { IconButton } from "./IconButton";
 import { Blocks, Folder, Search, GitBranch, History, Settings, Terminal, Brain, Smartphone, Play } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { RightPanel, MainTool } from "../hooks/useProjectPanels";
-import { HAPPY_ENABLED } from "../featureFlags";
+import { CLOUDCLI_ENABLED, HAPPY_ENABLED } from "../featureFlags";
+import { CloudCliLaunchButton } from "./cloudcli-entry/CloudCliLaunchButton";
 import s from "../styles";
 
 export function RightToolbar({
@@ -16,6 +17,7 @@ export function RightToolbar({
   onOpenSearch,
   onOpenSettings,
   showSkillStore = true,
+  visible,
 }: {
   activePanel: RightPanel;
   activeTool: MainTool;
@@ -27,6 +29,11 @@ export function RightToolbar({
   onOpenSettings: () => void;
   /** 技能库项目自身不需要「安装到本项目」入口，隐藏该按钮 */
   showSkillStore?: boolean;
+  /**
+   * 宿主 `ProjectPage` 是否可见。多项目同时挂载时 `ProjectPage` 并不卸载（App.tsx
+   * 用 CSS 切显隐），不透传这个值会让每个隐藏项目的 CloudCLI 入口各自探测一轮。
+   */
+  visible: boolean;
 }) {
   const { t } = useI18n();
   const buttons: Array<{
@@ -93,7 +100,16 @@ export function RightToolbar({
         onClick={onToggleTerminal}
       />
 
-      <div style={s.rightToolbarDivider} />
+      <div style={s.rightToolbarDivider} data-toolbar-divider />
+
+      {/* CloudCLI 入口单独成组：点击是开独立窗口、不切换右栏内容（Spec A §5.2），
+          混进上面的面板开关组会让用户预期点了会换右栏。 */}
+      {CLOUDCLI_ENABLED && (
+        <>
+          <CloudCliLaunchButton visible={visible} />
+          <div style={s.rightToolbarDivider} data-toolbar-divider />
+        </>
+      )}
 
       <IconButton icon={<Search size={17} />} title={t("toolbar.search")} onClick={onOpenSearch} />
 
