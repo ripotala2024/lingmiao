@@ -673,8 +673,12 @@ export const translations: Record<AppLanguage, Record<string, string>> = {
     "handoff.handBackUnavailable": "CloudCLI cannot release this session right now.",
     "handoff.autoReleased":
       "CloudCLI took over this session, so the local process was stopped.",
+    "handoff.autoReleasedNoProcess":
+      "CloudCLI now drives this session. Nothing was running locally.",
     "handoff.markFailed": "Handed off locally, but CloudCLI did not record it: {error}",
     "handoff.failed": "Handing off failed: {error}",
+    "handoff.notConfigured":
+      "CloudCLI credentials are not set up, so nothing was changed. Create ~/.lingmiao/cloudcli.json with your username and password, then chmod 600 it.",
     "running.exportSaveDialogTitle": "Save session as Markdown",
     "running.exportSuccess": "Session exported to {path}",
     "running.exportFailed": "Export failed: {error}",
@@ -1427,8 +1431,11 @@ export const translations: Record<AppLanguage, Record<string, string>> = {
     "handoff.runInProgress": "CloudCLI 正在执行，稍后可接回。",
     "handoff.handBackUnavailable": "CloudCLI 当前无法交回这条会话。",
     "handoff.autoReleased": "CloudCLI 已接管该会话，本地进程已停止。",
+    "handoff.autoReleasedNoProcess": "CloudCLI 已接管该会话，本地没有进程在跑。",
     "handoff.markFailed": "本地已放手，但 CloudCLI 没记上归属：{error}",
     "handoff.failed": "转交失败：{error}",
+    "handoff.notConfigured":
+      "尚未配置 CloudCLI 凭据，本次未做任何改动。请创建 ~/.lingmiao/cloudcli.json （填 username / password）并 chmod 600。",
     "running.exportSaveDialogTitle": "保存会话为 Markdown",
     "running.exportSuccess": "会话已导出到 {path}",
     "running.exportFailed": "导出失败：{error}",

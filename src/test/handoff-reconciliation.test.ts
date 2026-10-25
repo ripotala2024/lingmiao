@@ -57,6 +57,51 @@ describe("对账谓词", () => {
   });
 });
 
+// 终审 Issue 5：interrupted 是长期沉积状态（历史任务会一直是 interrupted），
+// 不设时间窗的话候选集随使用时间线性增长。对账是串行 + 10s 超时，服务挂起时
+// 单轮最坏耗时 = 候选数 × 10s，期间 inFlightRef 一直为真，后续 focus 全被吞掉。
+describe("对账候选集的时间窗", () => {
+  const NOW = 1792900000000;
+  const DAY = 86400_000;
+
+  it("活跃态不受时间窗限制——正在跑的任务无论多久都要对账", () => {
+    const old = task({ status: "running", updatedAt: NOW - 90 * DAY });
+    expect(shouldReconcileTask(old, NOW)).toBe(true);
+  });
+
+  it("handed_off 不受时间窗限制——归属信息必须一直跟踪", () => {
+    const old = task({ status: "handed_off", updatedAt: NOW - 90 * DAY });
+    expect(shouldReconcileTask(old, NOW)).toBe(true);
+  });
+
+  it("近期的 interrupted 进候选", () => {
+    expect(shouldReconcileTask(task({ status: "interrupted", updatedAt: NOW - 2 * DAY }), NOW)).toBe(
+      true,
+    );
+  });
+
+  it("陈旧的 interrupted 不进候选（不为历史任务付 HTTP 代价）", () => {
+    expect(
+      shouldReconcileTask(task({ status: "interrupted", updatedAt: NOW - 30 * DAY }), NOW),
+    ).toBe(false);
+  });
+
+  it("interrupted 缺 updatedAt 时回落 createdAt", () => {
+    expect(
+      shouldReconcileTask(
+        task({ status: "interrupted", updatedAt: undefined, createdAt: NOW - 30 * DAY }),
+        NOW,
+      ),
+    ).toBe(false);
+    expect(
+      shouldReconcileTask(
+        task({ status: "interrupted", updatedAt: undefined, createdAt: NOW - DAY }),
+        NOW,
+      ),
+    ).toBe(true);
+  });
+});
+
 describe("对账候选集", () => {
   it("跳过没有 claudeSessionId 的任务（会话未发现，拿 undefined 拼不出 URL）", () => {
     expect(shouldReconcileTask(task({ claudeSessionId: undefined }))).toBe(false);
@@ -73,9 +118,10 @@ describe("对账候选集", () => {
     }
   });
 
-  it("handed_off 与 interrupted 进候选（要能发现对方交回 / 被抢）", () => {
+  it("handed_off 与近期 interrupted 进候选（要能发现对方交回 / 被抢）", () => {
     expect(shouldReconcileTask(task({ status: "handed_off" }))).toBe(true);
-    expect(shouldReconcileTask(task({ status: "interrupted" }))).toBe(true);
+    // interrupted 受 7 天时间窗限制，所以这里显式给一个「刚刚」的时间戳
+    expect(shouldReconcileTask(task({ status: "interrupted", updatedAt: Date.now() }))).toBe(true);
   });
 
   it("终态任务不进候选", () => {

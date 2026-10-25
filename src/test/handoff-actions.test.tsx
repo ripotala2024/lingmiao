@@ -4,6 +4,8 @@ import { translations } from "../i18n";
 import {
   buildHandoffConfirmPoints,
   buildCloudCliSessionUrl,
+  canStartHandOff,
+  deriveHandBackBlockedReason,
   handOffSequence,
   resolveHandBackOutcome,
 } from "../components/running-view/handoffActions";
@@ -47,11 +49,85 @@ describe("切走的二次确认", () => {
   });
 });
 
+// 终审 Issue 3：没有配置 UI（归 Spec A），所以默认安装下凭据必然缺失。
+// 此时若照常走切走流程，结果是「本地进程被杀 + 状态置 handed_off + CloudCLI 从未被标记」——
+// 用户的工作停在半空，而且不可逆（进程没了退不回去）。必须在杀进程**之前**挡住。
+describe("未配置凭据时的前置检查", () => {
+  it("未配置 → 拒绝，且明确不要杀进程", () => {
+    expect(canStartHandOff({ configured: false })).toEqual({
+      ok: false,
+      messageKey: "handoff.notConfigured",
+    });
+  });
+
+  it("已配置 → 放行", () => {
+    expect(canStartHandOff({ configured: true })).toEqual({ ok: true });
+  });
+
+  it("查不到配置状态（命令失败）→ 也拒绝，不赌", () => {
+    // 宁可让用户点不动，也不能杀了进程才发现转交不出去。
+    expect(canStartHandOff(null)).toEqual({
+      ok: false,
+      messageKey: "handoff.notConfigured",
+    });
+  });
+
+  it("提示文案要告诉用户去哪配，而不只是说「失败」", () => {
+    expect(translations.zh["handoff.notConfigured"]).toMatch(/cloudcli\.json/);
+    expect(translations.en["handoff.notConfigured"]).toMatch(/cloudcli\.json/);
+  });
+});
+
 describe("切走的执行顺序", () => {
   // 进程还活着时标记归属会开双写窗口——两个活写者指向同一条转录，
   // CloudCLI 的 dropSupersededPromptBranches 会静默丢一支。
   it("先终止本地进程，再标记归属", () => {
     expect(handOffSequence()).toEqual(["hand_off_task", "mark_handed_off", "cloudcli_handoff"]);
+  });
+});
+
+// 终审 Issue 4：handBackBlockedReason 这个 prop 原本没有生产路径传值（恒 null），
+// 于是禁用态是死的，而直接给组件传 prop 的测试照样通过——虚假信心。
+// 现在由对账顺带把 reason 填进一张表，这里测那张表的推导。
+describe("接回受阻原因的推导", () => {
+  it("对方正在跑一轮 → 记下受阻原因", () => {
+    expect(
+      deriveHandBackBlockedReason({
+        sessionId: "s1",
+        canHandOff: false,
+        canHandBack: false,
+        handedOffAt: "2026-10-25T03:00:00.000Z",
+        reason: "RUN_IN_PROGRESS",
+      }),
+    ).toBe("handoff.runInProgress");
+  });
+
+  it("可交回 → 不受阻", () => {
+    expect(
+      deriveHandBackBlockedReason({
+        sessionId: "s1",
+        canHandOff: false,
+        canHandBack: true,
+        handedOffAt: "2026-10-25T03:00:00.000Z",
+        reason: "OK",
+      }),
+    ).toBeNull();
+  });
+
+  it("无结论（服务没开）→ 不受阻，别把按钮锁死", () => {
+    expect(deriveHandBackBlockedReason(null)).toBeNull();
+  });
+
+  it("对方已交回 → 不受阻", () => {
+    expect(
+      deriveHandBackBlockedReason({
+        sessionId: "s1",
+        canHandOff: true,
+        canHandBack: false,
+        handedOffAt: null,
+        reason: "OK",
+      }),
+    ).toBeNull();
   });
 });
 

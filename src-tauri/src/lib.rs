@@ -41,7 +41,13 @@ pub struct TaskManager {
     pub(crate) pty_writers: Mutex<HashMap<String, Box<dyn Write + Send>>>,
     pub(crate) child_handles:
         Mutex<HashMap<String, Arc<std::sync::Mutex<Box<dyn portable_pty::Child + Send + Sync>>>>>,
-    pub(crate) cancelled_tasks: Mutex<HashSet<String>>,
+    /// 「本地进程是被我们主动放手的」标记，值记录**为什么**放手。
+    ///
+    /// 原因必须带着走：`finalize_task_exit` 要靠它区分「取消」（删附件）与
+    /// 「转交 CloudCLI」（保留附件——路径已写进提示词，对方 agent 还要读）。
+    /// 早先这里是 `HashSet<String>`，于是 `ReleasePlan::cleanup_attachments`
+    /// 在退出路径上被静默绕过。
+    pub(crate) cancelled_tasks: Mutex<HashMap<String, crate::pty::ReleaseKind>>,
     pub(crate) manually_completed_tasks: Mutex<HashSet<String>>,
     pub(crate) codex_sessions: Mutex<HashMap<String, CodexSessionInfo>>,
     pub(crate) claude_sessions: Mutex<HashMap<String, ClaudeSessionInfo>>,
@@ -320,7 +326,7 @@ pub fn run() {
             pty_masters: Mutex::new(HashMap::new()),
             pty_writers: Mutex::new(HashMap::new()),
             child_handles: Mutex::new(HashMap::new()),
-            cancelled_tasks: Mutex::new(HashSet::new()),
+            cancelled_tasks: Mutex::new(HashMap::new()),
             manually_completed_tasks: Mutex::new(HashSet::new()),
             codex_sessions: Mutex::new(HashMap::new()),
             claude_sessions: Mutex::new(HashMap::new()),

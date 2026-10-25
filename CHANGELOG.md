@@ -10,6 +10,12 @@
 
   **`POST /handoff` 失败不回滚。** 进程已经没了，退不回去，所以状态仍置 `handed_off` 并提示用户去 CloudCLI 上手动接管——不尝试「重启本地进程」那种假回滚。
 
+  **`handed_off` 要能抵抗迟到的状态事件。** 转走后子进程还要跑约 0.5s cleanup，而我们**刻意不摘 pty**（摘了 cleanup 会写阻塞），于是 `event_watcher::emit_active_status` 的 `child_handles` 守卫在这段窗口里仍为真——一个迟到的 hook 事件就能把状态覆盖回 `running`，并让 `updateTaskStatus` 把 `handedOffAt` 擦成 `undefined`。卡在决策点切走时尤其会踩：最后状态是 `input_required`，一个 `Stop` 事件就能穿过去重。现在 `shouldIgnoreTaskStatusTransition`（移到 `taskNormalize.ts` 以便单测）对 `handed_off` 挡掉一切活跃态 next，但放过三个合法出口。
+
+  **附件的保留在两处执行点都要生效。** `release_plan` 说转走不删附件，但真正执行删除的是 `finalize_task_exit`，它只看「有没有放手标记」——而放手必须打这个标记（否则状态会被覆盖成 done/failed），于是表被静默绕过。根因是 `cancelled_tasks` 当初是 `HashSet<String>`，设计前提是「放手只有一种原因」。现改为 `HashMap<String, ReleaseKind>`，放手的原因从此有唯一真相，退出路径据此决定删不删。
+
+  **未配置凭据时不杀进程。** 没有配置 UI，所以默认安装下凭据必然缺失。此前照常走流程的结果是「进程被杀 + 状态置 handed_off + CloudCLI 从未被标记」，用户的工作停在半空且不可逆。「失败不回滚」是针对「试过而失败」的取舍，不是明知不可能还去杀——现在在动进程之前先查一次 `cloudcli_config_status`，未配置就拒绝并提示去哪配。
+
   **本次没有配置 UI**（设置面板归 Spec A）。要启用接管，手写 `~/.lingmiao/cloudcli.json` 并 `chmod 600`：
 
   ```json

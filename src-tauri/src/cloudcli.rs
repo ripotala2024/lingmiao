@@ -17,6 +17,10 @@ const DEFAULT_BASE_URL: &str = "http://127.0.0.1:3001";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// 进程内 JWT 缓存。**不落盘**——token 7 天过期且不可吊销，写进文件只是多一处泄露面。
+///
+/// 注意**不按 `base_url` / 用户分区**：`cloudcli_save_config` 会清空它，但若 `base_url`
+/// 在配置外变了（例如服务 marker 指向了新端口），旧 token 会先被发往新地址、拿到
+/// 401 后才重登。自愈，代价是一个多余往返。单用户单实例场景下不值得加分区。
 static TOKEN_CACHE: Mutex<Option<String>> = Mutex::new(None);
 
 // ── 配置与凭据 ───────────────────────────────────────────────────────────────
@@ -356,10 +360,8 @@ pub async fn cloudcli_handoff_eligibility(
         }
         // authed_request 已经重试过一次，走到这里说明重试后仍 401。
         EligibilityOutcome::Reauth => Err("CloudCLI 认证失败，请检查凭据".into()),
-        EligibilityOutcome::Fail => Err(format!(
-            "CloudCLI 返回 HTTP {}",
-            status.map(|s| s.to_string()).unwrap_or_default()
-        )),
+        // Fail 分支下 status 必然是 Some——None 已被 NoVerdict 吃掉。
+        EligibilityOutcome::Fail => Err(format!("CloudCLI 返回 HTTP {}", status.unwrap_or(0))),
     }
 }
 

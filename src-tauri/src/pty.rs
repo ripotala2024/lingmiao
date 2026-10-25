@@ -79,12 +79,13 @@ fn finalize_task_exit(
     exit_ok: bool,
     exit_code: Option<u32>,
 ) {
-    let (is_cancelled, is_manually_completed) = {
+    let (release_kind, is_manually_completed) = {
         let tm = app.state::<TaskManager>();
         let mut cancelled = tm.cancelled_tasks.lock();
         let mut manually_completed = tm.manually_completed_tasks.lock();
         (cancelled.remove(task_id), manually_completed.remove(task_id))
     };
+    let is_released = release_kind.is_some();
 
     let had_agent_session;
     {
@@ -113,8 +114,11 @@ fn finalize_task_exit(
         }
     }
 
-    if is_cancelled || is_manually_completed {
-        let _ = fs::remove_dir_all(task_attachments_dir(project_path, task_id));
+    if is_released || is_manually_completed {
+        // 转交 CloudCLI 时**不**删附件：路径已写进提示词，对方 agent 还要按那些路径读图。
+        if should_cleanup_attachments_on_exit(release_kind, is_manually_completed) {
+            let _ = fs::remove_dir_all(task_attachments_dir(project_path, task_id));
+        }
         return;
     }
 
@@ -1273,7 +1277,7 @@ fn terminate_child_graceful(child: &mut (dyn portable_pty::Child + Send + Sync))
 
 /// 为什么要放开本地进程。两种原因走同一条终止路径，差异只在 `release_plan` 那张表里。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum ReleaseKind {
+pub(crate) enum ReleaseKind {
     /// 用户取消任务：工作不要了。
     Cancel,
     /// 驱动权转交 CloudCLI：工作还在继续，只是换了地方。
@@ -1297,6 +1301,22 @@ struct ReleasePlan {
     detach_pty_before_signal: bool,
 }
 
+/// 子进程退出后，`finalize_task_exit` 该不该删这个任务的附件目录。
+///
+/// 与 `ReleasePlan::cleanup_attachments` 是同一个意图的两处执行点：放手时走那条，
+/// 进程真正退出后走这条。两处必须一致——早先只有前者，后者无条件删，于是
+/// 「转走保留附件」只实现了一半。
+fn should_cleanup_attachments_on_exit(
+    release_kind: Option<ReleaseKind>,
+    is_manually_completed: bool,
+) -> bool {
+    match release_kind {
+        Some(kind) => release_plan(kind).cleanup_attachments,
+        // 没有放手标记却走到这里 = 手动标记完成。任务结束，附件无用。
+        None => is_manually_completed,
+    }
+}
+
 fn release_plan(kind: ReleaseKind) -> ReleasePlan {
     match kind {
         ReleaseKind::Cancel => ReleasePlan {
@@ -1312,33 +1332,55 @@ fn release_plan(kind: ReleaseKind) -> ReleasePlan {
     }
 }
 
+/// 有子进程就优雅终止它，返回「是否真的杀到了东西」。
+///
+/// 返回值是给 UI 用的事实：对账可能对一个早已没有进程的任务走放手路径，
+/// 那时提示「本地进程已停止」就是假话。
+fn terminate_if_present(child: Option<&mut (dyn portable_pty::Child + Send + Sync)>) -> bool {
+    match child {
+        Some(c) => {
+            terminate_child_graceful(c);
+            true
+        }
+        None => false,
+    }
+}
+
 /// 放开一个任务持有的本地进程。`cancel_task` 与 `hand_off_task` 的公共实现。
+///
+/// 返回「是否真的终止了一个活子进程」。
 fn release_task_process(
     app: &AppHandle,
     task_manager: &TaskManager,
     task_id: &str,
     project_path: &str,
     kind: ReleaseKind,
-) {
+) -> bool {
     let plan = release_plan(kind);
 
-    task_manager.cancelled_tasks.lock().insert(task_id.to_string());
+    task_manager
+        .cancelled_tasks
+        .lock()
+        .insert(task_id.to_string(), kind);
     task_manager.manually_completed_tasks.lock().remove(task_id);
 
     let child_arc = task_manager.child_handles.lock().get(task_id).cloned();
-    if let Some(arc) = child_arc {
+    let terminated = if let Some(arc) = child_arc {
         if let Ok(mut child) = arc.lock() {
             // 优雅终止：claude 借此跑 cleanup 删掉 registry（转走的前提），
             // happy 借此跑 cleanup(archive:false) 清僵尸态并保留会话可 resume。
             // 注意不在此处摘 pty——见 ReleasePlan::detach_pty_before_signal。
             debug_assert!(!plan.detach_pty_before_signal);
-            terminate_child_graceful(child.as_mut());
+            terminate_if_present(Some(child.as_mut()))
+        } else {
+            false
         }
     } else {
         // Orphaned/interrupted tasks have no live child in this app process.
         // Avoid leaving a stale cancellation marker that would affect a later manual resume.
         task_manager.cancelled_tasks.lock().remove(task_id);
-    }
+        terminate_if_present(None)
+    };
 
     // 释放已声明的会话路径，确保相同提示词的任务可以重新运行
     release_claimed_session_paths(task_manager, task_id);
@@ -1352,6 +1394,7 @@ fn release_task_process(
         let _ = fs::remove_dir_all(task_attachments_dir(project_path, task_id));
     }
     crate::event_watcher::cleanup_task_events(task_id);
+    terminated
 }
 
 #[tauri::command]
@@ -1375,21 +1418,23 @@ pub async fn cancel_task(
 ///
 /// 与 `cancel_task` 的唯一区别见 `release_plan`。调用方（前端）在本命令返回后
 /// 才去 `POST /handoff` 标记归属——顺序反了会开双写窗口。
+///
+/// 返回「是否真的终止了一个活子进程」：对账可能对一个早已没有进程的任务走这条路，
+/// 那时 UI 不该说「本地进程已停止」。
 #[tauri::command]
 pub async fn hand_off_task(
     app: AppHandle,
     task_manager: State<'_, TaskManager>,
     task_id: String,
     project_path: String,
-) -> Result<(), String> {
-    release_task_process(
+) -> Result<bool, String> {
+    Ok(release_task_process(
         &app,
         &task_manager,
         &task_id,
         &project_path,
         ReleaseKind::HandOff,
-    );
-    Ok(())
+    ))
 }
 
 #[tauri::command]
@@ -1990,6 +2035,49 @@ mod terminate_tests {
             42,
             "应发 SIGTERM 让进程跑 TERM trap 优雅退出（exit 42），实际 exit_code={}",
             status.exit_code()
+        );
+    }
+
+    // 终审 Issue 5：对账可能对一个早已没有进程的 interrupted 任务走放手路径，
+    // 此时 toast 说「本地进程已停止」是假话。命令要如实回报有没有真杀到东西。
+    #[test]
+    fn release_reports_whether_a_live_child_was_terminated() {
+        let pair = pty_system()
+            .openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 })
+            .expect("openpty");
+        let mut cmd = CommandBuilder::new("sh");
+        cmd.args(["-c", "sleep 10 & wait"]);
+        let mut child = pair.slave.spawn_command(cmd).expect("spawn");
+        drop(pair.slave);
+        thread::sleep(Duration::from_millis(200));
+
+        assert!(
+            terminate_if_present(Some(child.as_mut())),
+            "有活子进程时应报告已终止"
+        );
+        assert!(
+            !terminate_if_present(None),
+            "无活子进程时应报告没杀到东西（别让 UI 说谎）"
+        );
+        let _ = child.wait();
+    }
+
+    // 回归（终审 Issue 1）：`release_plan` 那张表说转走不删附件，但真正执行删除的是
+    // `finalize_task_exit`——它只看 cancelled 标记，于是表被绕过、附件照样删。
+    // 这里测的是**消费表的那一侧**：给定「这次放手是转走」，删附件的闸门必须关。
+    #[test]
+    fn exit_cleanup_keeps_attachments_after_hand_off() {
+        assert!(
+            !should_cleanup_attachments_on_exit(Some(ReleaseKind::HandOff), false),
+            "转走后 finalize_task_exit 不能删附件——路径已写进提示词，CloudCLI 侧 agent 还要读"
+        );
+        assert!(
+            should_cleanup_attachments_on_exit(Some(ReleaseKind::Cancel), false),
+            "取消要删附件（既有行为）"
+        );
+        assert!(
+            should_cleanup_attachments_on_exit(None, true),
+            "手动标记完成要删附件（既有行为）"
         );
     }
 

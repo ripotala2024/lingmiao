@@ -287,6 +287,8 @@ commit_message_timeout_secs = 60   # 生成 commit message 的超时秒数（hea
 真因：cleanup 阶段 CLI 仍要往 pty 写（删 registry 就在 cleanup 里），读端不消费 → buffer 满 → `write` 阻塞 → cleanup 跑不完。
 
 - **`cancel_task` / `hand_off_task` 只发信号，由 exit monitor 善后**，`ReleasePlan::detach_pty_before_signal` 恒为 `false`。
+- **连带约束**：正因为不摘 pty，`child_handles` 在 cleanup 窗口内仍有句柄，`event_watcher::emit_active_status` 的守卫仍为真。所以**凡是「终止后状态不该再被活跃态事件覆盖」的状态，都必须在 `taskNormalize.ts::shouldIgnoreTaskStatusTransition` 里挡一道**（目前是 `detached` 与 `handed_off`）。少挡一个的后果是状态跳回 `running` 且该状态专属字段被擦掉。
+- **放手的原因要带着走**：`TaskManager::cancelled_tasks` 是 `HashMap<String, ReleaseKind>` 而非 `HashSet`。`finalize_task_exit` 靠它区分「取消」（删附件）与「转交」（留附件）。新增放手原因时，`release_plan` 与 `should_cleanup_attachments_on_exit` 两处都要覆盖——只改前者会被退出路径静默绕过。
 - **不要照 `reset_task_process` 的顺序**（先 `remove_pty_handles` 再 kill）去写新的终止路径——那是「丢弃并重建」语义，不是「优雅终止」。
 - 后果具体而难归因：registry 残留 → CloudCLI 的 `isTakeoverSafe` 因 status 不在白名单而拒绝接管 → 会话困到 60 分钟信任窗口过期，表现为「CloudCLI 上看不到可接管」。
 - 回归测试 `pty.rs::terminate_tests::draining_pty_lets_term_trap_finish_writing` 把真因本身固化了（TERM trap 里写 256KB：读端消费则退 42，不消费则卡死）。**别当成多余的谨慎删掉。**

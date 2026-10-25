@@ -29,8 +29,12 @@ import { DEFAULT_UI_FONT, getDefaultMonoFont, isAutoDefaultMonoFont } from "./ty
 import type { FontFamily, ProjectAvatarStyle } from "./types";
 import { quoteFontName } from "./utils/fonts";
 import { readWithLegacyKey } from "./utils/legacyStorage";
-import { normalizeInterruptedTasksOnStartup } from "./taskNormalize";
 import {
+  normalizeInterruptedTasksOnStartup,
+  shouldIgnoreTaskStatusTransition,
+} from "./taskNormalize";
+import {
+  canStartHandOff,
   resolveHandBackOutcome,
   type HandoffEligibility,
 } from "./components/running-view/handoffActions";
@@ -192,13 +196,6 @@ function createDefaultProjectViewState(): ProjectViewState {
   return { selectedTaskId: null, isNewTask: true };
 }
 
-function shouldIgnoreTaskStatusTransition(current: TaskStatus, next: TaskStatus): boolean {
-  return (
-    current === "detached" &&
-    (next === "running" || next === "input_required" || next === "awaiting_review")
-  );
-}
-
 function isLiveTerminalTaskStatus(status: TaskStatus): boolean {
   return (
     status === "pending" ||
@@ -302,6 +299,8 @@ function App() {
   const [taskRunCounts, setTaskRunCounts] = useState<Record<string, number>>({});
   /** CloudCLI 服务地址，供「在浏览器中打开会话」拼链接。未配置时为 undefined。 */
   const [cloudCliBaseUrl, setCloudCliBaseUrl] = useState<string | undefined>(undefined);
+  /** taskId → 「接管回来」此刻受阻的 i18n key（对账时顺带填）。缺项 = 不受阻。 */
+  const [handBackBlocked, setHandBackBlocked] = useState<Record<string, string>>({});
   const [skillHubConfig, setSkillHubConfig] = useState<SkillHubConfig | null>(null);
   const [hubMode, setHubMode] = useState(false);
   const [showKanban, setShowKanban] = useState(false);
@@ -986,15 +985,17 @@ function App() {
    * 两个调用方共用：用户主动切走（之后还要 POST /handoff 标记归属），以及对账
    * 发现被抢（归属已经是对方的了，再 POST 会撞 409 ALREADY_HANDED_OFF）。
    */
-  async function releaseTaskLocally(taskId: string) {
+  async function releaseTaskLocally(taskId: string): Promise<boolean> {
     delete pendingResumeStartsRef.current[taskId];
     const task = tasks.find((t) => t.id === taskId);
     const project = projects.find((p) => p.id === task?.projectId);
     const projectPath = task?.worktreePath ?? project?.path ?? "";
     // 先让本地进程死掉，再改状态——顺序反了会在 UI 上出现「已转交但进程还在跑」。
-    await invoke("hand_off_task", { taskId, projectPath });
+    // 返回值是「真的杀到了活进程吗」：对账可能对早已无进程的任务走这条路。
+    const terminated = await invoke<boolean>("hand_off_task", { taskId, projectPath });
     updateTaskStatus(taskId, "handed_off", { handedOffAt: Date.now() });
     tm.removeTaskBuffers([taskId]);
+    return terminated;
   }
 
   /** 用户在灵妙里主动把驱动权交给 CloudCLI。 */
@@ -1002,6 +1003,16 @@ function App() {
     const task = tasks.find((t) => t.id === taskId);
     if (!task?.claudeSessionId) {
       showToast(t("handoff.switchUnavailable"), "warning");
+      return;
+    }
+    // 先确认凭据在位，再动进程。缺凭据时转交注定失败，而杀进程不可逆——
+    // 「失败不回滚」是针对「试过而失败」的取舍，不是明知不可能还去杀。
+    const configStatus = await invoke<{ configured: boolean }>("cloudcli_config_status").catch(
+      () => null,
+    );
+    const gate = canStartHandOff(configStatus);
+    if (!gate.ok) {
+      showToast(t(gate.messageKey), "warning");
       return;
     }
     try {
@@ -1025,13 +1036,28 @@ function App() {
     tasks,
     onHandOff: async (taskId) => {
       try {
-        await releaseTaskLocally(taskId);
+        // 文案按「是否真有活进程」分流——对一个早已没有进程的任务说
+        // 「本地进程已停止」是假话。
+        const terminated = await releaseTaskLocally(taskId);
+        // success 而非 warning：自动放手是正常协作流程（用户自己在手机上点的接管），
+        // 警告色会让人以为出错了。
+        showToast(
+          t(terminated ? "handoff.autoReleased" : "handoff.autoReleasedNoProcess"),
+          "success",
+        );
       } catch (e: unknown) {
         showToast(t("handoff.failed", { error: String(e) }), "error");
       }
     },
     onInterrupt: (taskId) => updateTaskStatus(taskId, "interrupted"),
-    onAutoReleased: () => showToast(t("handoff.autoReleased"), "warning"),
+    onHandBackBlockedReason: (taskId, reasonKey) =>
+      setHandBackBlocked((prev) => {
+        if ((prev[taskId] ?? null) === reasonKey) return prev;
+        const next = { ...prev };
+        if (reasonKey) next[taskId] = reasonKey;
+        else delete next[taskId];
+        return next;
+      }),
   });
 
   /** 把驱动权接回本地：先问对方能不能交回，再 resume。 */
@@ -1842,6 +1868,7 @@ function App() {
               onHandOffTask={(id) => void handleHandOffTask(id)}
               onHandBackTask={(id) => void handleHandBackTask(id)}
               cloudCliBaseUrl={cloudCliBaseUrl}
+              handBackBlocked={handBackBlocked}
               onInput={tm.handleInput}
               onResize={tm.handleResize}
               onRegisterTerminal={tm.handleRegisterTerminal}

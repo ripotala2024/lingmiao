@@ -37,6 +37,22 @@ export function handOffSequence(): ["hand_off_task", "mark_handed_off", "cloudcl
   return ["hand_off_task", "mark_handed_off", "cloudcli_handoff"];
 }
 
+/**
+ * 能不能开始切走。**在杀本地进程之前问。**
+ *
+ * 本次没有配置 UI（设置面板归 Spec A），所以默认安装下 `~/.lingmiao/cloudcli.json`
+ * 不存在。此时若照常走流程，结果是「进程被杀 + 状态置 handed_off + CloudCLI 从未
+ * 被标记」——用户的工作停在半空，而且不可逆。`POST /handoff` 失败不回滚是设计
+ * 文档授权的取舍，但那针对的是「真的试过而失败」，不是「明知道不可能成功还去杀」。
+ *
+ * 查不到状态也拒绝：宁可让用户点不动，也不要杀完才发现转交不出去。
+ */
+export function canStartHandOff(
+  status: { configured: boolean } | null,
+): { ok: true } | { ok: false; messageKey: string } {
+  return status?.configured ? { ok: true } : { ok: false, messageKey: "handoff.notConfigured" };
+}
+
 /** 「接管回来」这一次该怎么走。 */
 export type HandBackOutcome =
   | { kind: "proceed" }
@@ -67,6 +83,20 @@ export function resolveHandBackOutcome(
     };
   }
   return { kind: "proceed" };
+}
+
+/**
+ * 「接管回来」此刻是否受阻，受阻则返回提示用的 i18n key。
+ *
+ * 与 `resolveHandBackOutcome` 同源但用途不同：这个供 UI 预先禁用按钮（用户不必
+ * 点一次才知道对方在忙），那个供点击后的实际分流。无结论时**不**禁用——本地
+ * resume 不依赖对方的标记，服务没开时把按钮锁死等于把用户关在 handed_off 里。
+ */
+export function deriveHandBackBlockedReason(
+  eligibility: HandoffEligibility | null,
+): string | null {
+  const outcome = resolveHandBackOutcome(eligibility);
+  return outcome.kind === "blocked" ? outcome.messageKey : null;
 }
 
 /**
