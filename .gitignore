@@ -28,6 +28,7 @@ dist-ssr
 !.claude/skills/
 .claude/skills/*
 !.claude/skills/run-release/
+!.claude/skills/provision-remote-machine/
 .husky
 .local_docs
 bump-version.sh

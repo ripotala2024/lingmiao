@@ -1,0 +1,480 @@
+#!/usr/bin/env node
+// 远程裸机 provisioning driver（调试工具，不是产品功能）
+//
+// 为什么是脚本而不是 APP 功能：灵妙对远程机器的角色是「客户端」，
+// 远程卡片只存 CloudCLI 服务的 http 地址 + 应用账号，没有 SSH 通道。
+// 给 APP 加 SSH 编排要带上凭据存储、host key 校验、多发行版命令矩阵、
+// 半装状态恢复——而这些只在「我自己加机器」时才用一次。所以放这里。
+//
+// 用法见同目录 SKILL.md。所有子命令都幂等，可重复跑。
+
+import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const MIN_NODE_MAJOR = 22;
+const DEFAULT_BASE_URL = "https://api.nexus.lingmiaoai.com";
+
+// 插件清单：marketplace 全是 git URL，所以远端不需要本机任何文件。
+// context-mode 已并入 aib，本机 settings.json 里那条 enabledPlugins 是死条目。
+// `needsToken` 的那条必须把 token 内嵌进 URL。
+// 为什么不能靠 ~/.git-credentials + credential.helper store：
+// claude 调 git 时带 `-c core.askPass=` 并禁用 terminal prompts，
+// 私有源会直接报 `could not read Username for 'https://cnb.cool':
+// terminal prompts disabled`——而 marketplace add 的退出码仍是 0。
+// 本机 settings.json 里那条 lingmiaoai 的 URL 也是内嵌凭据的，同一个做法。
+const MARKETPLACES = [
+  ["anthropic-agent-skills", "https://github.com/anthropics/skills.git"],
+  ["claude-plugins-official", "https://github.com/anthropics/claude-plugins-official.git"],
+  ["claude-code-lsps", "https://github.com/Piebald-AI/claude-code-lsps.git"],
+  ["openai-codex", "https://github.com/openai/codex-plugin-cc.git"],
+  ["lingmiaoai", "https://cnb.cool/lingmiaoai/lingmiao-marketplace.git", { needsToken: true }],
+];
+
+// cnb.cool 要 `token:<git_token>` 两段，**用户名字面量就是 "token"**。
+// 只放 token 一段（`https://<tok>@cnb.cool/...`）会得到
+// `remote: token:` + `repository not found`——看起来像仓库不存在，
+// 实际是认证没过。本机 settings.json 里那条 URL 就是这个形状。
+const CNB_GIT_USER = "token";
+
+function marketplaceUrl(url, meta, gitToken) {
+  if (!meta?.needsToken || !gitToken) return url;
+  return url.replace("https://", `https://${CNB_GIT_USER}:${encodeURIComponent(gitToken)}@`);
+}
+const PLUGINS = [
+  "aib@lingmiaoai",
+  "codex@openai-codex",
+  "document-skills@anthropic-agent-skills",
+  "pyright-lsp@claude-plugins-official",
+  "typescript-lsp@claude-plugins-official",
+];
+
+// ---------- 参数 ----------
+
+function parseArgs(argv) {
+  const cmd = argv[0];
+  const opts = {};
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith("--")) continue;
+    const eq = a.indexOf("=");
+    if (eq > 0) opts[a.slice(2, eq)] = a.slice(eq + 1);
+    else opts[a.slice(2)] = argv[++i] ?? "true";
+  }
+  return { cmd, opts };
+}
+
+function requireHost(opts) {
+  if (!opts.host) die("缺少 --host");
+  return {
+    host: opts.host,
+    port: opts.port ?? "22",
+    user: opts.user ?? "root",
+    // 密码走环境变量，不进命令行（ps 可见 + shell history）
+    password: process.env.LM_SSH_PASSWORD ?? "",
+    sudoPassword: process.env.LM_SUDO_PASSWORD ?? process.env.LM_SSH_PASSWORD ?? "",
+    key: opts.key ?? "",
+  };
+}
+
+function die(msg) {
+  console.error(`✗ ${msg}`);
+  process.exit(1);
+}
+
+// ---------- SSH ----------
+
+// known_hosts 单独一份：TOFU 存这里，不污染用户的 ~/.ssh/known_hosts，
+// 也不用 StrictHostKeyChecking=no（那等于把 api_key 投给任何中间人）。
+const KNOWN_HOSTS = join(homedir(), ".lingmiao", "provision-known-hosts");
+
+function sshArgs(t, { tty = false } = {}) {
+  const a = [
+    "-o", `UserKnownHostsFile=${KNOWN_HOSTS}`,
+    "-o", "StrictHostKeyChecking=accept-new",
+    "-o", "ConnectTimeout=10",
+    "-p", String(t.port),
+  ];
+  if (t.key) a.push("-i", t.key);
+  if (tty) a.push("-tt");
+  a.push(`${t.user}@${t.host}`);
+  return a;
+}
+
+function run(cmd, args, { input, env, quiet } = {}) {
+  return new Promise((resolve) => {
+    const p = spawn(cmd, args, { env: { ...process.env, ...env } });
+    let out = "", err = "";
+    p.stdout.on("data", (d) => {
+      out += d;
+      if (!quiet) process.stdout.write(d);
+    });
+    p.stderr.on("data", (d) => {
+      err += d;
+      if (!quiet) process.stderr.write(d);
+    });
+    if (input !== undefined) p.stdin.end(input);
+    p.on("close", (code) => resolve({ code, out, err }));
+    p.on("error", (e) => resolve({ code: -1, out, err: String(e) }));
+  });
+}
+
+// 远端执行。脚本经 stdin 喂给 `bash -s`，不拼进命令行——
+// 避免引号地狱，也让多行脚本里的反引号不被本地 shell 解释，
+// 更关键的是 token / 密码不会出现在远端的 ps 和 shell history 里。
+//
+// 密码认证偶发 `Permission denied (publickey,password)` 而密码是对的
+// （实测在连续调用时出现，重试即过）。所以 exit 255 + 认证文案要重试。
+async function remote(t, script, { quiet, _retry = 0 } = {}) {
+  const base = sshArgs(t);
+  const r = t.password && !t.key
+    ? await run("sshpass", ["-e", "ssh", ...base, "bash -s"], {
+        input: script,
+        env: { SSHPASS: t.password },
+        quiet,
+      })
+    : await run("ssh", [...base, "bash -s"], { input: script, quiet });
+
+  const transient = r.code === 255 && /Permission denied|Connection closed|kex_exchange/i.test(r.err + r.out);
+  if (transient && _retry < 2) {
+    if (!quiet) console.error(`  (SSH 瞬时失败，重试 ${_retry + 1}/2)`);
+    await new Promise((s) => setTimeout(s, 1500));
+    return remote(t, script, { quiet, _retry: _retry + 1 });
+  }
+  return r;
+}
+
+// sudo 一律走 `-A` + SUDO_ASKPASS，绝不用 `-S`。
+//
+// 为什么：`-S` 从 stdin 读密码，而 stdin 已经被 `bash -s` 的脚本占用。
+// 更坏的是它和管道不兼容——`curl ... | echo "$PW" | sudo -S bash -` 里
+// echo 会吃掉 curl 的输出，sudo 拿到密码、bash 拿到密码当命令执行，
+// 报的是 `testpass123: command not found`（exit 127），跟权限毫无关系。
+// askpass 不碰 stdin，所以管道、heredoc、多行脚本全都安全。
+function sudoPrefix(t) {
+  return t.sudoPassword ? "sudo -A " : "sudo ";
+}
+
+// askpass 脚本从环境变量读密码：sudo 执行 helper 时仍是调用用户的环境，
+// env_reset 只影响被 sudo 执行的目标命令，不影响 helper。
+function withSudoEnv(t, script) {
+  if (!t.sudoPassword) return script;
+  return [
+    `export LM_SUDO_PW=${shq(t.sudoPassword)}`,
+    `mkdir -p ~/.lm-provision && chmod 700 ~/.lm-provision`,
+    `printf '#!/bin/sh\\nprintf %%s "$LM_SUDO_PW"\\n' > ~/.lm-provision/askpass`,
+    `chmod 700 ~/.lm-provision/askpass`,
+    `export SUDO_ASKPASS="$HOME/.lm-provision/askpass"`,
+    script,
+  ].join("\n");
+}
+
+function shq(s) {
+  return `'${String(s).replace(/'/g, `'\\''`)}'`;
+}
+
+// ---------- 本机凭据 ----------
+
+// 三个参数的单一真相源是 ~/.lingmiao/lingmiao.json（common_config.rs:29
+// 的 LingmiaoCredentials）——不是 app_settings，也不是 ~/.claude/settings.json。
+async function loadCreds() {
+  const p = join(homedir(), ".lingmiao", "lingmiao.json");
+  let raw;
+  try {
+    raw = await readFile(p, "utf8");
+  } catch {
+    die(`读不到 ${p}（灵妙里还没配过 api_key？）`);
+  }
+  const c = JSON.parse(raw);
+  if (!c.api_key) die("lingmiao.json 里 api_key 为空");
+  return { apiKey: c.api_key, serial: c.serial ?? "", gitToken: c.git_token ?? "" };
+}
+
+// BASE_URL 跟 check_model_available（app_settings.rs:717）同一个读法：
+// ~/.claude/settings.json 的 env，缺省回落灵妙网关。
+async function localBaseUrl() {
+  try {
+    const raw = await readFile(join(homedir(), ".claude", "settings.json"), "utf8");
+    return JSON.parse(raw)?.env?.ANTHROPIC_BASE_URL || DEFAULT_BASE_URL;
+  } catch {
+    return DEFAULT_BASE_URL;
+  }
+}
+
+// ---------- 子命令 ----------
+
+async function cmdProbe(t) {
+  const script = `
+set -u
+echo "LM_OS=$( (. /etc/os-release 2>/dev/null && echo "$ID $VERSION_ID") || uname -s )"
+echo "LM_ARCH=$(uname -m)"
+echo "LM_NODE=$(command -v node >/dev/null 2>&1 && node -v || echo none)"
+echo "LM_CLAUDE=$(command -v claude >/dev/null 2>&1 && (claude --version 2>/dev/null | head -1) || echo none)"
+echo "LM_TAILSCALE=$(command -v tailscale >/dev/null 2>&1 && echo yes || echo none)"
+if sudo -n true 2>/dev/null; then echo "LM_SUDO=nopasswd"
+elif [ -n "\${SUDO_ASKPASS:-}" ] && sudo -A true 2>/dev/null; then echo "LM_SUDO=password"
+else echo "LM_SUDO=no"; fi
+echo "LM_NET_NPM=$(curl -fsS -o /dev/null -w '%{http_code}' --max-time 8 https://registry.npmjs.org/ || echo fail)"
+`;
+  const r = await remote(t, withSudoEnv(t, script), { quiet: true });
+  if (r.code !== 0) die(`SSH 连接失败 (exit ${r.code})\n${r.err.trim()}`);
+  const facts = {};
+  for (const line of r.out.split("\n")) {
+    const m = line.match(/^LM_(\w+)=(.*)$/);
+    if (m) facts[m[1].toLowerCase()] = m[2].trim();
+  }
+  console.log(JSON.stringify(facts, null, 2));
+  if (facts.sudo === "no") console.error("⚠ 没有 sudo，install-node 会失败");
+  return facts;
+}
+
+// 幂等检查必须**逐项**做，不能在函数开头 early-exit。
+// 踩过：原来写成「node 已满足就 exit 0」，于是在已有 node 的机器上
+// git 永远装不上，而 git 缺失会让 plugin 安装静默失败（exit 0）。
+// 两个目标共用一个 early-exit = 其中一个永远不执行。
+async function cmdInstallNode(t) {
+  const S = sudoPrefix(t);
+  // NodeSource 而不是 nvm：nvm 是 shell function，非交互 ssh 调不到
+  // （install.rs 开头那条注释的同一个坑）。Ubuntu 24.04 自带 node 是 18，
+  // 不满足 22+。
+  const script = `
+set -eu
+export DEBIAN_FRONTEND=noninteractive
+need_node=1
+if command -v node >/dev/null 2>&1; then
+  cur=$(node -v | sed 's/^v//' | cut -d. -f1)
+  if [ "$cur" -ge ${MIN_NODE_MAJOR} ] 2>/dev/null; then need_node=0; echo "node v$cur 已满足"; fi
+fi
+need_git=1
+command -v git >/dev/null 2>&1 && { need_git=0; echo "git 已存在"; }
+
+if [ "$need_node" = 1 ] || [ "$need_git" = 1 ]; then
+  ${S}apt-get update -qq
+  ${S}apt-get install -y -qq curl ca-certificates gnupg git
+fi
+if [ "$need_node" = 1 ]; then
+  curl -fsSL https://deb.nodesource.com/setup_${MIN_NODE_MAJOR}.x | ${S}-E bash - >/dev/null
+  ${S}apt-get install -y -qq nodejs
+fi
+echo "node=$(node -v) git=$(git --version | awk '{print $3}')"
+`;
+  const r = await remote(t, withSudoEnv(t, script), { quiet: true });
+  if (r.code !== 0) {
+    process.stderr.write(r.err);
+    die(`node/git 安装失败 (exit ${r.code})`);
+  }
+  console.log(r.out.trim().split("\n").slice(-3).join("\n"));
+  console.log("✓ node + git 就绪");
+}
+
+async function cmdInstallClaude(t) {
+  const S = sudoPrefix(t);
+  const script = `
+set -eu
+if command -v claude >/dev/null 2>&1; then echo "claude 已存在：$(claude --version 2>/dev/null | head -1)"; exit 0; fi
+${S}npm install -g --registry=https://registry.npmmirror.com @anthropic-ai/claude-code
+claude --version
+`;
+  const r = await remote(t, withSudoEnv(t, script));
+  if (r.code !== 0) die(`claude 安装失败 (exit ${r.code})`);
+  console.log("✓ claude 就绪");
+}
+
+// 白名单式重建，不是复制本机 settings.json。
+// 本机那份有 5 条绝对路径（hooks / statusLine / 插件 cache 带版本号）、
+// 一堆 CI 注入的 CNB_* 和 env.PWD——原样推过去 hooks 每次调用都报错。
+// 白名单必须显式枚举：claude 的 key 会随版本增加，黑名单漏一个就带过去。
+async function cmdPushConfig(t) {
+  const creds = await loadCreds();
+  const baseUrl = await localBaseUrl();
+  const settings = {
+    env: { ANTHROPIC_API_KEY: creds.apiKey, ANTHROPIC_BASE_URL: baseUrl },
+    model: "sonnet",
+    theme: "dark",
+    autoCompactEnabled: true,
+  };
+  const gitCred = creds.gitToken
+    ? `https://${CNB_GIT_USER}:${encodeURIComponent(creds.gitToken)}@cnb.cool\n`
+    : "";
+
+  const script = `
+set -eu
+mkdir -p ~/.claude
+cat > ~/.claude/settings.json <<'LM_EOF'
+${JSON.stringify(settings, null, 2)}
+LM_EOF
+chmod 600 ~/.claude/settings.json
+${gitCred ? `cat > ~/.git-credentials <<'LM_EOF'\n${gitCred}LM_EOF\nchmod 600 ~/.git-credentials\ngit config --global credential.helper store 2>/dev/null || true` : 'echo "(无 git_token，跳过 git 凭据)"'}
+echo "settings.json 写入 $(wc -c < ~/.claude/settings.json) 字节"
+`;
+  const r = await remote(t, script);
+  if (r.code !== 0) die(`配置推送失败 (exit ${r.code})`);
+  console.log("✓ 凭据已投递（api_key + base_url" + (creds.gitToken ? " + git_token" : "") + "）");
+}
+
+async function cmdVerifyApi(t) {
+  // 验证远端真能打通网关——这是 bootstrap 能否自举的前提。
+  // 不验就会在 plugin install 阶段才发现 key 没生效，而那时已经装了半套东西。
+  const script = `
+set -eu
+KEY=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.env.HOME+"/.claude/settings.json","utf8")).env.ANTHROPIC_API_KEY)')
+URL=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.env.HOME+"/.claude/settings.json","utf8")).env.ANTHROPIC_BASE_URL)')
+code=$(curl -fsS -o /tmp/lm-models.json -w '%{http_code}' --max-time 15 -H "x-api-key: $KEY" "$URL/v1/models" || echo fail)
+echo "models_http=$code"
+[ "$code" = "200" ] && node -e 'const d=JSON.parse(require("fs").readFileSync("/tmp/lm-models.json","utf8"));console.log("models="+(d.data?d.data.length:0))' || true
+`;
+  const r = await remote(t, script, { quiet: true });
+  console.log(r.out.trim() || r.err.trim());
+  if (!r.out.includes("models_http=200")) {
+    console.error("⚠ 远端打不通网关，bootstrap 不会成功");
+    return false;
+  }
+  console.log("✓ 远端 API 可达");
+  return true;
+}
+
+// `claude plugin` 失败时返回 **exit 0**（实测：git 缺失导致 clone ENOENT，
+// 输出 "✘ Failed to add marketplace" 而 $? 仍是 0）。所以不能靠退出码判断，
+// 必须抓输出里的 ✘ / Failed，并最后用 `plugin list` 核对真实结果。
+async function cmdInstallPlugins(t) {
+  const { gitToken } = await loadCreds();
+  const lines = [
+    "set -u",
+    `command -v git >/dev/null 2>&1 || { echo "LM_FATAL=git-missing"; exit 1; }`,
+    ...MARKETPLACES.map(([n, u, meta]) =>
+      `echo "LM_STEP=mp:${n}"; claude plugin marketplace add ${shq(marketplaceUrl(u, meta, gitToken))} 2>&1 | tail -2`),
+    ...PLUGINS.map((p) => `echo "LM_STEP=pg:${p}"; claude plugin install ${shq(p)} 2>&1 | tail -2`),
+    `echo "LM_LIST"; claude plugin list 2>&1 | tail -30`,
+  ];
+  const r = await remote(t, lines.join("\n"), { quiet: true });
+
+  if (r.out.includes("LM_FATAL=git-missing")) {
+    die("远端没有 git —— 先跑 install-node（它会一起装 git）");
+  }
+
+  const failed = [];
+  let cur = "";
+  for (const line of r.out.split("\n")) {
+    const m = line.match(/^LM_STEP=(.+)$/);
+    if (m) { cur = m[1]; continue; }
+    if (cur && /✘|Failed|error:/i.test(line)) {
+      if (!failed.includes(cur)) failed.push(cur);
+    }
+  }
+  const list = r.out.split("LM_LIST")[1] ?? "";
+  console.log(list.trim() || "(plugin list 无输出)");
+
+  if (failed.length) {
+    console.error(`⚠ 失败 ${failed.length} 项: ${failed.join(", ")}`);
+    return false;
+  }
+  if (/No plugins installed/.test(list)) {
+    console.error("⚠ plugin list 显示没装上任何插件——别信前面的成功提示");
+    return false;
+  }
+  console.log("✓ 插件已安装");
+  return true;
+}
+
+async function cmdInstallTailscale(t) {
+  const S = sudoPrefix(t);
+  const authKey = process.env.LM_TS_AUTHKEY ?? "";
+  // tailscale serve 直接给 HTTPS（MagicDNS 域名 + 自动证书），
+  // 所以不装 nginx：少一个组件、不用自备域名、不暴露端口到公网。
+  const script = `
+set -eu
+if ! command -v tailscale >/dev/null 2>&1; then
+  curl -fsSL https://tailscale.com/install.sh | ${S}sh
+fi
+tailscale version | head -1
+${authKey
+    ? `${S}tailscale up --authkey=${shq(authKey)} --ssh && tailscale ip -4`
+    : `echo "(未给 LM_TS_AUTHKEY，跳过 tailscale up——需手动跑 sudo tailscale up)"`}
+`;
+  const r = await remote(t, withSudoEnv(t, script));
+  if (r.code !== 0) die(`tailscale 安装失败 (exit ${r.code})`);
+  console.log("✓ tailscale 就绪");
+}
+
+// 核心：让远端 claude 自己装剩下的组件。
+// 一次性 bootstrap 任务，装完就结束——不做常驻 agent。
+// 注意这意味着远端有一个能 sudo 的无人监督 agent，prompt 是唯一边界。
+async function cmdBootstrap(t) {
+  const prompt = [
+    "你在一台刚装好 node 和 claude 的 Ubuntu 服务器上做一次性环境初始化。",
+    "任务：1) 安装并验证 CloudCLI（npm 全局包 cloudcli，需要 node 22+）；",
+    "2) 启动 CloudCLI 服务并确认它监听成功；",
+    "3) 报告 node / claude / cloudcli 三者版本与服务监听地址。",
+    "约束：只做上述三件事，不改动系统其他配置，不安装 nginx。",
+    "每一步失败就停下并报告原因，不要绕路。",
+  ].join("");
+  const script = `
+set -u
+cd ~
+claude --dangerously-skip-permissions -p ${shq(prompt)} 2>&1 | tail -40
+`;
+  const r = await remote(t, withSudoEnv(t, script), { quiet: true });
+  console.log(r.out.trim());
+
+  // headless claude 的 `-p` 在 API 出错时也返回 exit 0（实测网关 503
+  // 返回 "API Error: 503 No available providers" 而 $? 为 0）。
+  // 不抓文本就会把「一句话都没执行」报成 bootstrap 成功。
+  if (/API Error|rate.?limit|No available providers/i.test(r.out)) {
+    console.error("⚠ 远端 claude 调 API 失败，bootstrap 实际没执行（网关问题，可重试）");
+    return false;
+  }
+  if (r.code !== 0) {
+    console.error(`⚠ bootstrap exit ${r.code}`);
+    return false;
+  }
+  console.log("✓ bootstrap 结束");
+  return true;
+}
+
+async function cmdAll(t) {
+  await cmdProbe(t);
+  await cmdInstallNode(t);
+  await cmdInstallClaude(t);
+  await cmdPushConfig(t);
+  const ok = await cmdVerifyApi(t);
+  if (!ok) die("网关不可达，停在 bootstrap 之前");
+  await cmdInstallPlugins(t);
+  await cmdBootstrap(t);
+}
+
+// ---------- main ----------
+
+const { cmd, opts } = parseArgs(process.argv.slice(2));
+const HELP = `用法: node driver.mjs <cmd> --host H [--port 22] [--user root] [--key ~/.ssh/id_ed25519]
+
+子命令:
+  probe             探测 OS / arch / node / claude / sudo / 网络（只读）
+  install-node      装 node ${MIN_NODE_MAJOR}+（NodeSource）
+  install-claude    装 @anthropic-ai/claude-code
+  push-config       投递 api_key + base_url + git_token（白名单重建 settings.json）
+  verify-api        远端打网关 /v1/models 验证 key 生效
+  install-plugins   加 5 个 marketplace + 装 5 个插件
+  install-tailscale 装 tailscale（LM_TS_AUTHKEY 可自动入网）
+  bootstrap         让远端 claude 自己装 CloudCLI 并起服务
+  all               probe → node → claude → config → verify → plugins → bootstrap
+
+环境变量: LM_SSH_PASSWORD  LM_SUDO_PASSWORD  LM_TS_AUTHKEY`;
+
+const TABLE = {
+  probe: cmdProbe,
+  "install-node": cmdInstallNode,
+  "install-claude": cmdInstallClaude,
+  "push-config": cmdPushConfig,
+  "verify-api": cmdVerifyApi,
+  "install-plugins": cmdInstallPlugins,
+  "install-tailscale": cmdInstallTailscale,
+  bootstrap: cmdBootstrap,
+  all: cmdAll,
+};
+
+if (!cmd || cmd === "help" || !TABLE[cmd]) {
+  console.log(HELP);
+  process.exit(cmd && cmd !== "help" ? 1 : 0);
+}
+await TABLE[cmd](requireHost(opts));
