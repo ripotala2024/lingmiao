@@ -18,19 +18,33 @@ const DEFAULT_BASE_URL = "https://api.nexus.lingmiaoai.com";
 
 // 插件清单：marketplace 全是 git URL，所以远端不需要本机任何文件。
 // context-mode 已并入 aib，本机 settings.json 里那条 enabledPlugins 是死条目。
-// `needsToken` 的那条必须把 token 内嵌进 URL。
-// 为什么不能靠 ~/.git-credentials + credential.helper store：
-// claude 调 git 时带 `-c core.askPass=` 并禁用 terminal prompts，
-// 私有源会直接报 `could not read Username for 'https://cnb.cool':
-// terminal prompts disabled`——而 marketplace add 的退出码仍是 0。
-// 本机 settings.json 里那条 lingmiaoai 的 URL 也是内嵌凭据的，同一个做法。
+// 下面这几组清单的**权威产地是 `src-tauri/src/lingmiao_init.rs`**
+// （`MARKETPLACES` / `INSTALL_PLUGINS` / `DISABLE_PLUGINS` / `NPM_PACKAGES`），
+// 不是本机 `~/.claude/settings.json` 的 enabledPlugins。
+//
+// 曾按后者凭记忆抄过一遍，结果插件虽然碰巧对上，却漏掉了灵妙完整初始化
+// 清单里的另一半（bun / agent-browser / rtk / lsp / codex），而且 claude
+// 装成了 npm 版——`lingmiao_init.rs:40` 明确写着「不再走 npm，改由官方
+// 原生安装脚本」。所以这里逐条对齐那个文件，改动它时这边要跟。
+//
+// `needsToken` 的那条必须把 token 内嵌进 URL：claude 调 git 时带
+// `-c core.askPass=` 并禁用 terminal prompts，靠 ~/.git-credentials +
+// credential.helper store 会直接报 `could not read Username for
+// 'https://cnb.cool': terminal prompts disabled`——而 marketplace add
+// 的退出码仍是 0。
 const MARKETPLACES = [
+  ["lingmiaoai", "https://cnb.cool/lingmiaoai/lingmiao-marketplace.git", { needsToken: true }],
   ["anthropic-agent-skills", "https://github.com/anthropics/skills.git"],
   ["claude-plugins-official", "https://github.com/anthropics/claude-plugins-official.git"],
   ["claude-code-lsps", "https://github.com/Piebald-AI/claude-code-lsps.git"],
   ["openai-codex", "https://github.com/openai/codex-plugin-cc.git"],
-  ["lingmiaoai", "https://cnb.cool/lingmiaoai/lingmiao-marketplace.git", { needsToken: true }],
 ];
+
+// lingmiao_init.rs::DISABLE_PLUGINS
+const DISABLE_PLUGINS = ["example-skills@anthropic-agent-skills"];
+
+// lingmiao_init.rs::NPM_PACKAGES（happy 已随 HAPPY_ENABLED 下线，保持注释状态）
+const NPM_PACKAGES = ["@openai/codex"];
 
 // cnb.cool 要 `token:<git_token>` 两段，**用户名字面量就是 "token"**。
 // 只放 token 一段（`https://<tok>@cnb.cool/...`）会得到
@@ -42,12 +56,13 @@ function marketplaceUrl(url, meta, gitToken) {
   if (!meta?.needsToken || !gitToken) return url;
   return url.replace("https://", `https://${CNB_GIT_USER}:${encodeURIComponent(gitToken)}@`);
 }
+// lingmiao_init.rs::INSTALL_PLUGINS（顺序一致）
 const PLUGINS = [
   "aib@lingmiaoai",
-  "codex@openai-codex",
   "document-skills@anthropic-agent-skills",
   "pyright-lsp@claude-plugins-official",
   "typescript-lsp@claude-plugins-official",
+  "codex@openai-codex",
 ];
 
 // ---------- 参数 ----------
@@ -226,7 +241,11 @@ set -u
 echo "LM_OS=$( (. /etc/os-release 2>/dev/null && echo "$ID $VERSION_ID") || uname -s )"
 echo "LM_ARCH=$(uname -m)"
 echo "LM_NODE=$(command -v node >/dev/null 2>&1 && node -v || echo none)"
+export PATH="$HOME/.local/bin:$PATH"
 echo "LM_CLAUDE=$(command -v claude >/dev/null 2>&1 && (claude --version 2>/dev/null | head -1) || echo none)"
+echo "LM_BUN=$(command -v bun >/dev/null 2>&1 && bun --version || echo none)"
+echo "LM_RTK=$(command -v rtk >/dev/null 2>&1 && echo yes || echo none)"
+echo "LM_CODEX=$(command -v codex >/dev/null 2>&1 && echo yes || echo none)"
 echo "LM_TAILSCALE=$(command -v tailscale >/dev/null 2>&1 && echo yes || echo none)"
 if sudo -n true 2>/dev/null; then echo "LM_SUDO=nopasswd"
 elif [ -n "\${SUDO_ASKPASS:-}" ] && sudo -A true 2>/dev/null; then echo "LM_SUDO=password"
@@ -284,17 +303,59 @@ echo "node=$(node -v) git=$(git --version | awk '{print $3}')"
   console.log("✓ node + git 就绪");
 }
 
+// 官方原生安装脚本，**不是 npm**（照 lingmiao_init.rs::claude_install_command）。
+// `lingmiao_init.rs:40` 的注释：「@anthropic-ai/claude-code 不再走 npm,
+// 改由 lingmiao_init_claude 走官方原生安装脚本」——原生版自带后台自动更新。
+// 装进 ~/.local/bin,所以不需要 sudo,但要把那个目录加进 PATH 后续步骤才找得到。
 async function cmdInstallClaude(t) {
-  const S = sudoPrefix(t);
   const script = `
 set -eu
-if command -v claude >/dev/null 2>&1; then echo "claude 已存在：$(claude --version 2>/dev/null | head -1)"; exit 0; fi
-${S}npm install -g --registry=https://registry.npmmirror.com @anthropic-ai/claude-code
-claude --version
+export PATH="$HOME/.local/bin:$PATH"
+if command -v claude >/dev/null 2>&1; then
+  echo "claude 已存在：$(claude --version 2>/dev/null | head -1)"
+else
+  curl -fsSL https://claude.ai/install.sh | bash
+fi
+# 原生安装落在 ~/.local/bin，非交互 shell 的 PATH 里常常没有它
+grep -qs 'HOME/.local/bin' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+"$HOME/.local/bin/claude" --version 2>/dev/null || claude --version
 `;
-  const r = await remote(t, withSudoEnv(t, script));
-  if (r.code !== 0) die(`claude 安装失败 (exit ${r.code})`);
-  console.log("✓ claude 就绪");
+  const r = await remote(t, script, { quiet: true });
+  if (r.code !== 0) {
+    process.stderr.write(r.out + r.err);
+    die(`claude 安装失败 (exit ${r.code})`);
+  }
+  console.log(r.out.trim().split("\n").slice(-2).join("\n"));
+  console.log("✓ claude 就绪（原生安装）");
+}
+
+// lingmiao_init.rs 的 npm / bun / browser / rtk / lsp 五个步骤。
+// 全部幂等、各自独立报结果——其中一个失败不该挡住其余（实测 pyright 的
+// python-lsp-server 在最小容器里会因为缺 pip 而失败，但那不影响 claude 可用）。
+async function cmdInstallTooling(t) {
+  const S = sudoPrefix(t);
+  const steps = [
+    ["npm 全局包", `${S}npm install -g --registry=https://registry.npmmirror.com ${NPM_PACKAGES.join(" ")}`],
+    ["bun", `command -v bun >/dev/null 2>&1 && echo "bun 已装" || ${S}npm install -g --registry=https://registry.npmmirror.com bun`],
+    ["agent-browser", `${S}npm install -g --registry=https://registry.npmmirror.com agent-browser && agent-browser install`],
+    ["rtk", `command -v rtk >/dev/null 2>&1 && echo "rtk 已装" || curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh | sh`],
+    ["lsp-ts", `${S}npm install -g --registry=https://registry.npmmirror.com typescript-language-server typescript`],
+    // macOS PEP 668 的注释在 lingmiao_init.rs:1545；Ubuntu 24.04 同样 externally-managed
+    ["lsp-py", `pipx install python-lsp-server || pip install --user python-lsp-server || ${S}apt-get install -y -qq python3-pylsp || echo "SKIP python-lsp"`],
+  ];
+  const script = [
+    "set -u",
+    'export PATH="$HOME/.local/bin:$PATH"',
+    ...steps.map(([n, c]) => `echo "LM_STEP=${n}"; { ${c}; } 2>&1 | tail -3 && echo "LM_OK=${n}" || echo "LM_FAIL=${n}"`),
+  ].join("\n");
+
+  const r = await remote(t, withSudoEnv(t, script), { quiet: true });
+  const ok = [...r.out.matchAll(/^LM_OK=(.+)$/gm)].map((m) => m[1]);
+  const fail = [...r.out.matchAll(/^LM_FAIL=(.+)$/gm)].map((m) => m[1]);
+  if (ok.length) console.log(`✓ 成功: ${ok.join(", ")}`);
+  if (fail.length) console.error(`⚠ 失败: ${fail.join(", ")}（看下面输出）`);
+  if (fail.length) process.stderr.write(r.out);
+  return fail.length === 0;
 }
 
 // 白名单式重建，不是复制本机 settings.json。
@@ -342,6 +403,7 @@ echo "settings.json 写入 $(wc -c < ~/.claude/settings.json) 字节"
 async function cmdVerifyApi(t) {
   const script = `
 set -u
+export PATH="$HOME/.local/bin:$PATH"
 RD='const s=JSON.parse(require("fs").readFileSync(process.env.HOME+"/.claude/settings.json","utf8"));'
 KEY=$(node -e "$RD console.log(s.env.ANTHROPIC_API_KEY)")
 URL=$(node -e "$RD console.log(s.env.ANTHROPIC_BASE_URL)")
@@ -386,8 +448,15 @@ async function cmdInstallPlugins(t) {
     ...MARKETPLACES.map(([n, u, meta]) =>
       `echo "LM_STEP=mp:${n}"; claude plugin marketplace add ${shq(marketplaceUrl(u, meta, gitToken))} 2>&1 | tail -2`),
     ...PLUGINS.map((p) => `echo "LM_STEP=pg:${p}"; claude plugin install ${shq(p)} 2>&1 | tail -2`),
+    // DISABLE_PLUGINS 的输出必须自己开一个 LM_STEP 窗口。
+    // 踩过：不开窗口时 `plugin disable` 对「没装过」报的错会落在上一个
+    // LM_STEP（最后一个插件）的窗口里，于是把装好的 codex 误报成失败。
+    // 这里用 LM_SKIP 前缀，让它永远不进失败判定——没装过就没什么要禁用的。
+    `echo "LM_STEP=LM_SKIP:disable"`,
+    ...DISABLE_PLUGINS.map((p) => `claude plugin disable ${shq(p)} 2>&1 | tail -1 || true`),
     `echo "LM_LIST"; claude plugin list 2>&1 | tail -30`,
   ];
+  lines.unshift('export PATH="$HOME/.local/bin:$PATH"');
   const r = await remote(t, lines.join("\n"), { quiet: true });
 
   if (r.out.includes("LM_FATAL=git-missing")) {
@@ -399,7 +468,9 @@ async function cmdInstallPlugins(t) {
   for (const line of r.out.split("\n")) {
     const m = line.match(/^LM_STEP=(.+)$/);
     if (m) { cur = m[1]; continue; }
-    if (cur && /✘|Failed|error:/i.test(line)) {
+    if (cur.startsWith("LM_SKIP:")) continue;
+    // 「already installed」带 ✔ 而非 ✘，但保险起见显式排除：它是成功语义
+    if (cur && /✘|Failed|error:/i.test(line) && !/already installed/i.test(line)) {
       if (!failed.includes(cur)) failed.push(cur);
     }
   }
@@ -461,6 +532,7 @@ async function cmdBootstrap(t) {
   // 是导出的环境变量），所以远端 agent 跑 sudo 不会卡在密码提示上。
   const script = `
 set -u
+export PATH="$HOME/.local/bin:$PATH"
 cd ~
 claude --dangerously-skip-permissions -p ${shq(prompt)} 2>&1 | tail -40
 `;
@@ -488,8 +560,9 @@ async function cmdAll(t) {
   await cmdInstallClaude(t);
   await cmdPushConfig(t);
   const ok = await cmdVerifyApi(t);
-  if (!ok) die("网关不可达，停在 bootstrap 之前");
+  if (!ok) die("模型不可用，停在后续步骤之前（查 model_cfg / sonnet_map）");
   await cmdInstallPlugins(t);
+  await cmdInstallTooling(t);
   await cmdBootstrap(t);
 }
 
@@ -499,15 +572,16 @@ const { cmd, opts } = parseArgs(process.argv.slice(2));
 const HELP = `用法: node driver.mjs <cmd> --host H [--port 22] [--user root] [--key ~/.ssh/id_ed25519]
 
 子命令:
-  probe             探测 OS / arch / node / claude / sudo / 网络（只读）
-  install-node      装 node ${MIN_NODE_MAJOR}+（NodeSource）
-  install-claude    装 @anthropic-ai/claude-code
-  push-config       投递 api_key + base_url + git_token（白名单重建 settings.json）
-  verify-api        远端打网关 /v1/models 验证 key 生效
-  install-plugins   加 5 个 marketplace + 装 5 个插件
+  probe             探测 OS / arch / node / claude / bun / rtk / codex / sudo / 网络（只读）
+  install-node      装 node ${MIN_NODE_MAJOR}+ 和 git（NodeSource）
+  install-claude    装 claude code（官方原生脚本，非 npm）
+  push-config       投递 api_key + base_url + 模型映射 + git_token
+  verify-api        /v1/models + 真发一次推理（两段都过才算通）
+  install-plugins   加 5 个 marketplace + 装 5 个插件 + disable 1 个
+  install-tooling   codex / bun / agent-browser / rtk / LSP（对齐 lingmiao_init.rs）
   install-tailscale 装 tailscale（LM_TS_AUTHKEY 可自动入网）
   bootstrap         让远端 claude 自己装 CloudCLI 并起服务
-  all               probe → node → claude → config → verify → plugins → bootstrap
+  all               probe → node → claude → config → verify → plugins → tooling → bootstrap
 
 环境变量: LM_SSH_PASSWORD  LM_SUDO_PASSWORD  LM_TS_AUTHKEY`;
 
@@ -518,6 +592,7 @@ const TABLE = {
   "push-config": cmdPushConfig,
   "verify-api": cmdVerifyApi,
   "install-plugins": cmdInstallPlugins,
+  "install-tooling": cmdInstallTooling,
   "install-tailscale": cmdInstallTailscale,
   bootstrap: cmdBootstrap,
   all: cmdAll,

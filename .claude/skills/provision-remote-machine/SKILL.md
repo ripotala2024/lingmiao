@@ -44,10 +44,11 @@ node .claude/skills/provision-remote-machine/driver.mjs probe \
 |---|---|
 | `probe` | 只读探测 OS / arch / node / claude / tailscale / sudo / 网络 |
 | `install-node` | 装 node 22+（NodeSource）**和 git** |
-| `install-claude` | 装 `@anthropic-ai/claude-code`（npmmirror 源） |
+| `install-claude` | 装 claude code，**官方原生脚本不是 npm** |
 | `push-config` | 白名单重建远端 `settings.json`（含模型映射）+ cnb git 凭据 |
 | `verify-api` | 两段验证：`/v1/models` + **真跑一次推理** |
-| `install-plugins` | 加 5 个 marketplace + 装 5 个插件 |
+| `install-plugins` | 加 5 个 marketplace + 装 5 个插件 + disable 1 个 |
+| `install-tooling` | codex / bun / agent-browser / rtk / LSP（对齐 `lingmiao_init.rs`） |
 | `install-tailscale` | 装 tailscale（`LM_TS_AUTHKEY` 可自动入网） |
 | `bootstrap` | 让远端 claude 自己装 CloudCLI 并起服务 |
 | `all` | 按序跑完上面除 tailscale 外的全部 |
@@ -61,10 +62,31 @@ node $D probe          --host 1.2.3.4 --user ubuntu
 node $D install-node   --host 1.2.3.4 --user ubuntu
 node $D install-claude --host 1.2.3.4 --user ubuntu
 node $D push-config    --host 1.2.3.4 --user ubuntu
-node $D verify-api     --host 1.2.3.4 --user ubuntu   # 必须 200 再往下
+node $D verify-api     --host 1.2.3.4 --user ubuntu   # 两段都过再往下
 node $D install-plugins --host 1.2.3.4 --user ubuntu
+node $D install-tooling --host 1.2.3.4 --user ubuntu
 node $D bootstrap      --host 1.2.3.4 --user ubuntu
 ```
+
+## 清单的权威产地
+
+`MARKETPLACES` / `INSTALL_PLUGINS` / `DISABLE_PLUGINS` / `NPM_PACKAGES`
+照抄 **`src-tauri/src/lingmiao_init.rs`**（文件开头四个 const），
+**不是**本机 `~/.claude/settings.json` 的 `enabledPlugins`。
+改了那个文件，这边要跟着改。
+
+覆盖的是 `lingmiao_init.rs` 八个步骤里的七个：
+
+| 步骤 | 对应子命令 |
+|---|---|
+| `claude`（原生安装） | `install-claude` |
+| `market`（市场 + 插件） | `install-plugins` |
+| `npm`（`@openai/codex`） | `install-tooling` |
+| `bun`（记忆服务依赖） | `install-tooling` |
+| `browser`（agent-browser + Chromium） | `install-tooling` |
+| `rtk`（Token 压缩） | `install-tooling` |
+| `lsp`（ts + python） | `install-tooling` |
+| `git`（残留清理） | 不做——那是针对存量本机环境的清理 |
 
 密钥认证把 `--key ~/.ssh/id_ed25519` 加上，并且不设 `LM_SSH_PASSWORD`。
 
@@ -98,7 +120,9 @@ node .claude/skills/provision-remote-machine/driver.mjs all \
 
 实测结果（Ubuntu 24.04 aarch64 全新容器，全链路）：
 
-- node v22.23.4、git 2.43.0、claude 2.1.310、tailscale 1.104.2
+- node v22.23.4、git 2.43.0、claude 2.1.310（原生）、bun 1.4.4、tailscale 1.104.2
+- `install-tooling` 6/6：codex / bun / agent-browser / rtk /
+  typescript-language-server / pylsp 全部 `command -v` 可见
 - `verify-api`：`models_http=200 / models=20`，真实推理返回 `PONG`
 - `plugin list` 5/5（含私有源 `aib@lingmiaoai`）
 - `bootstrap`：远端 agent 自主装上 `@cloudcli-ai/cloudcli`（950 包约 4 分钟），
@@ -173,6 +197,18 @@ CloudCLI **绑 0.0.0.0 且 `/api/auth/status` 是 `needsSetup:true`**——
 - **`context-mode@context-mode` 已并入 aib，不要装。** 本机
   `enabledPlugins` 里那条是死条目（`extraKnownMarketplaces` 里没有对应源）。
 
+- **claude 走官方原生脚本，不是 npm。** `lingmiao_init.rs:40` 的注释写明
+  「不再走 npm，改由官方原生安装脚本」——原生版自带后台自动更新。
+  命令是 `curl -fsSL https://claude.ai/install.sh | bash`，装进
+  `~/.local/bin`，**不需要 sudo**。但非交互 shell 的 PATH 里常常没有那个
+  目录，所以每个后续步骤的脚本开头都要
+  `export PATH="$HOME/.local/bin:$PATH"`，否则 `claude: command not found`。
+
+- **`plugin disable` 的输出要自己开一个判定窗口。** 不开的话它对「没装过
+  的插件」报的错会落在上一个 `LM_STEP` 窗口里，把**装好的** codex 误报成
+  失败（实测过）。driver 里用 `LM_SKIP:` 前缀让它永不进失败判定。
+  另外 `already installed` 是成功语义（带 ✔），也要显式排除。
+
 - **不装 nginx。** `tailscale serve` 直接给 HTTPS（MagicDNS 域名 + 自动
   证书），不用自备域名、不用暴露端口到公网。少一个组件要维护。
 
@@ -201,4 +237,6 @@ CloudCLI **绑 0.0.0.0 且 `/api/auth/status` 是 `needsSetup:true`**——
 | bootstrap 里远端 agent 反问「包名是什么」 | prompt 没给够事实，包名是 `@cloudcli-ai/cloudcli` |
 | `⚠ plugin list 显示没装上任何插件` | 远端缺 git，跑 `install-node` 补 |
 | `失败 1 项: pg:aib@lingmiaoai` | cnb token 无效或过期，查 `lingmiao.json` 的 `git_token` |
+| `claude: command not found`（node 明明装了） | 原生安装在 `~/.local/bin`，脚本开头缺 `export PATH="$HOME/.local/bin:$PATH"` |
+| `install-tooling` 里 `lsp-py` 失败 | Ubuntu 24.04 是 PEP 668 externally-managed；driver 已按 pipx → pip --user → apt python3-pylsp 三级回退，全失败才报 |
 | `Permission denied (publickey,password)` 重试后仍失败 | 密码/密钥真的不对，或目标禁用了密码认证 |
