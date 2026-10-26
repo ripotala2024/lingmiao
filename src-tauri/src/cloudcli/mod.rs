@@ -133,6 +133,18 @@ fn local_credentials_present(cfg: &CloudCliConfig) -> bool {
     !cfg.username.is_empty() && !cfg.password.is_empty()
 }
 
+impl CloudCliConfig {
+    /// 本机账号。字段保持私有（密码不该被模块外随手读写），这两个读取器给
+    /// `webview.rs` 的本机分支用。
+    pub(super) fn local_username(&self) -> &str {
+        &self.username
+    }
+
+    pub(super) fn local_password(&self) -> &str {
+        &self.password
+    }
+}
+
 /// 只读文件 + 解析，**不判本机凭据是否齐全**。接受路径参数以便测试。
 fn load_config_at(path: &Path) -> Option<CloudCliConfig> {
     let raw = std::fs::read_to_string(path).ok()?;
@@ -419,17 +431,6 @@ async fn cached_or_fresh_token(
 /// 取代批次 3 的 `launch_token()`（它只认本机配置）：远程条目的地址与凭据来自
 /// `config.remotes` 里的那一条，而缓存必须按 target 分区（见 `TOKEN_CACHE`）。
 // 唯一消费者是 `webview::cloudcli_open_window`。
-/// 本机的 launch token。**Task 3 会删掉它**（届时 webview 按 target 自己解析凭据）；
-/// 留在这里只为让本 task 的改动独立可编译、可提交。
-pub(super) async fn launch_token() -> Result<String, String> {
-    let cfg = tokio::task::spawn_blocking(load_config)
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "cloudcli.credentials.missing".to_string())?;
-    let base = resolve_base_url(Some(&cfg));
-    launch_token_for(&base, &cfg.username, &cfg.password).await
-}
-
 pub(super) async fn launch_token_for(
     base_url: &str,
     username: &str,

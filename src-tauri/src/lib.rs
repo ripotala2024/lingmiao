@@ -335,8 +335,10 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             // ⚠️ 这个 handler 对**所有**窗口生效。hide-on-close 只对主窗口成立——
-            // 它有托盘/Dock 唤回入口,而 CloudCLI 窗口(label `cloudcli-local`)没有:
-            // 托盘「显示灵妙」与 Dock Reopen 都只认 `main`(见 show_main_window)。
+            // 它有托盘/Dock 唤回入口,而 CloudCLI 窗口没有: 托盘「显示灵妙」与
+            // Dock Reopen 都只认 `main`(见 show_main_window)。CloudCLI 的窗口现在
+            // 不止一个——本机是 `cloudcli-local`,每台远程机是 `cloudcli-remote-<id>`,
+            // 它们一律落在这道守卫的 false 分支(label 生成带固定前缀,永不产出 `main`)。
             // 不加这道守卫,用户点 CloudCLI 窗口的红灯只是把它隐藏,进程里留着一个
             // 持有 JWT 的 webview,而且没有任何入口能把它找回来。
             let is_main = window.label() == "main";
@@ -456,6 +458,7 @@ pub fn run() {
             cloudcli::service::cloudcli_stop_service,
             cloudcli::install::cloudcli_env_and_plan,
             cloudcli::webview::cloudcli_open_window,
+            cloudcli::webview::cloudcli_close_window,
             cloudcli::remotes::cloudcli_list_remotes,
             cloudcli::remotes::cloudcli_save_remote,
             cloudcli::remotes::cloudcli_delete_remote,
