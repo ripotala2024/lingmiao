@@ -1,12 +1,18 @@
 # CloudCLI 在 Windows 上的全链路实测 · 记录
 
-> **状态：待实测。** 本文档的骨架、操作指令与上游源码核实由 agent 完成；标 `⬜ 待填`
-> 的格子需要一台能跑 `pnpm tauri dev` 的 Windows 真机，agent 跑不了（本机是
-> macOS/aarch64，连 `cargo check --target x86_64-pc-windows-msvc` 都撞在
-> `aws-lc-sys` 的 build script 上——它要 MSVC 工具链）。
+> **状态：Windows 格子待实测；macOS 侧的对照基线已实测（见文末）。**
 >
-> **在这些格子填上实际观测值之前，批次 4 不算交付完成**（Spec A §3.9 把 Windows
-> 列为首发平台，§7.2 的四条未验证项是本批次点名要清掉的账）。
+> 用户 2026-10-26 明确说明目前没有 Windows 机器，决定先确保 macOS 上的新功能是对的、
+> 再想办法验 Windows。所以本文档现在分两部分：标 `⬜ 待填` 的 Step 1-6 等真机；
+> 文末「macOS 侧已实测的部分」是同一批逻辑在本机的真实观测值，可作为真机比对的基线。
+>
+> 本文档的骨架、操作指令与上游源码核实由 agent 完成。标 `⬜ 待填` 的格子需要一台能跑
+> `pnpm tauri dev` 的 Windows 真机——本机是 macOS/aarch64，连
+> `cargo check --target x86_64-pc-windows-msvc` 都撞在 `aws-lc-sys` 的 build script
+> 上（它要 MSVC 工具链），所以 `#[cfg(windows)]` 那段**在这台机器上从未被类型检查过**。
+>
+> **Spec A §3.9 把 Windows 列为首发平台，§7.2 的四条仍是未清的账**——这个分支合并
+> 不代表那笔账结了。
 
 关联：`docs/superpowers/plans/2026-10-28-cloudcli-settings-batch4.md` Task 7 ·
 Spec A §3.9 / §7.2 / §8 · `AGENTS.md` cloudcli 约束④⑥⑧⑨⑩⑪
@@ -202,9 +208,48 @@ origin，守卫不匹配，不注入。**同源 iframe** 会被注入——但�
 
 ---
 
+---
+
+## macOS 侧已实测的部分（2026-10-26，可作为 Windows 的对照基线）
+
+用户目前没有 Windows 机器，所以先把**同一批逻辑在 macOS 上能真实验证的**跑掉。
+下面每条都是对真实服务 / 真实文件 / 真实 token 的观测，不是单测断言。
+跑法：`cd src-tauri && cargo +stable test cloudcli -- --ignored --nocapture`
+（会改凭据的 `live_hand_fill` 与会起停服务的 `live_started_by_us` 需单独跑）。
+
+| 项 | 实测值 | 对 Windows 意味着什么 |
+| --- | --- | --- |
+| 本机环境 | macOS 27.0.1 · node 22.12.0（nvm） · cloudcli 1.37.5.4 · 服务 pid 82536 绑 `0.0.0.0:3001` | — |
+| 真实 marker 内容 | `{"pid":82536,"host":"0.0.0.0","port":3001,"url":"http://localhost:3001","installMode":"npm","appRoot":"…/lib/node_modules/@cloudcli-ai/cloudcli","updatedAt":"…"}` | Step 3 要比对 Windows 上同一个文件的字段，尤其 `host` 是否也是 `0.0.0.0` |
+| 真实 `GET /health` 响应 | `{"status":"ok","timestamp":"2026-10-26T04:14:40.449Z","installMode":"npm","version":"1.37.5.4"}` | 形状与 Spec A §5.4 文档一致；`parse_health` 正确取出四段版本 `1.37.5.4` 与 `installMode` |
+| 探测超时真生效 | 打 RFC 5737 保留网段 `192.0.2.1:3001` → **4.004s 放手**（上限 4s），没挂到既有的 10 秒 | 同一个常量，Windows 上行为应一致 |
+| **token 按 target 分区（Review Focus 1）** | 真登录一次拿到合法 JWT（`token_usable` 判为可用——正是不分区时会被远程误用的原因）。缓存里**只有**本机那个键：远程 target 不命中、同机换账号不命中、尾斜杠归一化到同一个键 | 分区是纯 Rust 逻辑，与平台无关。**Windows 上仍要走 Step 5 第 5 条**验「真的点两下」的端到端 |
+| 真 marker 的同源对 | `resolve_base_url` → `http://localhost:3001`；打开 `http://localhost:3001/`、注入守卫 `http://localhost:3001`（**url 带尾斜杠而 origin 不带**，这正是「origin 必须从 `Url` 回取而不是拼」的理由）；守卫在 `setItem` 之前 | 同一条解析逻辑。Windows 上要验的是 WebView2 的**注入时机**（Step 4），不是这个配对 |
+| 旧 schema 迁移 | 用户真实的 `~/.lingmiao/cloudcli.json` 当时是旧 schema（字段只有 `baseUrl` / `username` / `password`，无 `remotes`），`#[serde(default)]` 读成空数组，权限 `-rw-------`（0600） | Windows 无 POSIX 位，那边的权限保护本就不存在（既有状况，不是本批次引入） |
+| 既有 live 测试 | `live_auth_status_degrades_instead_of_erroring` · `live_service_status_reports_external_service_as_readonly` · `live_probe_matches_this_machine` · `live_install_plan_for_manual_review` 全过 | 外部启动的服务被正确判为只读（`owned_by_us=false`），对应 Step 6 第 1 条 |
+
+**macOS 上仍未验的**（需要真跑 app 的桌面交互，见另一份终端 sample 文档）：
+webview 窗口的真实注入与外链导航后 token 必须为 null、多远程窗口并存、删条目连带关窗口、
+同一条目点两次聚焦。本机 1420 端口被另一个开发服务器占着（`tauri.conf.json` 是
+`strictPort`），没有去动它。
+
+**`pid_alive` 的 Windows 分支在 macOS 上从未被类型检查过**——`cargo check --target
+x86_64-pc-windows-msvc` 撞在 `aws-lc-sys` 的 build script（要 MSVC 工具链）上。
+已做的替代验证：把 `pid_alive` 抽进一个 scratch crate 交叉编译到
+`x86_64-pc-windows-msvc`（Finished），并逐个核对 `windows-sys-0.61.2` 的 vendored
+源码签名（`HANDLE = *mut c_void`、`BOOL = i32`、`NTSTATUS = i32`、
+`STILL_ACTIVE = 0x103`、`PROCESS_QUERY_LIMITED_INFORMATION = 4096u32`）。
+**那不是运行时验证**，Step 5 第 1-4 条仍然必须在真机上跑。
+
+顺带在 macOS 上修掉了 unix 分支自己的一个缺陷：`u32::MAX as i32` 是 `-1`，而
+`kill(-1, 0)` 的语义是「发给所有有权限的进程」、返回 0，于是把一个不可能存在的 pid
+判成存活——marker 里的 pid 来自一个我们不写的 json 文件，垃圾值可达。
+
+---
+
 ## 结论
 
-⬜ 待填：
+⬜ 待填（Windows 真机到手后）：
 
 1. Windows 上哪些成立
 2. 哪些不成立
