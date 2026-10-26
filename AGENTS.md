@@ -78,6 +78,12 @@ ErrorBoundary  (全局兜底)
 >
 > **`canOpenRemote` 由卡片与右栏菜单共用，不各自推导**（`launchState.ts` import `remoteState.ts`，这是两个目录之间唯一的跨目录依赖，方向与既有的 `launchState → cloudcli/types` 一致）——两处都要回答「这台机器现在能不能打开」，各写一遍的后果是其中一处漏了 `probing` 态，那时点下去会用一个还没探到的地址去建窗口。「探测中」与「离线」**不许合并成一个灰态**：合并的话用户在慢网络下会看到「离线」然后跳成「在线」，于是不再信这个指示器。
 >
+> **每张卡片都要有自己的错误行**（`s.hooksPanelErrorRow`，`AccountCard` / `RemoteCard` 同形状）——后端为失败路径专门产出了 i18n key（`webview.rs` 冒泡 `launch_token_for` 的错误，`auth.rs` 分类成 `badCredentials` / `unreachable`），`void invoke(...)` 会把它丢掉，而用户看到的是「点了什么都没发生」，与成功无法区分。右栏入口会 toast 同一个错误，所以同一个失败在一处有说法、在另一处静默，更让人困惑。**保存失败时表单保持打开**（关掉用户就得从头再填）。
+>
+> **「撤销访问」类的收尾动作不许挂在主操作成功之后**——删远程条目时 `cloudcli_close_window` 必须在 `finally` 里跑，不能 `await delete` 之后才调：删除失败（磁盘满、权限）时 `await` 抛出会让关窗口永不执行，而用户按的是「确认删除」，于是既没看到失败、又留着一个持有 7 天 JWT 的窗口活着。两件事的目标都是「别再让那个页面用着这份凭据」，不该互相依赖（`cloudcli_close_window` 本身幂等）。
+>
+> **带 `entry` prop 的表单组件必须给 `key`**（`key={editing?.id ?? "new"}`）——`useState(entry?.x)` 只在挂载时播种，换条目时不换 key 会让表单继续显示上一条的值而提交带**新条目的 id**，于是新条目被整体覆盖成旧条目的字段；空密码还会走「沿用原密码」分支，结果是一组用户从没输入过的凭据配对。不报错、不变红，只是列表里两行指向同一台机器。
+>
 > **列表类命令的返回值要验形状，不只是 catch**（`Array.isArray`）——`cloudcli_list_remotes` 返回非数组时 `.map` 的 TypeError 会被 `ErrorBoundary` 吃成整页空白：卡片那侧炸掉的是 node / 安装 / 服务 / 账号四张卡片，入口那侧炸掉的是整个项目页，而根因只是远程列表读不到。两处各有一条测试钉住。
 >
 > **右栏入口单独一个目录**（`src/components/cloudcli-entry/`：`CloudCliLaunchButton` + `launchState.ts` 的纯判定）——它挂在右栏、与设置对话框无关（面板可能根本没打开过），两者的渲染时机、可见性条件、测试夹具都不同。入口的判据（服务在不在 + 凭据配没配）与面板卡片的判据（能不能停服务 / 能不能注册）也不是同一组事实，所以**不并进 `app-settings/cloudcli/types.ts`**。

@@ -56,7 +56,15 @@
 
   **分批偏差声明（沿用前三批）**：Spec A §3.10 要求首次合入即交齐全部证据，用户在 2026-10-25 明确要求分批，用户指示优先于设计文档的流程约束。**本批次是最后一批，§7.1 与 §7.2 的证据表在此备齐，偏差到此结束。**
 
-  回归：前端 `pnpm test` **603/603**（基线 571 + 32 条新）、`pnpm build` 通过、`pnpm lint` 不新增（8 error + 17 warning 全在既有的 `.claude/skills/run-release/release.mjs` 与 `scripts/encrypt-config.ts`）；Rust `cargo +stable test` **383 passed / 7 ignored**（基线 355 + 28 条新）。UI 截图：远程卡片的空态 / 在线 / 离线 / 探测中 / 表单 / 删除确认，右栏入口的单台直接点击 / 多台下拉 / 离线项禁用，暗色与亮色各一套。
+  **三条由终审 reviewer 逮到的缺陷，都修了：**
+
+  1. **`<RemoteForm>` 缺 `key`，换条目编辑会写错条目（数据损坏）。** `RemoteForm` 用 `useState(entry?.name ?? "")` 播种草稿，那只在挂载时跑一次。不取消就去编辑第二条时，表单继续显示第一条的值，而提交带的是**第二条的 id**——于是第二条被整体覆盖成第一条的名字、地址、用户名，列表里两行指向同一台机器，用户的第二台服务器登记被销毁。更糟的是空密码走「沿用原密码」分支，所以它保留自己的密码却穿着别人的地址和用户名——一组用户从没输入过的凭据配对，打开时 401 而卡片仍说它没问题。修法是 `key={editing?.id ?? "new"}`。
+
+  2. **远程卡片完全没有错误出口，三条路径静默。** 后端为这些路径专门产出了 i18n key（`webview.rs` 把 `launch_token_for` 的错误原样冒泡，`auth.rs` 分类成 `badCredentials` / `unreachable`），而卡片用 `void invoke(...)` 把它丢掉：用户点一台「在线」机器的打开、密码是错的 → **没有窗口、没有提示、状态行还写着在线**，与「点了什么都没发生」无法区分。而右栏入口会 toast 同一个错误，所以同一个失败在一处有说法、在另一处静默。保存失败同理（表单看起来按了没反应）。**删除失败那条还有安全边**：`await cloudcli_delete_remote` 抛出使 `cloudcli_close_window` 永不执行——用户按的是「确认删除」，却既没看到失败，又留着一个持有 7 天 JWT 的窗口活着。现在卡片有自己的错误行（与 `AccountCard` 同形状），打开加了 `catch`，关窗口移到 `finally`、不挂在删除成功之后（两件事的目标都是「别再让那个页面用着这份凭据」，不该互相依赖，而 `cloudcli_close_window` 本身幂等）。
+
+  3. **`cloudcli_reset` 丢弃「清本机凭据」的结果后仍报成功。** 那一步之前已经备份并删掉了 `auth.db`——不可逆、已经做了。清凭据失败却返回 `Ok` 的话，用户看到的是「重置成功 + 备份路径」，而磁盘上明文密码还在、面板仍显示「已接入」一个不复存在的账号。`remotes` 非空时这一步是**写**文件（比删文件更容易失败），所以比原来那句 `let _ = remove_file(..)` 更需要把结果带出来。抽成 `clear_local_credentials_at` 并 `?` 传播；文件本来就不存在仍算成功（用户的目标已经达成）。
+
+  回归：前端 `pnpm test` **607/607**（基线 571 + 36 条新）、`pnpm build` 通过、`pnpm lint` 不新增（8 error + 17 warning 全在既有的 `.claude/skills/run-release/release.mjs` 与 `scripts/encrypt-config.ts`）；Rust `cargo +stable test` **384 passed / 7 ignored**（基线 355 + 29 条新）。UI 截图：远程卡片的空态 / 在线 / 离线 / 探测中 / 表单 / 删除确认，右栏入口的单台直接点击 / 多台下拉 / 离线项禁用，暗色与亮色各一套。
 
 - fix(settings): 修掉「把命令送进内嵌终端」这条通路的无接收方与错投。agent 升级、happy 登录、CloudCLI 安装共用一条 window 事件通路，接收方是 `ProjectPage`。两个缺陷同源于「`ProjectPage` 为**每个**打开过的项目常驻挂载」（`App.tsx` 的 `mountedProjects.map`，用 `visible` prop 切 CSS 显隐，并不卸载）：① 冷启动后没打开过任何项目时 `mountedProjectIds` 是空数组，一个接收方都没有，命令派发出去无人执行、**完全静默**，而项目选择页自己有设置入口，这条路用户真能走到；② 开了多个项目时每个实例各收一遍，`npm install -g` 在几个终端并发跑抢同一个全局目录（CloudCLI 那条要 10 分钟且会编译 `better-sqlite3`），不可见的项目还被强行打开 shell 面板。
 
