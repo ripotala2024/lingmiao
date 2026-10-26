@@ -278,6 +278,54 @@ mod tests {
         }
     }
 
+    /// 对本机真实服务联调（把 `localhost:3001` 当成一台「远程机」）。
+    ///
+    /// `parse_health` 的形状断言来自 Spec A §5.4 的文档，这条验的是**真服务真的这么答**。
+    #[tokio::test]
+    #[ignore = "需要本机 CloudCLI 服务，手动联调用"]
+    async fn live_health_parses_the_real_servers_response() {
+        let client = reqwest::Client::new();
+        let resp = client
+            .get("http://localhost:3001/health")
+            .timeout(REMOTE_PROBE_TIMEOUT)
+            .send()
+            .await
+            .expect("服务该在跑");
+        assert!(resp.status().is_success(), "status={}", resp.status());
+        let body = resp.text().await.unwrap();
+        eprintln!("真实 /health 响应 = {body}");
+        let h = parse_health(&body).expect("真服务的响应必须能被 parse_health 解析");
+        assert!(h.reachable);
+        eprintln!(
+            "解析出 version={:?} install_mode={:?}",
+            h.version, h.install_mode
+        );
+    }
+
+    /// 关机的远程机：**必须在探测超时内放手，而不是挂到既有的 10 秒**。
+    ///
+    /// 这是 `REMOTE_PROBE_TIMEOUT` 存在的全部理由（关机的远程机 × N 台 = 用户盯着
+    /// 转圈 10N 秒），而一个常量值本身测不出来——只有真发一次请求才算证实。
+    #[tokio::test]
+    #[ignore = "打一个不可达地址，手动联调用"]
+    async fn live_an_unreachable_host_gives_up_within_the_probe_timeout() {
+        // 192.0.2.0/24 是 RFC 5737 保留的测试网段，保证不可达（会超时而非立刻被拒）。
+        let started = std::time::Instant::now();
+        let client = reqwest::Client::new();
+        let r = client
+            .get("http://192.0.2.1:3001/health")
+            .timeout(REMOTE_PROBE_TIMEOUT)
+            .send()
+            .await;
+        let elapsed = started.elapsed();
+        assert!(r.is_err(), "不可达地址不该成功");
+        eprintln!("不可达地址耗时 = {elapsed:?}（上限 {REMOTE_PROBE_TIMEOUT:?}）");
+        assert!(
+            elapsed < Duration::from_secs(6),
+            "探测超时没生效，耗时 {elapsed:?}",
+        );
+    }
+
     #[test]
     fn an_address_without_a_port_keeps_the_origin_portless() {
         // Review Focus 2：443 不出现在序列化后的 origin 里。归一化必须走 Url 回取，

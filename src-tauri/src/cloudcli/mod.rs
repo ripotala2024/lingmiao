@@ -1142,6 +1142,55 @@ mod tests {
         eprintln!("credentials_saved = {}", st.credentials_saved);
     }
 
+    /// **Review Focus 1 在真实 token 上的验证。**
+    ///
+    /// 分区逻辑有纯函数单测（`token_key` 的四种情形），但那些只证明「键不同」。
+    /// 这条证明的是**真的登录一次、真的拿到一个合法 JWT 之后，另一个 target 的查询
+    /// 不会命中它**——也就是「点了本机再点远程，不会把本机 token 注入远程页面」。
+    ///
+    /// 本机服务充当「本机」，一个假的远程地址充当「远程机」（它不需要可达：判据是
+    /// 缓存里有没有它的键，而不是能不能登上去）。
+    #[tokio::test]
+    #[ignore = "需要本机 CloudCLI 服务与已配凭据，手动联调用"]
+    async fn live_a_real_local_token_never_satisfies_a_remote_target() {
+        let Some(cfg) = load_config() else {
+            eprintln!("本机凭据未配置，跳过");
+            return;
+        };
+        let local_base = resolve_base_url(Some(&cfg));
+        let username = cfg.local_username().to_string();
+
+        // 真登录一次，拿一个真 token 进缓存。
+        let token = launch_token_for(&local_base, &username, cfg.local_password())
+            .await
+            .expect("本机该能登上去");
+        assert!(token.starts_with("ey"), "该是个 JWT: {}", &token[..2.min(token.len())]);
+        assert!(
+            jwt::token_usable(&token, chrono::Utc::now().timestamp()),
+            "刚拿到的 token 必须判为可用——这正是不分区时会被远程 target 误用的原因",
+        );
+
+        let cache = TOKEN_CACHE.lock();
+        let local_key = token_key(&local_base, &username);
+        assert!(cache.contains_key(&local_key), "本机的键该在缓存里");
+
+        // 同一个用户名、不同机器 → 必须是另一个键，缓存里不该有它。
+        let remote_key = token_key("https://box.example.com", &username);
+        assert!(
+            !cache.contains_key(&remote_key),
+            "远程 target 命中了本机的 token —— 这就是「远程显示在线、点开停在登录页」的真因",
+        );
+        // 同一台机器、另一个账号 → 同样是另一个键。
+        let other_account = token_key(&local_base, "someone-else");
+        assert!(!cache.contains_key(&other_account), "换账号必须换键");
+        // 尾斜杠不是另一台机器（否则每次点击多一次登录往返）。
+        assert!(
+            cache.contains_key(&token_key(&format!("{local_base}/"), &username)),
+            "尾斜杠该归一化到同一个键",
+        );
+        eprintln!("缓存里有 {} 个 target 的 token", cache.len());
+    }
+
     #[test]
     fn reset_backs_up_before_deleting() {
         // Review Focus 4 的一半：备份必须在删除之前落地。顺序反了的后果是

@@ -240,6 +240,34 @@ pub async fn cloudcli_close_window(
 mod tests {
     use super::*;
 
+    /// 对本机真实 marker 联调：**打开的 URL 与注入的 origin 必须同源**。
+    ///
+    /// 纯函数单测用的是写死的地址串。这条用的是 `~/.cloudcli/local-server.json` 里
+    /// 真实那一个——本机实测它写的是 `localhost` 而 `DEFAULT_BASE_URL` 是
+    /// `127.0.0.1`，两者 localStorage 不互通，错配的表现是「弹出窗口、停在登录页」
+    /// 而面板上刚写着「账号已连接」。
+    #[test]
+    #[ignore = "依赖本机 marker 文件，手动联调用"]
+    fn live_the_real_marker_address_produces_a_matching_origin_pair() {
+        let base = crate::cloudcli::resolve_base_url(crate::cloudcli::load_config().as_ref());
+        eprintln!("resolve_base_url 实际给出 = {base}");
+        let launch = resolve_launch(&base).expect("真实地址必须可解析");
+        eprintln!("打开 url = {}  注入 origin = {}", launch.url, launch.origin);
+        let parsed = tauri::Url::parse(&launch.url).unwrap();
+        assert_eq!(
+            parsed.origin().ascii_serialization(),
+            launch.origin,
+            "同源对不一致——页面会读不到 token",
+        );
+        // 守卫串必须与页面里 window.location.origin 的值逐字相等。
+        let script = injection_script(&launch.origin, "fake-token-for-shape-check");
+        assert!(
+            script.contains(&format!("{:?}", launch.origin)),
+            "守卫里没有那个 origin:\n{script}",
+        );
+        eprintln!("注入脚本 =\n{script}");
+    }
+
     #[test]
     fn the_navigated_url_and_the_guarded_origin_always_agree() {
         // Review Focus 2：localhost 与 127.0.0.1 是两个 origin，localStorage 不互通。
