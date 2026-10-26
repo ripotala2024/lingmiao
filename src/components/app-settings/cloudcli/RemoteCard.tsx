@@ -34,6 +34,16 @@ export function RemoteCard({ busy }: { busy: boolean }) {
   const [editing, setEditing] = useState<CloudCliRemote | null | undefined>(undefined);
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /**
+   * 失败原因（i18n key）。**这张卡片必须有自己的错误行**，与 `AccountCard` 同形状。
+   *
+   * 后端为这些路径专门产出了 i18n key（`webview.rs` 把 `launch_token_for` 的错误
+   * 原样冒泡，`auth.rs` 分类成 `badCredentials` / `unreachable`）。把它丢掉的后果是
+   * 「用户点一台在线机器的打开，密码是错的 → 没有窗口、没有提示、状态行还写着在线」
+   * ——与「点了什么都没发生」无法区分。右栏入口会 toast 同一个错误，所以同一个失败
+   * 在一处有说法、在另一处静默，更让人困惑。
+   */
+  const [error, setError] = useState("");
 
   /**
    * 探一台。**各自降级**：一台关机不该影响别的条目的显示。
@@ -73,9 +83,23 @@ export function RemoteCard({ busy }: { busy: boolean }) {
     void reload();
   }, [reload]);
 
+  /**
+   * 打开一台。**不能是 `void invoke(...)`**：那样丢掉的是后端专门为这条路径产出的
+   * 原因（凭据不对 / 机器不可达），而用户看到的是「点了什么都没发生」。
+   */
+  const handleOpen = useCallback(async (id: string) => {
+    setError("");
+    try {
+      await invoke("cloudcli_open_window", { target: id });
+    } catch (e) {
+      setError(String(e));
+    }
+  }, []);
+
   const handleSubmit = useCallback(
     async (draft: RemoteDraft) => {
       setSaving(true);
+      setError("");
       try {
         const id = await invoke<string>("cloudcli_save_remote", {
           id: editing?.id ?? null,
@@ -89,6 +113,11 @@ export function RemoteCard({ busy }: { busy: boolean }) {
         // 保存后立刻探一次并显示结果——这是对「远程保存不做 login 校验」的补偿：
         // 用户至少能看到我们有没有连上那台机器。
         await probeOne(id);
+      } catch (e) {
+        // **表单保持打开**：关掉用户就得从头再填一遍。Rust 的
+        // `normalize_remote_address` 与前端 `addressUsable` 是两份独立实现
+        // （`tauri::Url` vs `new URL`），这行错误正是「哪天分叉了」唯一会显示出来的地方。
+        setError(String(e));
       } finally {
         setSaving(false);
       }
@@ -99,14 +128,25 @@ export function RemoteCard({ busy }: { busy: boolean }) {
   const handleDelete = useCallback(
     async (id: string) => {
       setSaving(true);
+      setError("");
       try {
         await invoke("cloudcli_delete_remote", { id });
-        // **连带关窗口**：窗口里是一个持有 token 的 webview，而它的凭据刚被删掉。
-        // 不关的话用户以为撤销了访问，而那个页面还活着。
-        await invoke("cloudcli_close_window", { target: id });
         setConfirmingDelete(null);
         await reload();
+      } catch (e) {
+        // 删除失败必须说出来：用户点的是「确认删除」，静默失败会让他以为条目没了。
+        setError(String(e));
       } finally {
+        // **关窗口不挂在删除成功之后**：窗口里是一个持有 7 天 JWT 的 webview，而
+        // 用户刚刚按了「确认删除」。删除失败（磁盘满、权限）时把窗口留着，就是
+        // 「用户以为访问已撤销而那个页面还活着」。两件事的目标都是「别再让那个页面
+        // 用着这份凭据」，所以不该互相依赖；`cloudcli_close_window` 本身是幂等的。
+        try {
+          await invoke("cloudcli_close_window", { target: id });
+        } catch {
+          // 关窗口失败不覆盖上面那条更要紧的原因。窗口关不掉是 Tauri 侧的事，
+          // 用户能自己点红灯关掉；删除失败才是他需要知道的。
+        }
         setSaving(false);
       }
     },
@@ -151,7 +191,7 @@ export function RemoteCard({ busy }: { busy: boolean }) {
                         : { ...s.hooksPanelSecondaryBtn, ...s.hooksPanelBtnDisabled }
                     }
                     disabled={!openable}
-                    onClick={() => void invoke("cloudcli_open_window", { target: r.id })}
+                    onClick={() => void handleOpen(r.id)}
                   >
                     {t("cloudcli.remote.open")}
                   </button>
@@ -205,6 +245,12 @@ export function RemoteCard({ busy }: { busy: boolean }) {
 
       {editing !== undefined ? (
         <RemoteForm
+          // **key 不可省**：`RemoteForm` 用 `useState(entry?.name ?? "")` 播种草稿，
+          // 那只在挂载时跑一次。不换 key 的话「不取消就去编辑另一条」会让表单继续
+          // 显示上一条的值，而提交带的是新条目的 id——新条目被整体覆盖成旧条目的
+          // 名字/地址/用户名，两行指向同一台机器。空密码还会走「沿用原密码」分支，
+          // 于是它保留自己的密码却穿着别人的地址，是一组用户没输入过的凭据配对。
+          key={editing?.id ?? "new"}
           entry={editing}
           busy={disabled}
           onSubmit={(d) => void handleSubmit(d)}
@@ -228,6 +274,9 @@ export function RemoteCard({ busy }: { busy: boolean }) {
         <Info size={13} strokeWidth={2} />
         <span>{t("cloudcli.remote.localOnlyActions")}</span>
       </div>
+
+      {/* 后端错误串是纯 i18n key（不拼状态码），直接 t() 即可。 */}
+      {error ? <div style={s.hooksPanelErrorRow}>{t(error)}</div> : null}
     </div>
   );
 }

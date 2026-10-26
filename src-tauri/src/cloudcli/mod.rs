@@ -218,6 +218,29 @@ fn config_with_local_credentials(
     }
 }
 
+/// 落盘执行「清本机凭据、保留远程条目」。**失败必须报出来。**
+///
+/// 调用它的 `cloudcli_reset` 此前已经备份并删掉了 `auth.db`——不可逆、已经做了。
+/// 这一步失败却照样返回 `Ok` 的话，用户看到的是「重置成功 + 备份路径」，而磁盘上
+/// 明文密码还在、面板仍显示「已接入」一个不复存在的账号。
+///
+/// `remotes` 非空时这一步是**写**文件（比删文件更容易失败），所以它比原来那句
+/// `let _ = remove_file(..)` 更需要把结果带出来。
+fn clear_local_credentials_at(path: &Path, cfg: &CloudCliConfig) -> Result<(), String> {
+    if cfg.remotes.is_empty() {
+        // 留一个全空的 json 会让 `load_config` 返回 `None` 而文件还在，
+        // 行为等价但多一个让人困惑的残留文件。
+        match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            // 本来就没有这个文件 → 用户的目标已经达成，不是错误。
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("清除本地凭据失败: {e}")),
+        }
+    } else {
+        write_config_at(path, &config_after_local_reset(cfg))
+    }
+}
+
 fn config_after_local_reset(cfg: &CloudCliConfig) -> CloudCliConfig {
     CloudCliConfig {
         base_url: String::new(),
@@ -888,19 +911,18 @@ pub async fn cloudcli_reset() -> Result<String, String> {
     // 账号我们根本动不了。`remotes` 为空时才删文件——留一个全空的 json 会让
     // `load_config` 返回 `None` 而文件还在，行为等价但多一个让人困惑的残留文件。
     let local_target = tokio::task::spawn_blocking(|| {
-        let path = config_path().ok()?;
-        let cfg = load_config_at(&path)?;
+        let path = config_path()?;
+        // 没有配置文件 → 本机凭据本来就没有，无事可清。
+        let Some(cfg) = load_config_at(&path) else {
+            return Ok(None);
+        };
         // 作废哪个键要在清空字段**之前**算出来——清完就不知道本机账号是谁了。
         let target = (resolve_base_url(Some(&cfg)), cfg.username.clone());
-        if cfg.remotes.is_empty() {
-            let _ = std::fs::remove_file(&path);
-        } else {
-            let _ = write_config_at(&path, &config_after_local_reset(&cfg));
-        }
-        Some(target)
+        clear_local_credentials_at(&path, &cfg)?;
+        Ok::<_, String>(Some(target))
     })
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())??;
     if let Some((base, username)) = local_target {
         invalidate_token(&base, &username);
     }
@@ -1270,6 +1292,52 @@ mod tests {
         assert!(after.username.is_empty());
         assert!(after.password.is_empty());
         assert_eq!(after.remotes.len(), 1, "远程条目必须保留");
+    }
+
+    #[test]
+    fn clearing_the_local_account_reports_a_write_failure_instead_of_success() {
+        // `cloudcli_reset` 在这一步**之前**已经备份并删掉了 auth.db（不可逆、已经做了）。
+        // 如果清本地凭据这一步失败却照样返回 Ok，用户看到的是「重置成功 + 备份路径」，
+        // 而磁盘上明文密码还在、面板仍显示「已接入」一个不复存在的账号。
+        //
+        // `remotes` 非空时这一步是**写**文件（比删文件更容易失败），所以这条路径比
+        // 原来的 remove_file 更需要把结果带出来。
+        let dir = tempfile::tempdir().unwrap();
+        // 用一个「父目录是文件」的路径制造必然的写失败。
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, b"x").unwrap();
+        let unwritable = blocker.join("cloudcli.json");
+        let cfg = CloudCliConfig {
+            base_url: String::new(),
+            username: "me".into(),
+            password: "pw".into(),
+            remotes: vec![CloudCliRemote {
+                id: "r1".into(),
+                name: "box".into(),
+                base_url: "https://box.example.com".into(),
+                username: "u".into(),
+                password: "p".into(),
+            }],
+        };
+        assert!(
+            clear_local_credentials_at(&unwritable, &cfg).is_err(),
+            "写不进去必须报错，不能静默成功",
+        );
+
+        // 对照：正常路径下 remotes 保留、本机字段清空。
+        let ok_path = dir.path().join("cloudcli.json");
+        clear_local_credentials_at(&ok_path, &cfg).expect("正常路径该成功");
+        let after = load_config_at(&ok_path).expect("文件该还在");
+        assert!(after.username.is_empty());
+        assert_eq!(after.remotes.len(), 1);
+
+        // remotes 为空时删文件——留一个全空的 json 是个让人困惑的残留。
+        let empty = CloudCliConfig {
+            remotes: Vec::new(),
+            ..cfg.clone()
+        };
+        clear_local_credentials_at(&ok_path, &empty).expect("删文件该成功");
+        assert!(!ok_path.exists(), "没有远程条目时该把文件删掉");
     }
 
     #[test]

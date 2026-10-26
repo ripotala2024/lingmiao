@@ -21,6 +21,8 @@ const R1: CloudCliRemote = {
 /** 探测挂起不 resolve：用来观察「探测中」这个中间态。 */
 const PENDING = new Promise(() => {});
 
+const HEALTH_ONLINE = { reachable: true, version: "1.37.5", installMode: "npm" };
+
 function mockBackend({
   remotes = [R1],
   health = { reachable: true, version: "1.37.5", installMode: "npm" } as unknown,
@@ -146,6 +148,88 @@ describe("远程服务器卡片", () => {
     );
     render(<RemoteCard busy={false} />);
     expect(await screen.findByText("cloudcli.remote.empty")).toBeTruthy();
+  });
+
+  it("reseeds the form when switching from one entry to another", async () => {
+    // RemoteForm 用 useState(entry?.name ?? "") 播种草稿，那只在挂载时跑一次。
+    // 不给 <RemoteForm> 一个随条目变化的 key，换条目编辑时表单仍显示上一条的值——
+    // 而提交带的是**新条目的 id**。后果是 r2 被 r1 的名字/地址/用户名整体覆盖：
+    // 两行指向同一台机器，用户的第二台服务器登记被销毁。
+    //
+    // 更糟的是空密码走「沿用原密码」分支，于是 r2 保留自己的密码却穿着 r1 的
+    // 地址和用户名——一组用户从没输入过的凭据配对，打开时 401 而卡片仍说它没问题。
+    mockBackend({ remotes: [R1, { ...R1, id: "r2", name: "vps", baseUrl: "http://10.0.0.9:3001" }] });
+    render(<RemoteCard busy={false} />);
+    const edits = await screen.findAllByRole("button", { name: "cloudcli.remote.edit" });
+    fireEvent.click(edits[0]);
+    expect((screen.getByLabelText("cloudcli.remote.name") as HTMLInputElement).value).toBe("box");
+    // 不点取消，直接换编辑第二条——用户完全会这么做。
+    fireEvent.click(screen.getAllByRole("button", { name: "cloudcli.remote.edit" })[1]);
+    expect((screen.getByLabelText("cloudcli.remote.name") as HTMLInputElement).value).toBe("vps");
+    expect((screen.getByLabelText("cloudcli.remote.baseUrl") as HTMLInputElement).value).toBe(
+      "http://10.0.0.9:3001",
+    );
+  });
+
+  it("says why an open failed instead of doing nothing visible", async () => {
+    // 后端为这条路径专门产出了 i18n key（webview.rs 把 launch_token_for 的错误
+    // 原样冒泡，auth.rs 把它分类成 badCredentials / unreachable）。丢掉那个字符串
+    // 的后果是：用户点一台「在线」机器的打开，密码是错的 —— 没有窗口、没有提示、
+    // 状态行还写着在线。整个界面与「点了什么都没发生」无法区分。
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "cloudcli_list_remotes") return Promise.resolve([R1]);
+      if (cmd === "cloudcli_remote_health") return Promise.resolve(HEALTH_ONLINE);
+      if (cmd === "cloudcli_open_window")
+        return Promise.reject("cloudcli.login.badCredentials");
+      return Promise.resolve(undefined);
+    });
+    render(<RemoteCard busy={false} />);
+    fireEvent.click(await screen.findByRole("button", { name: "cloudcli.remote.open" }));
+    expect(await screen.findByText("cloudcli.login.badCredentials")).toBeTruthy();
+  });
+
+  it("says why a save failed and keeps the form open", async () => {
+    // Rust 的 normalize_remote_address 与前端 addressUsable 是两份独立实现
+    // （tauri::Url vs new URL）。它们现在对所有用例一致，而这行错误正是「哪天
+    // 分叉了」唯一会显示出来的地方。没有它，用户看到的是一个按了没反应的保存键。
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "cloudcli_list_remotes") return Promise.resolve([]);
+      if (cmd === "cloudcli_save_remote") return Promise.reject("cloudcli.remote.badAddress");
+      return Promise.resolve(undefined);
+    });
+    render(<RemoteCard busy={false} />);
+    fireEvent.click(await screen.findByRole("button", { name: "cloudcli.remote.add" }));
+    for (const [label, value] of [
+      ["cloudcli.remote.name", "box"],
+      ["cloudcli.remote.baseUrl", "https://box.example.com"],
+      ["cloudcli.remote.username", "me"],
+      ["cloudcli.remote.password", "pw"],
+    ]) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "cloudcli.remote.save" }));
+    expect(await screen.findByText("cloudcli.remote.badAddress")).toBeTruthy();
+    // 表单不许在失败后关掉——关了用户就得从头再填一遍。
+    expect(screen.getByRole("button", { name: "cloudcli.remote.save" })).toBeTruthy();
+  });
+
+  it("closes the window even when the delete itself fails, and says so", async () => {
+    // Review Focus 6 的失败分支：用户点了「确认删除」。删除失败（磁盘满、权限）时
+    // 若把关窗口挂在删除成功之后，那个持有 7 天 JWT 的窗口会继续活着，而用户以为
+    // 访问已被撤销 —— 且没有任何提示告诉他删除其实没成功。
+    //
+    // 关窗口不该依赖删除成功：两件事的目标都是「别再让那个页面用着这份凭据」。
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "cloudcli_list_remotes") return Promise.resolve([R1]);
+      if (cmd === "cloudcli_remote_health") return Promise.resolve(HEALTH_ONLINE);
+      if (cmd === "cloudcli_delete_remote") return Promise.reject("cloudcli.remote.deleteFailed");
+      return Promise.resolve(undefined);
+    });
+    render(<RemoteCard busy={false} />);
+    fireEvent.click(await screen.findByRole("button", { name: "cloudcli.remote.delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "cloudcli.remote.confirmDelete" }));
+    expect(await screen.findByText("cloudcli.remote.deleteFailed")).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith("cloudcli_close_window", { target: "r1" });
   });
 
   it("probes every entry in parallel so one dead machine cannot stall the rest", async () => {
