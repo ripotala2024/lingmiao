@@ -2,11 +2,17 @@ import { describe, it, expect } from "vitest";
 import {
   cloudCliLaunchState,
   launchBlockedReasonKey,
+  launchTargets,
+  shouldShowMenu,
 } from "../components/cloudcli-entry/launchState";
 import type {
   CloudCliAuthStatus,
   CloudCliServiceStatus,
 } from "../components/app-settings/cloudcli/types";
+import type {
+  CloudCliRemote,
+  RemoteProbeState,
+} from "../components/app-settings/cloudcli/remoteState";
 
 const SERVICE_RUNNING: CloudCliServiceStatus = {
   running: true,
@@ -98,5 +104,70 @@ describe("入口按钮的三态判定", () => {
     // 两个都缺时只能说一件事。先说服务：它是上游依赖，而且凭据状态在服务不可达时
     // 本来就探不准（reachable=false 时 needsSetup/loginOk 都是 null）。
     expect(cloudCliLaunchState(SERVICE_STOPPED, AUTH_UNREACHABLE)).toBe("serviceDown");
+  });
+});
+
+function remote(id: string, name = id): CloudCliRemote {
+  return { id, name, baseUrl: `https://${id}.example.com`, username: "me" };
+}
+
+describe("入口的多目标列表", () => {
+  it("本机在首位，远程按登记顺序", () => {
+    // 本机是最常点的那一个，而且它是唯一不需要用户配置就存在的目标。
+    const items = launchTargets(SERVICE_RUNNING, AUTH_CONNECTED, [remote("r1"), remote("r2")], {
+      r1: "online",
+      r2: "online",
+    });
+    expect(items.map((i) => i.target)).toEqual(["local", "r1", "r2"]);
+    // 本机项的显示名是 i18n key，远程项是用户填的名字——组件靠 nameKey 区分，
+    // 不靠「名字以 cloudcli. 开头」这种脆判断。
+    expect(items[0].nameKey).toBe("cloudcli.launch.localName");
+    expect(items[1].nameKey).toBeNull();
+    expect(items[1].name).toBe("r1");
+  });
+
+  it("blocks each target for its own reason", () => {
+    // 本机服务没跑、第一台远程在线、第二台远程离线 —— 三项三种状态。
+    // 用一个全局 blocked 判据会让「本机没起服务」把能用的远程机也禁掉，
+    // 而远程机根本不依赖本机服务。
+    const items = launchTargets(SERVICE_STOPPED, AUTH_CONNECTED, [remote("r1"), remote("r2")], {
+      r1: "online",
+      r2: "offline",
+    });
+    expect(items[0].blockedKey).toBe("cloudcli.launch.serviceDown");
+    expect(items[1].blockedKey).toBeNull();
+    expect(items[2].blockedKey).toBe("cloudcli.remote.offline");
+  });
+
+  it("把还在探测的远程机也挡住，并说它在探测", () => {
+    // canOpenRemote 对 probing 返回 false（与卡片共用同一个判据）。
+    // 漏掉这一态会用一个还没探到的地址去建窗口。
+    const items = launchTargets(SERVICE_RUNNING, AUTH_CONNECTED, [remote("r1")], {});
+    expect(items[1].blockedKey).toBe("cloudcli.remote.probing");
+  });
+
+  it("falls back to direct click when the local machine is the only target", () => {
+    // Spec A §5.2 原文。为一个单元素列表弹下拉是多一次点击换零信息。
+    expect(shouldShowMenu(launchTargets(SERVICE_RUNNING, AUTH_CONNECTED, [], {}))).toBe(false);
+  });
+
+  it("shows the menu as soon as one remote exists, even if it is offline", () => {
+    // 离线条目留在菜单里（禁用 + 原因），不是从菜单里消失 —— 用户登记过的东西
+    // 不见了会以为配置丢了，而真相只是那台机器关着。
+    const items = launchTargets(SERVICE_RUNNING, AUTH_CONNECTED, [remote("r1")], {
+      r1: "offline" as RemoteProbeState,
+    });
+    expect(shouldShowMenu(items)).toBe(true);
+    expect(items).toHaveLength(2);
+  });
+
+  it("每一项都带自己的地址，外部浏览器模式才有东西可开", () => {
+    // 外部浏览器模式下点菜单项走 openUrl，所以地址必须跟着那一项，
+    // 不能复用本机那个（那是「同一个菜单的两项打开同一台机器」）。
+    const items = launchTargets(SERVICE_RUNNING, AUTH_CONNECTED, [remote("r1")], {
+      r1: "online",
+    });
+    expect(items[0].url).toBe("http://localhost:3001");
+    expect(items[1].url).toBe("https://r1.example.com");
   });
 });

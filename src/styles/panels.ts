@@ -1515,6 +1515,54 @@ export const panels = {
     borderRadius: 6,
     background: "var(--bg-secondary)",
   },
+  /** 远程服务器列表。每行：名字 + 地址 + 状态点 + 三个动作。 */
+  cloudcliRemoteList: {
+    display: "flex",
+    flexDirection: "column" as const,
+    gap: 4,
+    paddingTop: 4,
+  },
+  cloudcliRemoteRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    padding: "6px 8px",
+    border: "1px solid var(--border-dim)",
+    borderRadius: 6,
+    background: "var(--bg-secondary)",
+  },
+  /** 名字 + 地址竖排，占满剩余宽度（动作按钮靠右）。 */
+  cloudcliRemoteMeta: {
+    display: "flex",
+    flexDirection: "column" as const,
+    gap: 1,
+    flex: 1,
+    minWidth: 0,
+  },
+  cloudcliRemoteName: {
+    fontSize: 12.5,
+    color: "var(--text-primary)",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap" as const,
+  },
+  cloudcliRemoteAddr: {
+    fontFamily: "var(--font-mono, monospace)",
+    fontSize: 11,
+    color: "var(--text-hint)",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap" as const,
+  },
+  /** 状态文字。颜色由 data-state 决定（见 themes 里的 cloudcli-remote-status）。 */
+  cloudcliRemoteStatus: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 4,
+    fontSize: 11,
+    whiteSpace: "nowrap" as const,
+  },
+  cloudcliRemoteActions: { display: "inline-flex", alignItems: "center", gap: 4 },
   /** 第三层降级的官方文档链接。按钮尺寸对齐 `hooksPanelSecondaryBtn`。 */
   cloudcliDocsLink: {
     display: "inline-flex",

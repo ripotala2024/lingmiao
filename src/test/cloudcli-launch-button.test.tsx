@@ -76,7 +76,11 @@ describe("入口按钮的呈现", () => {
   it("ready 时可点，点击走 webview 命令", async () => {
     renderButton({ visible: true, settings: { cloudcli_open_in_webview: true } });
     fireEvent.click(await screen.findByTitle("toolbar.cloudcli"));
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("cloudcli_open_window"));
+    // target 显式传 "local"（批次 4）：后端的「不传就是本机」只为兼容批次 3 的
+    // 既有调用，依赖它会让「漏传 target」变成一个静默打开本机的 bug。
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("cloudcli_open_window", { target: "local" }),
+    );
     expect(openUrl).not.toHaveBeenCalled();
   });
 
@@ -164,5 +168,95 @@ describe("探测的可见性门控", () => {
     invokeMock.mockClear();
     fireEvent(window, new Event(APP_SETTINGS_CHANGED_EVENT));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("load_app_settings"));
+  });
+});
+
+const REMOTE_R1 = {
+  id: "r1",
+  name: "box",
+  baseUrl: "https://box.example.com",
+  username: "me",
+};
+
+const HEALTH_ONLINE = { reachable: true, version: "1.37.5", installMode: "npm" };
+const HEALTH_OFFLINE = { reachable: false, version: null, installMode: null };
+
+function renderWithRemotes({
+  remotes = [REMOTE_R1],
+  health = HEALTH_ONLINE as unknown,
+  settings = { cloudcli_open_in_webview: true },
+  visible = true,
+}: {
+  remotes?: (typeof REMOTE_R1)[];
+  health?: unknown;
+  settings?: { cloudcli_open_in_webview: boolean };
+  visible?: boolean;
+} = {}) {
+  invokeMock.mockImplementation((cmd: string) => {
+    switch (cmd) {
+      case "cloudcli_service_status":
+        return Promise.resolve(SERVICE_RUNNING);
+      case "cloudcli_auth_status":
+        return Promise.resolve(AUTH_CONNECTED);
+      case "load_app_settings":
+        return Promise.resolve(settings);
+      case "cloudcli_list_remotes":
+        return Promise.resolve(remotes);
+      case "cloudcli_remote_health":
+        return Promise.resolve(health);
+      case "cloudcli_open_window":
+        return Promise.resolve();
+      default:
+        return Promise.reject(new Error(`unexpected ${cmd}`));
+    }
+  });
+  return render(<CloudCliLaunchButton visible={visible} />);
+}
+
+describe("入口的多目标分流", () => {
+  it("opens the local machine directly when it is the only target", async () => {
+    // Spec A §5.2：只有一台时不弹下拉。target 显式传 "local"，不靠「不传就是本机」——
+    // 后者在前端漏传时会静默打开本机，而那正是我们要能分辨的事。
+    renderWithRemotes({ remotes: [] });
+    fireEvent.click(await screen.findByTitle("toolbar.cloudcli"));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("cloudcli_open_window", { target: "local" }),
+    );
+  });
+
+  it("passes the picked target rather than defaulting to local", async () => {
+    // target 是可选参数（Task 3），漏传会静默打开本机 —— 测试是唯一的防线。
+    renderWithRemotes();
+    fireEvent.click(await screen.findByTitle("toolbar.cloudcli"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /box/ }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("cloudcli_open_window", { target: "r1" }),
+    );
+  });
+
+  it("keeps an offline remote in the menu, disabled, with its reason", async () => {
+    // 登记过的东西从菜单里消失会让用户以为配置丢了，而真相只是那台机器关着。
+    renderWithRemotes({ health: HEALTH_OFFLINE });
+    fireEvent.click(await screen.findByTitle("toolbar.cloudcli"));
+    const item = await screen.findByRole("menuitem", { name: /box/ });
+    expect(item).toBeDisabled();
+    expect(await screen.findByText("cloudcli.remote.offline")).toBeTruthy();
+  });
+
+  it("opens the picked target's own address in the external browser mode", async () => {
+    // 外部浏览器模式同样走这套菜单，所以每一项要带自己的地址——
+    // 复用本机那个就是「菜单的两项打开同一台机器」。
+    renderWithRemotes({ settings: { cloudcli_open_in_webview: false } });
+    fireEvent.click(await screen.findByTitle("toolbar.cloudcli"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /box/ }));
+    await waitFor(() => expect(openUrl).toHaveBeenCalledWith("https://box.example.com"));
+  });
+
+  it("still probes only while visible", async () => {
+    // 多项目常驻挂载（App.tsx 用 visible 切 CSS 显隐，ProjectPage 不卸载）。
+    // 本 task 把探测从 3 路加到 4+N 路，漏了这个守卫就是 N 个项目 × (4+N) 次请求。
+    // 这是批次 3 已经立好的守卫，扩充探测时最容易顺手破掉。
+    renderWithRemotes({ visible: false });
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 });

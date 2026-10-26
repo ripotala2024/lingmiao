@@ -1,5 +1,71 @@
 # Changelog
 
+- feat(settings): CloudCLI 设置面板批次 4——远程服务器列表 + Windows 全链路前置修复。用户可以登记自己准备的远程 CloudCLI 服务器，看到它活着没有、版本是多少，并像本机一样点一下就打开并已登录。Spec A 四批至此全部覆盖。
+
+  **`TOKEN_CACHE` 必须按 `(base_url, username)` 分区，这是本批次唯一会静默串台的既有设计。** 原实现是 `Mutex<Option<String>>` 单值，注释写着「单用户单实例场景下不值得加分区」——那句话在只有本机一台时成立，远程机进来就不成立了。失败路径具体：用户点本机入口（缓存里存下本机 token），再点远程机入口，`token_usable` 判定通过（本机 token 也是 7 天有效的合法 JWT），于是**把本机的 token 注入到远程机的页面**。远程机的 JWT secret 不是本机那个（各自 `auth.db` 里生成），页面拿着它发第一个请求吃 401 → 退回登录页。**表现不是报错**，是「远程条目显示在线、点开停在登录页」，而用户刚在卡片里看到「凭据已校验」。这是最难归因的一条：单独点任一个都正常，只有按顺序点两下才出错。
+
+  键里**必须有 username**——同一台机器换了账号（用户改了密码）时 `base_url` 不变而 token 该作废。且 **username 不许归一化成小写**：CloudCLI 按原串查库，归一化会把两个不同账号合成一个缓存项。`base_url` 则要去尾斜杠（marker 的 url 可能带、用户手填的更可能带），否则同一台机器被当成两个 target，代价是每次点击多一次登录往返——静默的浪费，没人会发现。读写两侧都走同一个 `token_key()`，两处各拼一遍的后果是缓存永不命中。
+
+  **远程保存不做 login 校验，这是对约束②的有意偏离。** 约束②（凭据必须 login 校验成功才写盘）的前提是「服务就在本机、现在就能校验」，而远程机是「我先在家里把地址和密码填好，到了公司再连」的用法——要求校验成功才允许保存，等于远程机没开机时根本填不进去。**补偿是保存后探一次 `GET /health` 并把结果显示出来**（在线/离线/版本），用户能看到我们有没有连上；凭据对不对要等真正打开时才知道。
+
+  **https 的 443 绝不能自己拼进 origin。** `Url::origin().ascii_serialization()` 对 `https://x.com:443` 返回 `https://x.com`（默认端口不输出），而页面里 `window.location.origin` 也不输出。自己拼 `scheme://host:port` 会得到 `https://x.com:443`，注入脚本的守卫永不匹配，**脚本一次也不执行，自动登录静默失效**。所以远程地址仍只能由 `resolve_launch` 产出同源对（约束⑨在远程场景的新实例），归一化走 `Url` 回取。远程地址由用户手填，比 marker 文件更容易是垃圾——`normalize_remote_address` 在**保存时**就拒绝无 scheme、非 http(s)、空 host、全角冒号（中文输入法下极易发生）等八类输入，而不是存下来等点击时才失败（那时的失败看起来像「远程机有问题」）。前端 `remoteFormErrorKey` 同口径再挡一层，只为「在用户还看着表单时就说清哪里不对」，不取代 Rust 侧（前端校验可绕过，而那是写盘路径）。
+
+  **远程凭据与本机存同一个文件**（`~/.lingmiao/cloudcli.json`，0600），schema 从单对象扩成「本机三字段 + `remotes` 数组」。理由三条：① 那个文件已经是 0600 且只有 cloudcli 模块读写，另开一个就是第二处要记得设权限的地方，漏设一次就是明文密码 0644；② 「本机凭据」与「远程凭据」是同一类敏感度的同一类东西，分开存不会让任何一边更安全；③ `cloudcli_reset` 的文案承诺是「清本地凭据」，两个文件会让这个承诺含糊。旧文件没有 `remotes`，`#[serde(default)]` 读成空数组，不需要迁移代码。
+
+  **连带改了 `cloudcli_reset` 的语义：只清本机三字段、保留 `remotes`。** 重置的管辖范围是本机的 CloudCLI 账号与会话索引，远程机的账号我们根本动不了（§4 硬约束），连带删掉等于用一个本机动作擦掉用户手填的几台服务器凭据。`remotes` 为空时才删文件——留一个全空的 json 会让 `load_config` 返回 `None` 而文件还在，行为等价但多一个让人困惑的残留文件。
+
+  **窗口 label 必须是条目 id 的确定函数，且永不产出 `main`。** 本机是固定的 `cloudcli-local`，远程是 `cloudcli-remote-<id>`。label 决定「已存在则聚焦不重建」的查重，掺进时间戳或随机值就永远查不到自己；**用用户填的名字则会在改名后找不回已开着的窗口、重名时两台机器共用一个窗口**——撞 label 不报错，表现是「开了第一台之后点第二台只把第一台的窗口拉到前面」，用户以为打开了第二台。所以 id 由我们生成（`{时间戳:x}-{随机:x}`，带时间戳前缀是为了在日志和 label 里可读），不用用户填的名字。固定前缀使「永不是 main」由构造成立（`lib.rs` 的 hide-on-close 分支按 `label == "main"` 守卫，产出 `main` 会让那台远程机的窗口点红灯变成隐藏而找不回来）。`capabilities/default.json` 的 `windows: ["main"]` 是白名单语义，新 label 自动落在白名单外——**隔离对任何新 label 都成立，不需要改配置**。
+
+  **删条目必须连带关窗口。** 窗口里是一个持有 token 的 webview，而它对应的凭据刚被删掉。不关的话用户以为撤销了访问，而那个页面还活着。新增 `cloudcli_close_window(target)`（幂等——删一个从没打开过的条目不该报错），由前端在删除成功后调；不放进 `cloudcli_delete_remote` 里是因为那需要 `AppHandle`，而那个命令不该依赖它。删除另有二次确认：删掉就要重新输密码，而密码我们不回传、用户可能也没留着。
+
+  **`pid_alive` 在 Windows 上恒为 true 是既有缺陷，顺带发现 unix 分支也有一个。** 旧实现 `#[cfg(not(unix))]` 直接 `true`，它有四个调用点，每个在 Windows 上都坏：`service_status_from_marker` 让 marker 一存在就报「运行中」并给一个停不掉的停止按钮；`cloudcli_start_service` 把残留 marker 当成「外部服务在跑」→ **启动按钮永久失效**（全新机器第一次没问题，崩过一次就再也起不来）；`wait_service_gone` 恒 false → **清空重置必然 `stopTimeout`**。现在用 `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) + GetExitCodeProcess`，`STILL_ACTIVE`（259）才算活着。**`STILL_ACTIVE` 的已知误判窗口**：一个进程真的以 259 作为退出码退出时会被当成存活。CloudCLI 的 server 不会以 259 退出（它用 0 / 1），而误判的代价只是「多等一轮轮询」，不是数据损坏，所以不为它加额外机制。依赖用 `windows-sys 0.61`（已在 Cargo.lock 里，Tauri/wry 侧带着，跟同版本不引入第二棵依赖树）而不是 `windows` crate——这里只要两个裸 FFI 调用。
+
+  **unix 侧的那个**：`kill(pid, 0)` 对 0 / 负数有特殊语义（0 = 本进程组，-1 = 所有有权限的进程，负值 = 进程组），而 marker 里的 pid 来自一个我们不写的 json 文件、垃圾值可达。`u32::MAX as i32` 恰是 `-1`，于是 `kill(-1, 0)` 返回 0、把一个不可能存在的 pid 判成存活。现在先 `i32::try_from` 再挡 `raw <= 0`。本来计划里写的是「这条测试在 macOS 上本来就 PASS，真红只在 Windows 可见」，实测 macOS 上也红——所以这个修复覆盖两个平台。
+
+  **远程探测超时取 4 秒，而不是既有的 `REQUEST_TIMEOUT`（10 秒）。** 远程机不在局域网，关机时请求会一直挂到超时，而面板打开时要并行探 N 台。10 秒 × 一张卡片 = 用户盯着转圈十秒才知道那台机器关着。4 秒对一个跨公网的 `GET /health`（内存读）够用，而「关机」这个结论本身不需要等那么久。探测**并行**（`Promise.allSettled`，每条各自降级），串行的话一台关机就要等 N×4 秒。`cloudcli_remote_health` **永不因远程机不可达而 `Err`**（约束①的语义对远程条目同样成立，人家关机是常态），只有「id 找不到」才 `Err`。
+
+  **「探测中」与「离线」是两种状态，不许合并。** 合并的话用户在慢网络下会看到「离线」然后跳成「在线」，于是不再信这个指示器。`canOpenRemote` 只在 `online` 返回 true——离线时点开会得到一个白窗口（导航失败），比禁用更糟；`probing` 时点下去会用一个还没探到的地址去建窗口。这个判据**卡片与右栏菜单共用一个函数**，各写一遍的后果是其中一处漏了 `probing` 态。「连上了但没版本号」仍算在线：旧版远程机或被反代改过响应时 `version` 可能缺，显示成离线会让用户去排查一个不存在的网络问题。
+
+  **远程卡片用一行说明表达「哪些动作不可用」，不渲染四个灰按钮。** §5.4 要求「禁用并说明原因，而不是隐藏」，而安装 / 更新 / 服务启停 / 清空重置本就属于本机卡片二三四——四个点不动的按钮比一句话更让人困惑，且会把远程卡片撑到和本机面板一样长。这是对那条规矩的**解释**而非违反：被禁用的是动作的可用性，表达方式是说明文字。卡片插在 `OpenModeCard` 之后：远程条目**不依赖前面任何一张**（既不需要本机 node、也不需要本机服务），放最后是因为它是「另一台机器的事」，混在本机卡片中间会让人以为前面那些对它也适用。
+
+  **右栏入口：一台时直接点击，多台时弹 Popover 下拉**（Spec A §5.2）。每一项**各自带 `blockedKey`**——用一个全局 blocked 判据会让「本机没起服务」把能用的远程机也禁掉，而远程机根本不依赖本机服务。离线条目留在菜单里（禁用 + 可见原因，禁用按钮的 title 多数浏览器不触发），不从菜单里消失：用户登记过的东西不见了会以为配置丢了，而真相只是那台机器关着。`target` 从前端**显式传**（本机传 `"local"`），后端的「不传就是本机」只为兼容批次 3 的既有调用——依赖它会让「漏传 target」变成一个静默打开本机的 bug。**`visible` 守卫没动**：本批次把探测从 3 路加到 4+N 路，漏了它就是 N 个项目 × (4+N) 次请求。
+
+  **两处同类缺陷由测试逮到：列表命令返回非数组时 `.map` 的 TypeError 会被 ErrorBoundary 吃成整页空白。** 卡片那侧炸掉的是 node / 安装 / 服务 / 账号四张卡片（`cloudcli-panel.test.tsx` 的 26 条全红就是这个表现），入口那侧炸掉的是整个项目页，而根因只是远程列表读不到。两处都加了 `Array.isArray` 守卫并各有一条测试钉住——只 catch 不验形状是不够的。
+
+  **WebView2 丢弃 `for_main_frame_only`**（已核实 wry 0.54.3 源码：Windows 侧 `add_script_to_execute_on_document_created` 根本不接收这个参数），所以我们的 `initialization_script` 在 Windows 上实际注入**每个 iframe**。**预期 origin 守卫仍然成立**：守卫比的是 `window.location.origin`，而在 iframe 里那是 iframe 自己的 origin，第三方 iframe 不匹配；同源 iframe 会被注入，但它本来就能读父页面的 localStorage，没有新增暴露。**这是推理，Task 7 Step 4 第 4 条是唯一的验证**——在 iframe 上下文里查到 token 有值就是真漏洞。
+
+  **`incognito(true)` 在 WebView2 上可能静默失效**：它走 `SetIsInPrivateModeEnabled`，而那需要 `ICoreWebView2Environment10`；拿不到接口时 wry 走 `else` 分支 `CreateCoreWebView2Controller`，**静默忽略 incognito**，于是 token 会被持久化到 WebView2 的 UserData 目录。判据不能用「重开还登录着」（我们每次都注入），得查 UserData 下 Local Storage 的 leveldb。待实测。
+
+  **十一条未实测项，如实标注而不是含混过去：**
+
+  1. **token 按 target 分区**——`token_key` 的四种分区（本机/远程、同机换账号、尾斜杠、大小写）有单测；**「先点本机再点远程」的真实串台由人工验**（Task 8 第 11 条）。
+  2. **远程地址校验**——`normalize_remote_address` 八类输入 + 前端 `remoteFormErrorKey` 有单测，逻辑已覆盖。
+  3. **https 无端口的 origin 守卫**——`resolve_launch` + `injection_script` 有单测；**真实 https 远程机的打开未实测**，需要一台配了 TLS 反代的机器，§4 把它划给用户自备。
+  4. **远程机 health 探测**——`parse_health` 三种响应形状有单测；真实远程机的在线/离线由人工验。
+  5. **多 webview 并存对终端的影响**——无自动化覆盖。批次 3 只有一个 webview，N 个并存是本批次新增的风险（Task 8 第 12 条）。
+  6. **`pid_alive` 的 Windows 实现**——三条单测在 macOS 上现在也有意义（它们逮到了 unix 分支的缺陷），但**Windows 分支的四个调用点只有真机能证**。本机连 `cargo check --target x86_64-pc-windows-msvc` 都撞在 `aws-lc-sys` 的 MSVC 要求上，改用一个 scratch crate 交叉编译验证了那段 FFI 能编过（签名逐个核对 `windows-sys-0.61.2` 源码）。
+  7. **WebView2 的 init script 注入所有 frame**——上游源码已核实，「守卫仍成立」是推理，待人工验 iframe 里拿不到 token。
+  8. **`incognito(true)` 在 WebView2 上是否真生效**——上游源码已核实需要 `ICoreWebView2Environment10`，待人工查 leveldb。
+  9. **远程条目的密码落盘权限**——`saving_keeps_the_file_owner_only` 钉住 0600；**Windows 无 POSIX 位，那边完全未保护**——与本机凭据同样的既有状况，不是本批次引入。
+  10. **JWT 过期后自动重登**——`token_usable` 有单测；「进程开 8 天后点入口」未真机实测（造这个状态要改系统时钟，会连带影响 claude/codex 的 token 与 git 时间戳，不可归因）。
+  11. **§7.1 的终端 sample 对照与 §7.2 的 Windows 全链路本身**——两份证据文档（`docs/superpowers/evidence/2026-10-27-cloudcli-webview-terminal-sample.md` 与 `2026-10-28-cloudcli-windows-chain.md`）已备好骨架、可照着跑的命令、已核实的上游源码事实与预期值，但格子需要真实桌面交互与一台 Windows 真机，agent 跑不了。**在这些格子填上之前，批次 4 不算交付完成。**
+
+  **已知遗留**：`happy.rs:51` 的 `pid_alive` 是同一份缺陷实现（Windows 上恒 true，unix 上同样没挡非正 pid）。happy 入口当前下线（`HAPPY_ENABLED=false`）所以它不是现存 bug；改它要连带验 happy daemon 的状态显示，而那条路径整个关着、验不了，所以不动。
+
+  **降级不兼容**：新版写的 `cloudcli.json` 被旧版灵妙读到时 `remotes` 会被忽略，且旧版下次写盘时丢失。降级场景，不处理。
+
+  **分批偏差声明（沿用前三批）**：Spec A §3.10 要求首次合入即交齐全部证据，用户在 2026-10-25 明确要求分批，用户指示优先于设计文档的流程约束。**本批次是最后一批，§7.1 与 §7.2 的证据表在此备齐，偏差到此结束。**
+
+  **三条由终审 reviewer 逮到的缺陷，都修了：**
+
+  1. **`<RemoteForm>` 缺 `key`，换条目编辑会写错条目（数据损坏）。** `RemoteForm` 用 `useState(entry?.name ?? "")` 播种草稿，那只在挂载时跑一次。不取消就去编辑第二条时，表单继续显示第一条的值，而提交带的是**第二条的 id**——于是第二条被整体覆盖成第一条的名字、地址、用户名，列表里两行指向同一台机器，用户的第二台服务器登记被销毁。更糟的是空密码走「沿用原密码」分支，所以它保留自己的密码却穿着别人的地址和用户名——一组用户从没输入过的凭据配对，打开时 401 而卡片仍说它没问题。修法是 `key={editing?.id ?? "new"}`。
+
+  2. **远程卡片完全没有错误出口，三条路径静默。** 后端为这些路径专门产出了 i18n key（`webview.rs` 把 `launch_token_for` 的错误原样冒泡，`auth.rs` 分类成 `badCredentials` / `unreachable`），而卡片用 `void invoke(...)` 把它丢掉：用户点一台「在线」机器的打开、密码是错的 → **没有窗口、没有提示、状态行还写着在线**，与「点了什么都没发生」无法区分。而右栏入口会 toast 同一个错误，所以同一个失败在一处有说法、在另一处静默。保存失败同理（表单看起来按了没反应）。**删除失败那条还有安全边**：`await cloudcli_delete_remote` 抛出使 `cloudcli_close_window` 永不执行——用户按的是「确认删除」，却既没看到失败，又留着一个持有 7 天 JWT 的窗口活着。现在卡片有自己的错误行（与 `AccountCard` 同形状），打开加了 `catch`，关窗口移到 `finally`、不挂在删除成功之后（两件事的目标都是「别再让那个页面用着这份凭据」，不该互相依赖，而 `cloudcli_close_window` 本身幂等）。
+
+  3. **`cloudcli_reset` 丢弃「清本机凭据」的结果后仍报成功。** 那一步之前已经备份并删掉了 `auth.db`——不可逆、已经做了。清凭据失败却返回 `Ok` 的话，用户看到的是「重置成功 + 备份路径」，而磁盘上明文密码还在、面板仍显示「已接入」一个不复存在的账号。`remotes` 非空时这一步是**写**文件（比删文件更容易失败），所以比原来那句 `let _ = remove_file(..)` 更需要把结果带出来。抽成 `clear_local_credentials_at` 并 `?` 传播；文件本来就不存在仍算成功（用户的目标已经达成）。
+
+  回归：前端 `pnpm test` **607/607**（基线 571 + 36 条新）、`pnpm build` 通过、`pnpm lint` 不新增（8 error + 17 warning 全在既有的 `.claude/skills/run-release/release.mjs` 与 `scripts/encrypt-config.ts`）；Rust `cargo +stable test` **384 passed / 7 ignored**（基线 355 + 29 条新）。UI 截图：远程卡片的空态 / 在线 / 离线 / 探测中 / 表单 / 删除确认，右栏入口的单台直接点击 / 多台下拉 / 离线项禁用，暗色与亮色各一套。
+
 - fix(settings): 修掉「把命令送进内嵌终端」这条通路的无接收方与错投。agent 升级、happy 登录、CloudCLI 安装共用一条 window 事件通路，接收方是 `ProjectPage`。两个缺陷同源于「`ProjectPage` 为**每个**打开过的项目常驻挂载」（`App.tsx` 的 `mountedProjects.map`，用 `visible` prop 切 CSS 显隐，并不卸载）：① 冷启动后没打开过任何项目时 `mountedProjectIds` 是空数组，一个接收方都没有，命令派发出去无人执行、**完全静默**，而项目选择页自己有设置入口，这条路用户真能走到；② 开了多个项目时每个实例各收一遍，`npm install -g` 在几个终端并发跑抢同一个全局目录（CloudCLI 那条要 10 分钟且会编译 `better-sqlite3`），不可见的项目还被强行打开 shell 面板。
 
   **两端收口到 `app-settings/shellCommandEvent.ts`**，组件不再自己 `addEventListener` / `dispatchEvent`。② 由接收端只在 `enabled: visible` 时监听解决（同一时刻最多一个接收方，就是用户正看着的那个）。① 由接收端注册表解决：接收端挂载期间登记自己，派发方通过 `useShellCommandReceiverAvailable()` **提前**知道有没有人能接，没有就把按钮禁掉并说明原因（`shellCommand.needsOpenProject`），而不是派发出去等一个不会来的结果。禁用而非隐藏 + title 说明原因沿用仓库既有做法（`ServiceCard` / `InstallCard` 的 `needsNode`）。

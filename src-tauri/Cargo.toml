@@ -52,6 +52,17 @@ rand = "0.8"
 # (两套 watcher/hook 抢写同一批 ~/.lingmiao 文件)。
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-single-instance = "2"
+# `cloudcli::service::pid_alive` 要真查进程(OpenProcess + GetExitCodeProcess)。
+# 旧实现在 Windows 上恒返回 true,后果是启动按钮永久 externalRunning、清空重置
+# 必然 stopTimeout。
+#
+# 用 windows-sys 而不是 windows:0.61.2 已经在 Cargo.lock 里(Tauri/wry 侧带着),
+# 跟同一个版本不会引入第二棵依赖树;而这里只要两个裸 FFI 调用,不需要 windows
+# crate 的安全封装层。
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_Threading",
+] }
 
 [profile.dev]
 debug = 0

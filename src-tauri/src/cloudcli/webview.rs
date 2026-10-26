@@ -10,9 +10,60 @@
 //! 新窗口的 label 不是 `main`，于是 CloudCLI 页面调不到灵妙的任何 Tauri 命令。
 //! 那是我们要的隔离，加权限会把它打开。
 
-/// 窗口 label。固定值，已存在则聚焦不重建——`build()` 对重复 label 返回 `Err`，
+/// 本机窗口的 label。已存在则聚焦不重建——`build()` 对重复 label 返回 `Err`，
 /// 不先查就建，第二次点入口得到的是一个错误弹窗而不是已开着的窗口。
 pub(super) const WINDOW_LABEL: &str = "cloudcli-local";
+
+/// 远程窗口 label 的固定前缀。**有前缀使「永不产出 `main`」由构造成立**
+/// （`lib.rs` 的 hide-on-close 分支按 `label == "main"` 守卫）。
+const REMOTE_LABEL_PREFIX: &str = "cloudcli-remote-";
+
+/// 窗口标题的字符上限。名字由用户填，一个几百字的名字会把标题栏撑爆。
+const TITLE_NAME_LIMIT: usize = 40;
+
+/// 打开哪一台。前端传 `target: Option<String>`：`None` / `"local"` 是本机，
+/// 其余是 `config.remotes` 里的条目 id。
+#[derive(Debug, PartialEq)]
+pub(super) enum LaunchTarget {
+    Local,
+    Remote(String),
+}
+
+/// **`target` 可选而非必填**：批次 3 的前端调用是 `invoke("cloudcli_open_window")`
+/// 无参，改成必填会让任何漏改的调用点在**运行时**失败（Tauri 的参数缺失是 runtime
+/// error，tsc 查不出来）。代价是前端可以忘记传 target 而静默打开本机——由前端测试覆盖。
+pub(super) fn parse_target(target: Option<String>) -> LaunchTarget {
+    match target.as_deref().map(str::trim) {
+        None | Some("") | Some("local") => LaunchTarget::Local,
+        Some(id) => LaunchTarget::Remote(id.to_string()),
+    }
+}
+
+/// label 是 target 的**确定函数**：第二次点同一条目要聚焦已有窗口，而查重只能靠
+/// label。掺进时间戳或随机值就永远查不到自己；用用户填的名字则会在改名后找不回
+/// 已开着的窗口、重名时两台机器共用一个窗口。
+pub(super) fn window_label(target: &LaunchTarget) -> String {
+    match target {
+        LaunchTarget::Local => WINDOW_LABEL.to_string(),
+        LaunchTarget::Remote(id) => format!("{REMOTE_LABEL_PREFIX}{id}"),
+    }
+}
+
+/// 窗口标题。**带条目名字**：开着三台远程机时三个一样标题的窗口在 Dock / Alt-Tab 里
+/// 无法区分。标题不是 JS 上下文所以不需要转义，但要截断。
+fn window_title(target: &LaunchTarget, name: &str) -> String {
+    match target {
+        LaunchTarget::Local => "CloudCLI".to_string(),
+        LaunchTarget::Remote(_) => {
+            let short: String = name.trim().chars().take(TITLE_NAME_LIMIT).collect();
+            if short.is_empty() {
+                "CloudCLI".to_string()
+            } else {
+                format!("CloudCLI · {short}")
+            }
+        }
+    }
+}
 
 /// 导航地址与注入守卫用的 origin。**两者必须同源**，且由同一次 URL 解析得出——
 /// `localhost` 与 `127.0.0.1` 是两个 origin，localStorage 不互通（本机 marker 是
@@ -65,39 +116,97 @@ pub(super) fn injection_script(origin: &str, token: &str) -> String {
     )
 }
 
-/// 打开（或聚焦）CloudCLI 窗口。
+/// 一个 target 的「地址 + 凭据 + 显示名」。
+struct TargetCredentials {
+    base: String,
+    username: String,
+    password: String,
+    name: String,
+}
+
+/// 按 target 解析地址与凭据。**在 `spawn_blocking` 里跑**（读配置文件）。
+///
+/// 远程分支走 `load_config_raw`（不判本机凭据是否齐全）：只登记了远程机、没配本机
+/// 账号的用户，用 `load_config` 会把远程条目一起读成不存在。
+fn credentials_for(target: &LaunchTarget) -> Result<TargetCredentials, String> {
+    match target {
+        LaunchTarget::Local => {
+            let cfg = super::load_config().ok_or_else(|| "cloudcli.credentials.missing".to_string())?;
+            Ok(TargetCredentials {
+                // 地址来源与 `cloudcli_auth_status` 一致（用户配置 > 服务 marker > 默认）。
+                // 这不是风格统一：面板上「已连接 http://localhost:3001」与入口打开的
+                // 地址必须是同一个，否则注入的 origin 和打开的 origin 不是一个。
+                base: super::resolve_base_url(Some(&cfg)),
+                username: cfg.local_username().to_string(),
+                password: cfg.local_password().to_string(),
+                name: String::new(),
+            })
+        }
+        LaunchTarget::Remote(id) => {
+            let cfg = super::load_config_raw().ok_or_else(|| "cloudcli.remote.notFound".to_string())?;
+            let r = cfg
+                .remotes
+                .iter()
+                .find(|r| &r.id == id)
+                .ok_or_else(|| "cloudcli.remote.notFound".to_string())?;
+            Ok(TargetCredentials {
+                // 远程地址**不走 `resolve_base_url`**：那个函数会在空串时回退到本机
+                // marker / 默认值，而「远程条目的地址是空的」应该是找不到地址，
+                // 不是悄悄打开本机。地址在保存时已由 `normalize_remote_address` 校验。
+                base: r.base_url.clone(),
+                username: r.username.clone(),
+                password: r.password.clone(),
+                name: r.name.clone(),
+            })
+        }
+    }
+}
+
+/// 打开（或聚焦）一台 CloudCLI 的窗口。
 ///
 /// **必须是 `async`**：上游注释写明 Windows 上在同步命令里建窗口会死锁（wry#583）。
 #[tauri::command]
-pub async fn cloudcli_open_window(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn cloudcli_open_window(
+    app: tauri::AppHandle,
+    target: Option<String>,
+) -> Result<(), String> {
     use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+    let target = parse_target(target);
+    let label = window_label(&target);
 
     // 已存在则聚焦不重建：`build()` 对重复 label 返回 Err，不先查就建，第二次点
     // 入口得到的是一个错误提示而不是已经开着的那个窗口被拉到前面。
     //
-    // **这一步必须在取 token 之前**：`launch_token` 可能发一次 `POST /api/auth/login`，
+    // **这一步必须在取 token 之前**：取 token 可能发一次 `POST /api/auth/login`，
     // 而窗口已经开着时那次往返的结果没有用处（脚本只在建窗时注入）。放在后面还会
     // 把「查重 → 建窗」之间的窗口拉长一个网络往返，而查重本来就是为了防重复建窗。
-    if let Some(existing) = app.get_webview_window(WINDOW_LABEL) {
+    if let Some(existing) = app.get_webview_window(&label) {
         let _ = existing.unminimize();
         let _ = existing.show();
         let _ = existing.set_focus();
         return Ok(());
     }
 
-    // 地址来源与 `cloudcli_auth_status` 一致（用户配置 > 服务 marker > 默认）。
-    // 这不是风格统一：面板上「已连接 http://localhost:3001」与入口打开的地址必须是
-    // 同一个，否则注入的 origin 和打开的 origin 不是一个。
-    let base = tokio::task::spawn_blocking(|| super::resolve_base_url(super::load_config().as_ref()))
-        .await
-        .map_err(|e| e.to_string())?;
-    let launch = resolve_launch(&base)?;
-    let token = super::launch_token().await?;
+    let creds = {
+        let target_for_io = match &target {
+            LaunchTarget::Local => LaunchTarget::Local,
+            LaunchTarget::Remote(id) => LaunchTarget::Remote(id.clone()),
+        };
+        tokio::task::spawn_blocking(move || credentials_for(&target_for_io))
+            .await
+            .map_err(|e| e.to_string())??
+    };
+    let launch = resolve_launch(&creds.base)?;
+    // token 按 target 取：缓存键是 `(base_url, username)`，所以本机与远程机、
+    // 同机不同账号各有自己的 token。混用一个缓存的表现是「远程显示在线、
+    // 点开停在登录页」（两边的 JWT secret 各自生成，彼此的 token 都吃 401）。
+    let token = super::launch_token_for(&creds.base, &creds.username, &creds.password).await?;
     let script = injection_script(&launch.origin, &token);
 
     let url = tauri::Url::parse(&launch.url).map_err(|_| "cloudcli.launch.badAddress".to_string())?;
-    WebviewWindowBuilder::new(&app, WINDOW_LABEL, WebviewUrl::External(url))
-        .title("CloudCLI")
+    WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url))
+        .title(window_title(&target, &creds.name))
         .inner_size(1200.0, 800.0)
         // token 绝不落盘：默认的 defaultDataStore 会把 localStorage 持久化到 WebKit
         // 的磁盘存储，那等于 token 以另一种形式落了盘（还是 7 天有效的那种）。
@@ -110,9 +219,54 @@ pub async fn cloudcli_open_window(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// 关掉一台的窗口。**幂等**——删除一个从没打开过的条目不该报错。
+///
+/// 删除远程条目时必须连带调它：窗口里是一个持有 token 的 webview，而它对应的凭据
+/// 刚被删掉。不关窗口的话用户以为撤销了访问，而那个页面还活着。
+#[tauri::command]
+pub async fn cloudcli_close_window(
+    app: tauri::AppHandle,
+    target: Option<String>,
+) -> Result<(), String> {
+    use tauri::Manager;
+
+    if let Some(w) = app.get_webview_window(&window_label(&parse_target(target))) {
+        let _ = w.close();
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 对本机真实 marker 联调：**打开的 URL 与注入的 origin 必须同源**。
+    ///
+    /// 纯函数单测用的是写死的地址串。这条用的是 `~/.cloudcli/local-server.json` 里
+    /// 真实那一个——本机实测它写的是 `localhost` 而 `DEFAULT_BASE_URL` 是
+    /// `127.0.0.1`，两者 localStorage 不互通，错配的表现是「弹出窗口、停在登录页」
+    /// 而面板上刚写着「账号已连接」。
+    #[test]
+    #[ignore = "依赖本机 marker 文件，手动联调用"]
+    fn live_the_real_marker_address_produces_a_matching_origin_pair() {
+        let base = crate::cloudcli::resolve_base_url(crate::cloudcli::load_config().as_ref());
+        eprintln!("resolve_base_url 实际给出 = {base}");
+        let launch = resolve_launch(&base).expect("真实地址必须可解析");
+        eprintln!("打开 url = {}  注入 origin = {}", launch.url, launch.origin);
+        let parsed = tauri::Url::parse(&launch.url).unwrap();
+        assert_eq!(
+            parsed.origin().ascii_serialization(),
+            launch.origin,
+            "同源对不一致——页面会读不到 token",
+        );
+        // 守卫串必须与页面里 window.location.origin 的值逐字相等。
+        let script = injection_script(&launch.origin, "fake-token-for-shape-check");
+        assert!(
+            script.contains(&format!("{:?}", launch.origin)),
+            "守卫里没有那个 origin:\n{script}",
+        );
+        eprintln!("注入脚本 =\n{script}");
+    }
 
     #[test]
     fn the_navigated_url_and_the_guarded_origin_always_agree() {
@@ -190,6 +344,70 @@ mod tests {
         assert!(!s.contains(r#"a"b"#), "origin 的裸引号没转义:\n{s}");
         assert!(!s.contains(r#"to"ken"#), "token 的裸引号没转义:\n{s}");
         assert!(s.contains(r#"a\"b"#), "应保留转义后的内容:\n{s}");
+    }
+
+    #[test]
+    fn every_target_gets_its_own_window_label() {
+        // Review Focus 4：label 重复时 build() 返回 Err，而「已存在则聚焦」的查重
+        // 用的也是 label。两台机器共用一个 label 的表现不是报错，是「开了第一台之后
+        // 点第二台只把第一台的窗口拉到前面」，用户以为打开了第二台。
+        let a = window_label(&LaunchTarget::Remote("r1".into()));
+        let b = window_label(&LaunchTarget::Remote("r2".into()));
+        assert_ne!(a, b);
+        assert_ne!(a, window_label(&LaunchTarget::Local));
+    }
+
+    #[test]
+    fn a_label_is_stable_for_the_same_target() {
+        // label 必须是 id 的确定函数：第二次点同一条目要聚焦已有窗口，
+        // 而查重只能靠 label。掺进时间戳或随机值就永远查不到自己。
+        assert_eq!(
+            window_label(&LaunchTarget::Remote("r1".into())),
+            window_label(&LaunchTarget::Remote("r1".into())),
+        );
+    }
+
+    #[test]
+    fn no_target_can_ever_produce_the_main_label() {
+        // lib.rs 的 hide-on-close 分支按 label == "main" 守卫。某个 target 产出
+        // "main" 的话，那台远程机的窗口点红灯会变成隐藏，进程里留着一个持有 token
+        // 的 webview，而托盘「显示灵妙」与 Dock Reopen 都只认真正的主窗口。
+        for id in ["main", "", "local", "cloudcli-local", "../main"] {
+            assert_ne!(window_label(&LaunchTarget::Remote(id.into())), "main");
+        }
+        assert_ne!(window_label(&LaunchTarget::Local), "main");
+    }
+
+    #[test]
+    fn the_target_string_maps_the_way_the_frontend_expects() {
+        // 不传 target = 本机，是为了让批次 3 的既有调用（invoke 无参）继续成立。
+        assert_eq!(parse_target(None), LaunchTarget::Local);
+        assert_eq!(parse_target(Some("local".into())), LaunchTarget::Local);
+        assert_eq!(
+            parse_target(Some("r1".into())),
+            LaunchTarget::Remote("r1".into())
+        );
+    }
+
+    #[test]
+    fn a_remote_https_address_is_guarded_on_the_portless_origin() {
+        // Review Focus 2 在注入脚本这一侧的样子：守卫串必须与页面里
+        // window.location.origin 的值逐字相等。443 被拼进去就永不匹配。
+        let launch = resolve_launch("https://box.example.com").unwrap();
+        let script = injection_script(&launch.origin, "tok");
+        assert!(script.contains(r#""https://box.example.com""#), "{script}");
+        assert!(!script.contains("443"), "443 不该出现在守卫里:\n{script}");
+    }
+
+    #[test]
+    fn a_window_title_is_capped_so_one_long_name_cannot_blow_up_the_title_bar() {
+        // 名字由用户填，直接进标题。标题不是 JS 上下文（不需要转义），但一个几百字
+        // 的名字会把标题栏撑爆、并在 Alt-Tab 里挤掉别的窗口。
+        let long = "名".repeat(200);
+        let title = window_title(&LaunchTarget::Remote("r1".into()), &long);
+        assert!(title.chars().count() <= 60, "标题过长: {title}");
+        // 本机不带名字。
+        assert_eq!(window_title(&LaunchTarget::Local, ""), "CloudCLI");
     }
 
     #[test]

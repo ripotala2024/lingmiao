@@ -60,14 +60,59 @@ pub(super) fn read_marker() -> Option<LocalServerMarker> {
     serde_json::from_str(&raw).ok()
 }
 
-/// pid 探活（unix: `kill(pid, 0)`；非 unix 一律视为存活）。同 `happy.rs::pid_alive`。
+/// pid 探活。
+///
+/// **Windows 必须真查进程**（批次 4 修）。旧实现在非 unix 上恒返回 `true`，而它有四个
+/// 调用点，每一个在 Windows 上都坏：
+///
+/// | 调用点 | Windows 上的实际行为 |
+/// |---|---|
+/// | `service_status_from_marker` | marker 一存在就报「运行中」，给一个停不掉的停止按钮 |
+/// | `cloudcli_start_service` | 残留 marker 被当成「外部服务在跑」→ **启动按钮永久失效** |
+/// | 启动轮询 | marker 刚写出来就算 ready，不验 pid 活着（影响较小） |
+/// | `wait_service_gone` | 恒 false → **清空重置必然 `stopTimeout`** |
+///
+/// unix 侧用 `kill(pid, 0)`（signal 0 不投递，只做存在性与权限检查），但**必须先挡住
+/// 非正 pid**：`kill` 对 0 / 负数有特殊语义（0 = 本进程组，-1 = 所有有权限的进程，
+/// 负值 = 进程组），那些调用会返回 0 而把「不存在的 pid」判成存活。marker 里的 pid
+/// 来自一个我们不写的 json 文件，垃圾值是可达的。
 fn pid_alive(pid: u32) -> bool {
     #[cfg(unix)]
     {
+        // pid 超出 i32 正数范围时转换会得到 0 或负数，撞上 kill 的特殊语义。
+        let Ok(raw) = i32::try_from(pid) else {
+            return false;
+        };
+        if raw <= 0 {
+            return false;
+        }
         // SAFETY: signal 0 不投递信号，只做权限与存在性检查，无副作用。
-        unsafe { libc::kill(pid as i32, 0) == 0 }
+        unsafe { libc::kill(raw, 0) == 0 }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        // SAFETY: OpenProcess 失败返回 null；成功得到的句柄在本块内用完即 Close。
+        // GetExitCodeProcess 只写我们栈上的 code。
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let mut code: u32 = 0;
+            let ok = GetExitCodeProcess(handle, &mut code);
+            CloseHandle(handle);
+            // **`STILL_ACTIVE`（259）的已知陷阱**：一个进程真的以 259 作为退出码退出时
+            // 会被误判成存活。CloudCLI 的 server 不会以 259 退出（它用 0 / 1），而误判的
+            // 代价只是「多等一轮轮询」，不是数据损坏。不为它加额外机制。
+            ok != 0 && code == STILL_ACTIVE as u32
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = pid;
         true
@@ -698,5 +743,41 @@ mod tests {
         } else {
             assert!(st.pid.is_none());
         }
+    }
+
+    #[test]
+    fn a_pid_that_cannot_exist_is_not_alive() {
+        // Windows 上旧实现恒返回 true，于是：残留 marker 被当成「外部服务在跑」
+        // → 启动按钮永久 Err(externalRunning)；wait_service_gone 恒 false
+        // → 清空重置必然 Err(stopTimeout)。两条都是 Windows 上的死路。
+        //
+        // unix 上这条测试也必须过（它在那边本来就对），所以不加 cfg 门。
+        //
+        // 用 u32::MAX 而不是 99999：Linux 的 pid 上限受 pid_max 限制（远小于
+        // u32::MAX），macOS 同理，Windows 的 pid 是 4 的倍数且远不到这个量级。
+        assert!(!pid_alive(u32::MAX), "不可能存在的 pid 不该判为存活");
+    }
+
+    #[test]
+    fn our_own_process_is_alive() {
+        // 对照组：判定不是无脑返回 false。
+        assert!(pid_alive(std::process::id()));
+    }
+
+    #[test]
+    fn a_marker_with_a_dead_pid_is_not_running() {
+        // service_status_from_marker 的既有测试已覆盖这条语义，但它在 Windows 上
+        // 是靠 pid_alive 恒 true 而「碰巧」没被发现。这里钉住跨平台一致。
+        let st = service_status_from_marker(
+            Some(LocalServerMarker {
+                pid: Some(u32::MAX),
+                host: Some("0.0.0.0".into()),
+                port: Some(3001),
+                url: Some("http://localhost:3001".into()),
+            }),
+            None,
+        );
+        assert!(!st.running);
+        assert!(!st.owned_by_us);
     }
 }

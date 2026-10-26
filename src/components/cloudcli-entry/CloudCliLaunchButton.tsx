@@ -1,16 +1,27 @@
 import { useCallback, useEffect, useState } from "react";
+import * as Popover from "@radix-ui/react-popover";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Cloud } from "lucide-react";
 import { IconButton } from "../IconButton";
 import { useToast } from "../Toast";
 import { useI18n } from "../../i18n";
+import s from "../../styles";
 import { APP_SETTINGS_CHANGED_EVENT, type AppSettings } from "../app-settings/types";
 import type {
   CloudCliAuthStatus,
   CloudCliServiceStatus,
 } from "../app-settings/cloudcli/types";
-import { cloudCliLaunchState, launchBlockedReasonKey } from "./launchState";
+import type {
+  CloudCliRemote,
+  RemoteHealth,
+  RemoteProbeState,
+} from "../app-settings/cloudcli/remoteState";
+import {
+  launchTargets,
+  shouldShowMenu,
+  type LaunchTargetItem,
+} from "./launchState";
 
 /**
  * 探测失败时的降级值。服务常态不开，所以「探不到」不是错误态。
@@ -60,19 +71,41 @@ export function CloudCliLaunchButton({ visible }: { visible: boolean }) {
   const [auth, setAuth] = useState<CloudCliAuthStatus>(AUTH_UNKNOWN);
   const [openInWebview, setOpenInWebview] = useState(true);
   const [opening, setOpening] = useState(false);
+  const [remotes, setRemotes] = useState<CloudCliRemote[]>([]);
+  const [probes, setProbes] = useState<Record<string, RemoteProbeState>>({});
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const probe = useCallback(async () => {
-    // 三路各自降级：服务没跑时 auth 照样该出结果（credentialsSaved 只看本地文件）。
-    const [svc, au, settings] = await Promise.allSettled([
+    // 四路各自降级：服务没跑时 auth 照样该出结果（credentialsSaved 只看本地文件），
+    // 远程列表与本机状态彼此无关（远程机不依赖本机服务）。
+    const [svc, au, settings, list] = await Promise.allSettled([
       invoke<CloudCliServiceStatus>("cloudcli_service_status"),
       invoke<CloudCliAuthStatus>("cloudcli_auth_status"),
       invoke<AppSettings>("load_app_settings"),
+      invoke<CloudCliRemote[]>("cloudcli_list_remotes"),
     ]);
     setService(svc.status === "fulfilled" ? svc.value : SERVICE_UNKNOWN);
     setAuth(au.status === "fulfilled" ? au.value : AUTH_UNKNOWN);
     if (settings.status === "fulfilled") {
       setOpenInWebview(settings.value.cloudcli_open_in_webview !== false);
     }
+    // 形状要验，不只看 fulfilled：非数组会让 `.map` 抛进 ErrorBoundary，
+    // 而这个按钮挂在右栏——炸的是整个项目页，根因只是远程列表读不到。
+    const entries =
+      list.status === "fulfilled" && Array.isArray(list.value) ? list.value : [];
+    setRemotes(entries);
+    // **并行**探每台：串行时一台关机就要等 N×4 秒（REMOTE_PROBE_TIMEOUT 是 4 秒）。
+    setProbes(Object.fromEntries(entries.map((r) => [r.id, "probing" as RemoteProbeState])));
+    await Promise.allSettled(
+      entries.map(async (r) => {
+        try {
+          const h = await invoke<RemoteHealth>("cloudcli_remote_health", { id: r.id });
+          setProbes((p) => ({ ...p, [r.id]: h.reachable ? "online" : "offline" }));
+        } catch {
+          setProbes((p) => ({ ...p, [r.id]: "offline" }));
+        }
+      }),
+    );
   }, []);
 
   useEffect(() => {
@@ -85,41 +118,96 @@ export function CloudCliLaunchButton({ visible }: { visible: boolean }) {
     return () => window.removeEventListener(APP_SETTINGS_CHANGED_EVENT, onChanged);
   }, [visible, probe]);
 
-  const state = cloudCliLaunchState(service, auth);
-  const blockedKey = launchBlockedReasonKey(state);
-  // 两条打开路径必须解析到同一个地址。`ready` 态蕴含它非空（见 launchState）。
-  const launchUrl = auth.baseUrl.trim() || service.url;
+  const items = launchTargets(service, auth, remotes, probes);
+  const showMenu = shouldShowMenu(items);
+  const local = items[0];
 
-  const handleClick = useCallback(async () => {
-    if (blockedKey || opening) return;
-    setOpening(true);
-    try {
-      if (openInWebview) {
-        await invoke("cloudcli_open_window");
-      } else {
-        // 退路：外部浏览器拿不到注入，停在登录页。这是已知代价，不是 bug。
-        //
-        // **地址用 `auth.baseUrl` 而不是 `service.url`**：前者由
-        // `cloudcli_auth_status` 经 `resolve_base_url` 算出（用户配置 > 服务 marker
-        // > 默认），与 webview 路径同一个来源；后者只是服务 marker。用户在凭据表单
-        // 里填过地址时两者不同（占位符明说「留空则跟随正在运行的服务」，所以非空是
-        // 受支持的状态），拿 marker 去开就是同一个按钮在开关两态下打开两台服务器。
-        await openUrl(launchUrl as string);
+  const handleOpen = useCallback(
+    async (item: LaunchTargetItem) => {
+      if (item.blockedKey || opening) return;
+      setOpening(true);
+      setMenuOpen(false);
+      try {
+        if (openInWebview) {
+          // **target 显式传**，不靠「不传就是本机」：那个默认值是为了让批次 3 的
+          // 既有调用继续成立，漏传会静默打开本机而不是报错。
+          await invoke("cloudcli_open_window", { target: item.target });
+        } else {
+          // 退路：外部浏览器拿不到注入，停在登录页。这是已知代价，不是 bug。
+          //
+          // **地址跟着那一项走**（`item.url`）：本机项是 `auth.baseUrl || service.url`
+          // ——前者由 `cloudcli_auth_status` 经 `resolve_base_url` 算出，与 webview 路径
+          // 同一个来源；后者只是服务 marker。用户在凭据表单里填过地址时两者不同，拿
+          // marker 去开就是同一个按钮在开关两态下打开两台服务器。远程项是它自己的
+          // 地址，复用本机那个就是「菜单的两项打开同一台机器」。
+          await openUrl(item.url);
+        }
+      } catch (e) {
+        // 后端错误串是纯 i18n key（不拼状态码），直接 t() 即可。
+        showToast(t(String(e)));
+      } finally {
+        setOpening(false);
       }
-    } catch (e) {
-      // 后端错误串是纯 i18n key（不拼状态码），直接 t() 即可。
-      showToast(t(String(e)));
-    } finally {
-      setOpening(false);
-    }
-  }, [blockedKey, opening, openInWebview, launchUrl, showToast, t]);
+    },
+    [opening, openInWebview, showToast, t],
+  );
+
+  const label = (item: LaunchTargetItem) => (item.nameKey ? t(item.nameKey) : item.name);
+
+  // 只有本机一个目标时保持批次 3 的直接点击路径：为单元素列表弹下拉是多一次点击
+  // 换零信息（Spec A §5.2 原文）。
+  if (!showMenu) {
+    return (
+      <IconButton
+        icon={<Cloud size={17} />}
+        title={local.blockedKey ? t(local.blockedKey) : t("toolbar.cloudcli")}
+        disabled={Boolean(local.blockedKey) || opening}
+        onClick={() => void handleOpen(local)}
+      />
+    );
+  }
 
   return (
-    <IconButton
-      icon={<Cloud size={17} />}
-      title={blockedKey ? t(blockedKey) : t("toolbar.cloudcli")}
-      disabled={Boolean(blockedKey) || opening}
-      onClick={handleClick}
-    />
+    <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
+      <Popover.Trigger asChild>
+        <IconButton
+          icon={<Cloud size={17} />}
+          title={t("toolbar.cloudcli")}
+          disabled={opening}
+          onClick={() => setMenuOpen((o) => !o)}
+        />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          className="file-viewer-tab-menu"
+          style={s.sessionActionsMenu}
+          sideOffset={5}
+          align="end"
+          role="menu"
+          onOpenAutoFocus={(e) => e.preventDefault()}
+        >
+          {items.map((item) => (
+            <button
+              key={item.target}
+              type="button"
+              className="file-viewer-tab-menu-item"
+              style={s.sessionActionsMenuItem}
+              role="menuitem"
+              disabled={Boolean(item.blockedKey) || opening}
+              onClick={() => void handleOpen(item)}
+            >
+              <Cloud size={13} strokeWidth={2.1} />
+              <span style={s.sessionActionsMenuItemBody}>
+                <span>{label(item)}</span>
+                {/* 禁用按钮的 title 多数浏览器不触发，原因必须另给一行可见文案。 */}
+                {item.blockedKey ? (
+                  <span style={s.sessionActionsMenuItemHint}>{t(item.blockedKey)}</span>
+                ) : null}
+              </span>
+            </button>
+          ))}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }

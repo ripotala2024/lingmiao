@@ -8,6 +8,7 @@ import { AccountCard, type HandFillInput } from "./AccountCard";
 import { InstallCard } from "./InstallCard";
 import { NodeCard } from "./NodeCard";
 import { OpenModeCard } from "./OpenModeCard";
+import { RemoteCard } from "./RemoteCard";
 import { ServiceCard } from "./ServiceCard";
 import type {
   CloudCliAuthStatus,
@@ -286,6 +287,13 @@ export function CloudCliPanel() {
       />
 
       <OpenModeCard busy={busy} />
+
+      {/*
+        卡片六。**不依赖前面任何一张**（既不需要本机 node、也不需要本机服务），
+        放最后是因为它是「另一台机器的事」——混在本机卡片中间会让人以为前面那些
+        对它也适用。与 `OpenModeCard` 同形状：自持状态，只接 busy。
+      */}
+      <RemoteCard busy={busy} />
 
       {error ? <div style={s.hooksPanelErrorRow}>{t(error)}</div> : null}
     </div>
