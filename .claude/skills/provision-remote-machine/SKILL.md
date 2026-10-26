@@ -45,8 +45,8 @@ node .claude/skills/provision-remote-machine/driver.mjs probe \
 | `probe` | 只读探测 OS / arch / node / claude / tailscale / sudo / 网络 |
 | `install-node` | 装 node 22+（NodeSource）**和 git** |
 | `install-claude` | 装 `@anthropic-ai/claude-code`（npmmirror 源） |
-| `push-config` | 白名单重建远端 `settings.json` + cnb git 凭据 |
-| `verify-api` | 远端打 `/v1/models` 验证 key 真生效 |
+| `push-config` | 白名单重建远端 `settings.json`（含模型映射）+ cnb git 凭据 |
+| `verify-api` | 两段验证：`/v1/models` + **真跑一次推理** |
 | `install-plugins` | 加 5 个 marketplace + 装 5 个插件 |
 | `install-tailscale` | 装 tailscale（`LM_TS_AUTHKEY` 可自动入网） |
 | `bootstrap` | 让远端 claude 自己装 CloudCLI 并起服务 |
@@ -96,9 +96,20 @@ node .claude/skills/provision-remote-machine/driver.mjs all \
   --host 127.0.0.1 --port 2222 --user lmtest
 ```
 
-实测结果（Ubuntu 24.04 aarch64 全新容器）：node v22.23.4、git 2.43.0、
-claude 2.1.310、`verify-api` 返回 `models_http=200 / models=20`、
-`plugin list` 5/5、tailscale 1.104.2。
+实测结果（Ubuntu 24.04 aarch64 全新容器，全链路）：
+
+- node v22.23.4、git 2.43.0、claude 2.1.310、tailscale 1.104.2
+- `verify-api`：`models_http=200 / models=20`，真实推理返回 `PONG`
+- `plugin list` 5/5（含私有源 `aib@lingmiaoai`）
+- `bootstrap`：远端 agent 自主装上 `@cloudcli-ai/cloudcli`（950 包约 4 分钟），
+  起服务后 pid 监听 `0.0.0.0:3001`，`http://localhost:3001/` 返回 200，
+  marker 写在 `~/.cloudcli/local-server.json`
+
+bootstrap 跑完后远端 agent 报了两件值得注意的事（它自己发现的）：
+CloudCLI **绑 0.0.0.0 且 `/api/auth/status` 是 `needsSetup:true`**——
+谁先碰到 3001 谁就能占管理员账号，而这工具能对整机跑 claude，
+所以装完要立刻完成 setup 或防火墙挡住 3001；另外它用 `nohup` 起的，
+**重启不活**，要常驻得自己加 systemd unit。
 
 清理：`podman rm -f lm-target`。
 
@@ -114,9 +125,30 @@ claude 2.1.310、`verify-api` 返回 `models_http=200 / models=20`、
   而 `$?` 仍是 0。所以 driver 抓输出里的 `✘ / Failed`，并用 `plugin list`
   核对真实结果——别信「流程跑完」。
 
-- **`claude -p` 在 API 出错时也返回 exit 0。** 网关 503 时输出
+- **`claude -p` 在 API 出错时也返回 exit 0。** 网关出错时输出
   `API Error: 503 No available providers` 而退出码为 0。不抓文本就会把
   「一句话都没执行」报成 bootstrap 成功。
+
+- **`503 No available providers` 几乎总是模型名问题，不是网关故障。**
+  灵妙网关的 `/v1/models` 里**没有 claude-\* 系列**（只有 gemini / gpt /
+  mog 等 20 个）。本机能用 claude 是靠 `settings.json` 的
+  `ANTHROPIC_DEFAULT_SONNET_MODEL` / `ANTHROPIC_DEFAULT_HAIKU_MODEL`
+  映射到网关真有的模型。所以这两项 + 顶层 `model` 必须跟着带过去，
+  且**照抄本机实际值，不要自己编默认值**。
+  踩过：白名单漏掉映射又写死 `model: "sonnet"`，远端请求一个网关不认识的
+  模型 → 503，而那个措辞看起来像服务端挂了，于是把配置 bug 当成网关故障。
+
+- **`verify-api` 必须真跑一次推理，光看 `/v1/models` 不够。**
+  列表返回 200 只证明 key 有效和网络通，它对「配置里的模型不在列表里」
+  一无所知——上一条那个 bug 下 `/v1/models` 照样 200。现在加了
+  `claude -p 'reply with exactly: PONG'`，并打印 `model_cfg` /
+  `sonnet_map` 便于对照。
+
+- **bootstrap 的 prompt 要把包名和 sudo 方式直接给出。**
+  给「npm 全局包 cloudcli」这种模糊描述，远端 agent 会去 registry 查、
+  发现名字不对、再发现写不进 `/usr/lib/node_modules`，然后停下来反问——
+  白烧一轮。真实包名是 `@cloudcli-ai/cloudcli`（`install.rs:22`）。
+  `SUDO_ASKPASS` 是导出的环境变量，对 claude 起的子进程同样有效。
 
 - **git 必须和 node 一起装，且幂等检查要逐项做。** 原来写成「node 已满足
   就 early-exit」，于是在已有 node 的机器上 git 永远装不上，而缺 git 会让
@@ -165,7 +197,8 @@ claude 2.1.310、`verify-api` 返回 `models_http=200 / models=20`、
 | `✗ 读不到 ~/.lingmiao/lingmiao.json` | 灵妙里还没配过 api_key |
 | `probe` 里 `sudo=no` | 目标用户没 sudo 权限，`install-node` 必失败 |
 | `models_http=fail` | 远端连不到网关，先查目标机出网 |
-| `models_http=200` 但 bootstrap 报 `API Error: 503` | 网关侧问题（本机同样复现），等一会重试 |
+| `models_http=200` 但推理报 `503 No available providers` | **模型名问题，不是网关故障**。对照输出里的 `model_cfg` / `sonnet_map` 是否在 `/v1/models` 列表里；灵妙网关没有 claude-\* 系列，靠 `ANTHROPIC_DEFAULT_*_MODEL` 映射 |
+| bootstrap 里远端 agent 反问「包名是什么」 | prompt 没给够事实，包名是 `@cloudcli-ai/cloudcli` |
 | `⚠ plugin list 显示没装上任何插件` | 远端缺 git，跑 `install-node` 补 |
 | `失败 1 项: pg:aib@lingmiaoai` | cnb token 无效或过期，查 `lingmiao.json` 的 `git_token` |
 | `Permission denied (publickey,password)` 重试后仍失败 | 密码/密钥真的不对，或目标禁用了密码认证 |

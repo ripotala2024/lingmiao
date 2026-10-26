@@ -193,13 +193,29 @@ async function loadCreds() {
 
 // BASE_URL 跟 check_model_available（app_settings.rs:717）同一个读法：
 // ~/.claude/settings.json 的 env，缺省回落灵妙网关。
-async function localBaseUrl() {
+//
+// 模型三项必须跟着一起带（曾漏掉，代价见下）：灵妙网关的 /v1/models 里
+// **没有** claude-* 系列，本机能用是因为 settings.json 把 sonnet/haiku 档
+// 映射到了网关真有的模型。漏掉映射 + 自己写死 `model: "sonnet"`，远端就会
+// 去请求一个网关不认识的模型，而网关回的是 `503 No available providers`
+// ——措辞像网关故障，实际是「该模型无 provider」。这个误导性错误让人
+// 把配置 bug 当成服务端故障。所以读本机实际值，不要自己编默认值。
+const MODEL_KEYS = ["ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL"];
+
+async function localClaudeConfig() {
+  let s = {};
   try {
-    const raw = await readFile(join(homedir(), ".claude", "settings.json"), "utf8");
-    return JSON.parse(raw)?.env?.ANTHROPIC_BASE_URL || DEFAULT_BASE_URL;
+    s = JSON.parse(await readFile(join(homedir(), ".claude", "settings.json"), "utf8"));
   } catch {
-    return DEFAULT_BASE_URL;
+    /* 没有本机配置就只能回落默认网关，模型项留空 */
   }
+  const env = {};
+  for (const k of MODEL_KEYS) if (s?.env?.[k]) env[k] = s.env[k];
+  return {
+    baseUrl: s?.env?.ANTHROPIC_BASE_URL || DEFAULT_BASE_URL,
+    modelEnv: env,
+    model: s?.model || "",
+  };
 }
 
 // ---------- 子命令 ----------
@@ -287,13 +303,15 @@ claude --version
 // 白名单必须显式枚举：claude 的 key 会随版本增加，黑名单漏一个就带过去。
 async function cmdPushConfig(t) {
   const creds = await loadCreds();
-  const baseUrl = await localBaseUrl();
+  const { baseUrl, modelEnv, model } = await localClaudeConfig();
   const settings = {
-    env: { ANTHROPIC_API_KEY: creds.apiKey, ANTHROPIC_BASE_URL: baseUrl },
-    model: "sonnet",
+    env: { ANTHROPIC_API_KEY: creds.apiKey, ANTHROPIC_BASE_URL: baseUrl, ...modelEnv },
     theme: "dark",
     autoCompactEnabled: true,
   };
+  // 顶层 model 照抄本机（如 "opus[1m]"），没有就不写——让 claude 用自己的默认，
+  // 而不是我们编一个网关可能不提供的名字。
+  if (model) settings.model = model;
   const gitCred = creds.gitToken
     ? `https://${CNB_GIT_USER}:${encodeURIComponent(creds.gitToken)}@cnb.cool\n`
     : "";
@@ -313,24 +331,47 @@ echo "settings.json 写入 $(wc -c < ~/.claude/settings.json) 字节"
   console.log("✓ 凭据已投递（api_key + base_url" + (creds.gitToken ? " + git_token" : "") + "）");
 }
 
+// 两段验证，缺一不可：
+//  1. /v1/models —— key 和网络通不通
+//  2. 真让 claude 跑一句 —— **配置的那个模型**到底有没有 provider
+//
+// 为什么必须有第 2 段：/v1/models 返回 200 只说明 key 有效，它对
+// 「settings.json 里写的模型不在列表里」一无所知。漏掉模型映射时
+// 第 1 段照样 200，要到 bootstrap 才炸，而那时网关回的
+// `503 No available providers` 看起来像服务端故障，不像配置错。
 async function cmdVerifyApi(t) {
-  // 验证远端真能打通网关——这是 bootstrap 能否自举的前提。
-  // 不验就会在 plugin install 阶段才发现 key 没生效，而那时已经装了半套东西。
   const script = `
-set -eu
-KEY=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.env.HOME+"/.claude/settings.json","utf8")).env.ANTHROPIC_API_KEY)')
-URL=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.env.HOME+"/.claude/settings.json","utf8")).env.ANTHROPIC_BASE_URL)')
+set -u
+RD='const s=JSON.parse(require("fs").readFileSync(process.env.HOME+"/.claude/settings.json","utf8"));'
+KEY=$(node -e "$RD console.log(s.env.ANTHROPIC_API_KEY)")
+URL=$(node -e "$RD console.log(s.env.ANTHROPIC_BASE_URL)")
 code=$(curl -fsS -o /tmp/lm-models.json -w '%{http_code}' --max-time 15 -H "x-api-key: $KEY" "$URL/v1/models" || echo fail)
 echo "models_http=$code"
 [ "$code" = "200" ] && node -e 'const d=JSON.parse(require("fs").readFileSync("/tmp/lm-models.json","utf8"));console.log("models="+(d.data?d.data.length:0))' || true
+echo "model_cfg=$(node -e "$RD console.log(s.model||'(unset)')")"
+echo "sonnet_map=$(node -e "$RD console.log(s.env.ANTHROPIC_DEFAULT_SONNET_MODEL||'(unset)')")"
+echo "--- 真实推理 ---"
+claude --dangerously-skip-permissions -p 'reply with exactly: PONG' 2>&1 | tail -3
 `;
   const r = await remote(t, script, { quiet: true });
-  console.log(r.out.trim() || r.err.trim());
+  console.log(r.out.trim());
+
   if (!r.out.includes("models_http=200")) {
-    console.error("⚠ 远端打不通网关，bootstrap 不会成功");
+    console.error("⚠ 远端打不通网关（key 或出网问题）");
     return false;
   }
-  console.log("✓ 远端 API 可达");
+  if (/API Error|No available providers/i.test(r.out)) {
+    console.error(
+      "⚠ key 有效但推理失败。查 model_cfg / sonnet_map 是否在 /v1/models 列表里——\n" +
+      "  灵妙网关没有 claude-* 系列，必须靠 ANTHROPIC_DEFAULT_*_MODEL 映射过去。",
+    );
+    return false;
+  }
+  if (!/PONG/i.test(r.out)) {
+    console.error("⚠ 推理没返回预期内容，人工看上面输出");
+    return false;
+  }
+  console.log("✓ 远端 API 可达且模型可用");
   return true;
 }
 
@@ -400,15 +441,24 @@ ${authKey
 // 核心：让远端 claude 自己装剩下的组件。
 // 一次性 bootstrap 任务，装完就结束——不做常驻 agent。
 // 注意这意味着远端有一个能 sudo 的无人监督 agent，prompt 是唯一边界。
+// 包名与安装命令照 install.rs:22 / :164 的既定事实给，不让远端 agent 猜。
+// 实测给「npm 全局包 cloudcli」这种模糊描述，它会去 registry 查、发现
+// 名字不对，然后停下来问——白烧一轮。
+const CLOUDCLI_PKG = "@cloudcli-ai/cloudcli";
+
 async function cmdBootstrap(t) {
+  const S = sudoPrefix(t);
   const prompt = [
-    "你在一台刚装好 node 和 claude 的 Ubuntu 服务器上做一次性环境初始化。",
-    "任务：1) 安装并验证 CloudCLI（npm 全局包 cloudcli，需要 node 22+）；",
-    "2) 启动 CloudCLI 服务并确认它监听成功；",
+    "你在一台刚装好 node 22 和 claude 的 Ubuntu 服务器上做一次性环境初始化。",
+    `任务：1) 用 \`${S}npm install -g --registry=https://registry.npmmirror.com ${CLOUDCLI_PKG}\` 安装 CloudCLI 并验证 \`cloudcli --version\`；`,
+    "2) 启动 CloudCLI 服务并确认它监听成功（marker 在 ~/.cloudcli/local-server.json）；",
     "3) 报告 node / claude / cloudcli 三者版本与服务监听地址。",
-    "约束：只做上述三件事，不改动系统其他配置，不安装 nginx。",
-    "每一步失败就停下并报告原因，不要绕路。",
+    "约束：只做上述三件事，不改动系统其他配置，不安装 nginx，不改 npm prefix。",
+    "sudo 已配好免密环境变量，直接用上面给的命令即可。",
+    "每一步失败就停下并报告原因，不要绕路、不要反问我。",
   ].join("");
+  // withSudoEnv 写出的 askpass 对 claude 起的子进程同样有效（SUDO_ASKPASS
+  // 是导出的环境变量），所以远端 agent 跑 sudo 不会卡在密码提示上。
   const script = `
 set -u
 cd ~
