@@ -252,6 +252,55 @@ describe("入口的多目标分流", () => {
     await waitFor(() => expect(openUrl).toHaveBeenCalledWith("https://box.example.com"));
   });
 
+  it("anchors the menu to the trigger instead of parking it off-screen", async () => {
+    // **回归：加了远程机后点云朵「没反应」。**
+    //
+    // `Popover.Trigger asChild` 把 ref 交给子元素，`PopperAnchor` 用它当定位锚点。
+    // `IconButton` 曾是不转发 ref 的普通函数组件 → `context.anchor` 恒 null →
+    // floating-ui 拿不到 reference → `isPositioned` 永远 false → wrapper 的
+    // transform 停在 `translate(0, -200%)`（Radix 的「离屏待测量」位置）。
+    //
+    // **为什么别的测试抓不到**：菜单渲染了、在 DOM 里、`getByRole("menuitem")` 找得到、
+    // 点下去命令也发出去了——所有基于查询与点击的断言全部通过。坏的只有视觉位置。
+    // 所以这里断言的是 transform 本身，不是元素存在性。
+    //
+    // 单目标路径（remotes 为空）完全不经过 Popover，这就是「不加远程机时正常」的原因。
+    renderWithRemotes();
+    fireEvent.click(await screen.findByTitle("toolbar.cloudcli"));
+    await screen.findByRole("menuitem", { name: /box/ });
+    const wrapper = document.querySelector(
+      "[data-radix-popper-content-wrapper]",
+    ) as HTMLElement | null;
+    expect(wrapper).toBeTruthy();
+    expect(wrapper!.style.transform).not.toContain("-200%");
+  });
+
+  it("forwards radix's state attributes onto the trigger", async () => {
+    // 同一个根因的另一面：`IconButton` 不透传余下 props 时，Radix 注入的
+    // `aria-haspopup` / `aria-expanded` / `aria-controls` / `data-state` 全被吞掉,
+    // 屏幕阅读器读不出这是个可展开的菜单按钮。transform 那条断言覆盖不到这一侧。
+    renderWithRemotes();
+    const trigger = await screen.findByTitle("toolbar.cloudcli");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(trigger);
+    await waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
+    expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+  });
+
+  it("toggles open and closed on repeated clicks", async () => {
+    // 组件曾在 `IconButton` 上另挂一个 `onClick` toggle，而 `Popover.Trigger` 已经
+    // 注入 `onOpenToggle`。两个 toggle 当时恰好不抵消，但那是次数的巧合——
+    // 这条钉住「开→合→开」，哪天又有人补一个 handler 就会红。
+    renderWithRemotes();
+    const trigger = await screen.findByTitle("toolbar.cloudcli");
+    fireEvent.click(trigger);
+    await waitFor(() => expect(trigger.getAttribute("data-state")).toBe("open"));
+    fireEvent.click(trigger);
+    await waitFor(() => expect(trigger.getAttribute("data-state")).toBe("closed"));
+    fireEvent.click(trigger);
+    await waitFor(() => expect(trigger.getAttribute("data-state")).toBe("open"));
+  });
+
   it("still probes only while visible", async () => {
     // 多项目常驻挂载（App.tsx 用 visible 切 CSS 显隐，ProjectPage 不卸载）。
     // 本 task 把探测从 3 路加到 4+N 路，漏了这个守卫就是 N 个项目 × (4+N) 次请求。

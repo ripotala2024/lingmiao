@@ -169,13 +169,17 @@ export function CloudCliLaunchButton({ visible }: { visible: boolean }) {
 
   return (
     <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
+      {/*
+        **不要再给 IconButton 挂自己的 onClick toggle**：`Popover.Trigger` 已经注入
+        `onOpenToggle`，Slot 的 `composeEventHandlers` 会让两者都跑。目前两次 toggle
+        恰好不互相抵消（实测开→合→开正常），但那是次数的巧合，不是契约。
+
+        **`asChild` 要求子元素转发 ref**：`PopperAnchor` 拿它当定位锚点，ref 到不了
+        真实 DOM 时 wrapper 的 transform 停在 `translate(0, -200%)`，菜单在 DOM 里
+        却停在视口上方两屏高处——表现是「点了没反应」，不报错。见 `IconButton` 注释。
+      */}
       <Popover.Trigger asChild>
-        <IconButton
-          icon={<Cloud size={17} />}
-          title={t("toolbar.cloudcli")}
-          disabled={opening}
-          onClick={() => setMenuOpen((o) => !o)}
-        />
+        <IconButton icon={<Cloud size={17} />} title={t("toolbar.cloudcli")} disabled={opening} />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
