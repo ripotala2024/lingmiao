@@ -3,7 +3,9 @@ import {
   cloudCliLaunchState,
   launchBlockedReasonKey,
   launchTargets,
+  shouldInlineTargets,
   shouldShowMenu,
+  MAX_INLINE_TARGETS,
 } from "../components/cloudcli-entry/launchState";
 import type {
   CloudCliAuthStatus,
@@ -151,14 +153,80 @@ describe("入口的多目标列表", () => {
     expect(shouldShowMenu(launchTargets(SERVICE_RUNNING, AUTH_CONNECTED, [], {}))).toBe(false);
   });
 
-  it("shows the menu as soon as one remote exists, even if it is offline", () => {
-    // 离线条目留在菜单里（禁用 + 原因），不是从菜单里消失 —— 用户登记过的东西
-    // 不见了会以为配置丢了，而真相只是那台机器关着。
+  it("keeps an offline remote in the list instead of dropping it", () => {
+    // 登记过的东西不见了会让用户以为配置丢了，而真相只是那台机器关着。
     const items = launchTargets(SERVICE_RUNNING, AUTH_CONNECTED, [remote("r1")], {
       r1: "offline" as RemoteProbeState,
     });
-    expect(shouldShowMenu(items)).toBe(true);
     expect(items).toHaveLength(2);
+    expect(items[1].blockedKey).toBe("cloudcli.remote.offline");
+  });
+
+  it("本机与远程按 kind 区分，不靠 target 字符串", () => {
+    // `target` 同时是后端的协议值（`"local"` / 条目 id）。拿它当渲染分支依据会让
+    // 「换一个协议值」连带改掉图标，而那是两件无关的事。
+    const items = launchTargets(SERVICE_RUNNING, AUTH_CONNECTED, [remote("r1")], { r1: "online" });
+    expect(items[0].kind).toBe("local");
+    expect(items[1].kind).toBe("remote");
+  });
+
+  it("只给远程编号，本机不参与序号", () => {
+    // 本机不是「第 0 台远程」——序号的唯一用途是把多台远程彼此分开，
+    // 而本机另有自己的图标（Laptop）。
+    const items = launchTargets(
+      SERVICE_RUNNING,
+      AUTH_CONNECTED,
+      [remote("r1"), remote("r2"), remote("r3")],
+      { r1: "online", r2: "online", r3: "online" },
+    );
+    expect(items.map((i) => i.ordinal)).toEqual([null, 1, 2, 3]);
+  });
+
+  it("探测态随项带出，不要让调用方去解析 blockedKey", () => {
+    // 平铺时的视觉态（在线/离线/探测中）需要三态，而 blockedKey 只有「有/无」两种
+    // 信息量——从它反推探测态会把 probing 与 offline 合并，
+    // 那正是 remoteState.ts 明令禁止的合并（慢网络下先显示离线再跳在线）。
+    const items = launchTargets(SERVICE_RUNNING, AUTH_CONNECTED, [remote("r1"), remote("r2")], {
+      r1: "online",
+      r2: "offline",
+    });
+    expect(items[0].probe).toBeNull();
+    expect(items[1].probe).toBe("online");
+    expect(items[2].probe).toBe("offline");
+  });
+});
+
+describe("平铺与收回的切换", () => {
+  function withRemotes(n: number) {
+    const remotes = Array.from({ length: n }, (_, i) => remote(`r${i + 1}`));
+    const probes = Object.fromEntries(remotes.map((r) => [r.id, "online" as RemoteProbeState]));
+    return launchTargets(SERVICE_RUNNING, AUTH_CONNECTED, remotes, probes);
+  }
+
+  it("恰好到上限时仍然平铺", () => {
+    const items = withRemotes(MAX_INLINE_TARGETS - 1);
+    expect(items).toHaveLength(MAX_INLINE_TARGETS);
+    expect(shouldInlineTargets(items)).toBe(true);
+    expect(shouldShowMenu(items)).toBe(false);
+  });
+
+  it("超过上限时整组收回菜单", () => {
+    // **Why 有上限**：右栏是 `overflow: hidden` 的固定宽度条，下面还排着搜索与设置
+    // 按钮。平铺十台会把设置按钮裁掉，而设置正是删掉多余远程机的唯一入口——
+    // 用户会被锁在一个自己造出来的状态里。
+    const items = withRemotes(MAX_INLINE_TARGETS);
+    expect(items).toHaveLength(MAX_INLINE_TARGETS + 1);
+    expect(shouldInlineTargets(items)).toBe(false);
+    expect(shouldShowMenu(items)).toBe(true);
+  });
+
+  it("两个判据互为反面，不会同时为假", () => {
+    // 组件只按 `shouldShowMenu` 二分。两个判据各自漂移的后果是「既不平铺也不弹菜单」
+    // ——入口整个从右栏消失，而不是显示错。
+    for (const n of [0, 1, MAX_INLINE_TARGETS - 1, MAX_INLINE_TARGETS, MAX_INLINE_TARGETS + 4]) {
+      const items = withRemotes(n);
+      expect(shouldInlineTargets(items)).toBe(!shouldShowMenu(items));
+    }
   });
 
   it("每一项都带自己的地址，外部浏览器模式才有东西可开", () => {

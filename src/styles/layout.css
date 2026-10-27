@@ -306,3 +306,73 @@
     opacity: 1;
   }
 }
+
+/*
+ * ── 右栏 CloudCLI 入口（cloudcli-entry/）───────────────────────────
+ *
+ * **为什么是 CSS 而不是 `style={{}}`**：角标要叠加定位 + 跟随探测态变色 + 一个
+ * 脉动动画，这三件事行内样式都表达不了（AGENTS.md § 样式：动态条件用
+ * className + data-* + 选择器）。归在 layout 里是因为它属于右栏工具条。
+ */
+
+.cloudcli-entry-slot {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+/*
+ * 序号角标。**不参与 hit-test**（`pointer-events: none`）：它盖在按钮右下角，
+ * 吃掉点击就是「点到数字上没反应」——同一个按钮有一块死区，而用户不会知道为什么。
+ */
+.cloudcli-entry-ordinal {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  min-width: 11px;
+  padding: 0 1px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  background: var(--bg-sidebar);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 11px;
+  text-align: center;
+  pointer-events: none;
+}
+
+/*
+ * 探测态的视觉区分。**「探测中」与「离线」不合并成一个灰态**
+ * （remoteState.ts 的 `RemoteProbeState` 注释同理）：合并后用户在慢网络下会看到
+ * 「离线」然后跳成「在线」，于是不再信这个指示器。
+ */
+.cloudcli-entry-slot[data-probe="online"] .cloudcli-entry-ordinal {
+  color: var(--color-success);
+}
+
+.cloudcli-entry-slot[data-probe="offline"] .cloudcli-entry-ordinal {
+  color: var(--text-hint);
+}
+
+.cloudcli-entry-slot[data-probe="probing"] .cloudcli-entry-ordinal {
+  color: var(--text-hint);
+  animation: cloudcli-entry-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes cloudcli-entry-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cloudcli-entry-slot[data-probe="probing"] .cloudcli-entry-ordinal {
+    animation: none;
+  }
+}

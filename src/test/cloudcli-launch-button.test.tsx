@@ -75,7 +75,7 @@ beforeEach(() => {
 describe("入口按钮的呈现", () => {
   it("ready 时可点，点击走 webview 命令", async () => {
     renderButton({ visible: true, settings: { cloudcli_open_in_webview: true } });
-    fireEvent.click(await screen.findByTitle("toolbar.cloudcli"));
+    fireEvent.click(await screen.findByTitle(/toolbar.cloudcli/));
     // target 显式传 "local"（批次 4）：后端的「不传就是本机」只为兼容批次 3 的
     // 既有调用，依赖它会让「漏传 target」变成一个静默打开本机的 bug。
     await waitFor(() =>
@@ -87,7 +87,7 @@ describe("入口按钮的呈现", () => {
   it("开关为外部浏览器时走 openUrl，不建 webview 窗口", async () => {
     // Review Focus 6：§7.1 的退路价值全在这个开关真生效。
     renderButton({ visible: true, settings: { cloudcli_open_in_webview: false } });
-    fireEvent.click(await screen.findByTitle("toolbar.cloudcli"));
+    fireEvent.click(await screen.findByTitle(/toolbar.cloudcli/));
     await waitFor(() => expect(openUrl).toHaveBeenCalledWith("http://localhost:3001"));
     expect(invokeMock).not.toHaveBeenCalledWith("cloudcli_open_window");
   });
@@ -105,14 +105,19 @@ describe("入口按钮的呈现", () => {
       settings: { cloudcli_open_in_webview: false },
       auth: { ...AUTH_CONNECTED, baseUrl: "http://192.168.5.21:3001" },
     });
-    fireEvent.click(await screen.findByTitle("toolbar.cloudcli"));
+    fireEvent.click(await screen.findByTitle(/toolbar.cloudcli/));
     await waitFor(() => expect(openUrl).toHaveBeenCalledWith("http://192.168.5.21:3001"));
   });
 
-  it("服务没跑时禁用，并用 title 说明原因", async () => {
+  it("服务没跑时点击 toast 出原因，并且不建窗口", async () => {
+    // **不用 disabled + title**：禁用按钮的 title 多数浏览器不触发（鼠标事件被吞），
+    // 而 44px 宽的右栏放不下一行可见文案。于是「禁用」对用户就是「点了没反应」，
+    // 与成功无法区分——这正是 AccountCard / RemoteCard 各自带错误行的同一条原则。
     renderButton({ visible: true, service: SERVICE_STOPPED });
-    const btn = (await screen.findByTitle("cloudcli.launch.serviceDown")) as HTMLButtonElement;
-    expect(btn.disabled).toBe(true);
+    const btn = (await screen.findByTitle(/cloudcli.launch.serviceDown/)) as HTMLButtonElement;
+    fireEvent.click(btn);
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith("cloudcli.launch.serviceDown"));
+    expect(invokeMock).not.toHaveBeenCalledWith("cloudcli_open_window", expect.anything());
   });
 
   it("打开失败时提示，不静默", async () => {
@@ -124,7 +129,7 @@ describe("入口按钮的呈现", () => {
       if (cmd === "cloudcli_auth_status") return Promise.resolve(AUTH_CONNECTED);
       return Promise.resolve({ cloudcli_open_in_webview: true });
     });
-    fireEvent.click(await screen.findByTitle("toolbar.cloudcli"));
+    fireEvent.click(await screen.findByTitle(/toolbar.cloudcli/));
     await waitFor(() => expect(toastMock).toHaveBeenCalledWith("cloudcli.launch.windowFailed"));
   });
 
@@ -140,7 +145,7 @@ describe("入口按钮的呈现", () => {
       if (cmd === "cloudcli_auth_status") return Promise.resolve(AUTH_CONNECTED);
       return Promise.resolve({ cloudcli_open_in_webview: true });
     });
-    const btn = (await screen.findByTitle("toolbar.cloudcli")) as HTMLButtonElement;
+    const btn = (await screen.findByTitle(/toolbar.cloudcli/)) as HTMLButtonElement;
     fireEvent.click(btn);
     await waitFor(() => expect(btn.disabled).toBe(true));
     resolveOpen?.();
@@ -213,45 +218,112 @@ function renderWithRemotes({
   return render(<CloudCliLaunchButton visible={visible} />);
 }
 
-describe("入口的多目标分流", () => {
+/** 平铺态下每个目标是独立按钮，靠 `data-target` 定位（title 带机器名，不稳定）。 */
+function targetButton(target: string) {
+  const slot = document.querySelector(`.cloudcli-entry-slot[data-target="${target}"]`);
+  return slot?.querySelector("button") as HTMLButtonElement | null;
+}
+
+describe("入口的多目标平铺", () => {
   it("opens the local machine directly when it is the only target", async () => {
-    // Spec A §5.2：只有一台时不弹下拉。target 显式传 "local"，不靠「不传就是本机」——
-    // 后者在前端漏传时会静默打开本机，而那正是我们要能分辨的事。
+    // target 显式传 "local"，不靠「不传就是本机」——后者在前端漏传时会静默打开本机，
+    // 而那正是我们要能分辨的事。
     renderWithRemotes({ remotes: [] });
-    fireEvent.click(await screen.findByTitle("toolbar.cloudcli"));
+    fireEvent.click(await screen.findByTitle(/toolbar.cloudcli/));
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("cloudcli_open_window", { target: "local" }),
     );
   });
 
+  it("每台服务器各一个按钮，一次点击就开，不再多一次选择", async () => {
+    // **回归：平铺之前要先点云朵再从气泡里挑一台**，而最常点的本机也要两次点击。
+    renderWithRemotes();
+    await waitFor(() => expect(targetButton("r1")).toBeTruthy());
+    expect(targetButton("local")).toBeTruthy();
+    // 没有气泡菜单——平铺态下 Popover 整个不该存在。
+    expect(screen.queryByRole("menuitem")).toBeNull();
+  });
+
   it("passes the picked target rather than defaulting to local", async () => {
     // target 是可选参数（Task 3），漏传会静默打开本机 —— 测试是唯一的防线。
     renderWithRemotes();
-    fireEvent.click(await screen.findByTitle("toolbar.cloudcli"));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /box/ }));
+    await waitFor(() => expect(targetButton("r1")).toBeTruthy());
+    fireEvent.click(targetButton("r1")!);
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("cloudcli_open_window", { target: "r1" }),
     );
   });
 
-  it("keeps an offline remote in the menu, disabled, with its reason", async () => {
-    // 登记过的东西从菜单里消失会让用户以为配置丢了，而真相只是那台机器关着。
+  it("远程按钮带序号角标，本机不带", async () => {
+    // 本机不是「第 0 台远程」：它另有 Laptop 图标，序号的唯一用途是把多台远程分开。
+    renderWithRemotes({ remotes: [REMOTE_R1, { ...REMOTE_R1, id: "r2", name: "office" }] });
+    await waitFor(() => expect(targetButton("r2")).toBeTruthy());
+    const ordinal = (target: string) =>
+      document.querySelector(
+        `.cloudcli-entry-slot[data-target="${target}"] .cloudcli-entry-ordinal`,
+      )?.textContent ?? null;
+    expect(ordinal("local")).toBeNull();
+    expect(ordinal("r1")).toBe("1");
+    expect(ordinal("r2")).toBe("2");
+  });
+
+  it("离线的远程机留在右栏并把原因 toast 出来，不是静默无反应", async () => {
+    // 平铺后 44px 宽的工具条放不下一行可见文案，而禁用按钮的 title 多数浏览器不触发
+    // （鼠标事件被吞）。禁用 + 无文案就是「点了什么都没发生」，与成功无法区分。
     renderWithRemotes({ health: HEALTH_OFFLINE });
-    fireEvent.click(await screen.findByTitle("toolbar.cloudcli"));
-    const item = await screen.findByRole("menuitem", { name: /box/ });
-    expect(item).toBeDisabled();
-    expect(await screen.findByText("cloudcli.remote.offline")).toBeTruthy();
+    await waitFor(() => expect(targetButton("r1")).toBeTruthy());
+    const btn = targetButton("r1")!;
+    // 登记过的东西不见了会让用户以为配置丢了，而真相只是那台机器关着。
+    expect(btn.getAttribute("title")).toContain("cloudcli.remote.offline");
+    fireEvent.click(btn);
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith("cloudcli.remote.offline"));
+    // 不能顺手把窗口建出来：离线地址导航失败，用户得到一个白窗口。
+    expect(invokeMock).not.toHaveBeenCalledWith("cloudcli_open_window", expect.anything());
+  });
+
+  it("探测中与离线在 DOM 上是两种态，不合并成一个灰态", async () => {
+    // remoteState.ts 的 RemoteProbeState 注释：合并后用户在慢网络下会先看到「离线」
+    // 再跳成「在线」，于是不再信这个指示器。
+    renderWithRemotes({ health: HEALTH_OFFLINE });
+    await waitFor(() =>
+      expect(
+        document
+          .querySelector('.cloudcli-entry-slot[data-target="r1"]')
+          ?.getAttribute("data-probe"),
+      ).toBe("offline"),
+    );
+    expect(
+      document
+        .querySelector('.cloudcli-entry-slot[data-target="local"]')
+        ?.getAttribute("data-probe"),
+    ).toBeNull();
   });
 
   it("opens the picked target's own address in the external browser mode", async () => {
-    // 外部浏览器模式同样走这套菜单，所以每一项要带自己的地址——
-    // 复用本机那个就是「菜单的两项打开同一台机器」。
+    // 外部浏览器模式同样走这套按钮，所以每一项要带自己的地址——
+    // 复用本机那个就是「两个按钮打开同一台机器」。
     renderWithRemotes({ settings: { cloudcli_open_in_webview: false } });
-    fireEvent.click(await screen.findByTitle("toolbar.cloudcli"));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /box/ }));
+    await waitFor(() => expect(targetButton("r1")).toBeTruthy());
+    fireEvent.click(targetButton("r1")!);
     await waitFor(() => expect(openUrl).toHaveBeenCalledWith("https://box.example.com"));
   });
 
+  it("still probes only while visible", async () => {
+    // 多项目常驻挂载（App.tsx 用 visible 切 CSS 显隐，ProjectPage 不卸载）。
+    // 探测是 4+N 路，漏了这个守卫就是 N 个项目 × (4+N) 次请求。
+    renderWithRemotes({ visible: false });
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+});
+
+/** 超过 `MAX_INLINE_TARGETS` 时整组收回菜单——右栏装不下。 */
+const MANY_REMOTES = Array.from({ length: 8 }, (_, i) => ({
+  ...REMOTE_R1,
+  id: `r${i + 1}`,
+  name: `box${i + 1}`,
+}));
+
+describe("台数过多时收回菜单", () => {
   it("anchors the menu to the trigger instead of parking it off-screen", async () => {
     // **回归：加了远程机后点云朵「没反应」。**
     //
@@ -264,10 +336,10 @@ describe("入口的多目标分流", () => {
     // 点下去命令也发出去了——所有基于查询与点击的断言全部通过。坏的只有视觉位置。
     // 所以这里断言的是 transform 本身，不是元素存在性。
     //
-    // 单目标路径（remotes 为空）完全不经过 Popover，这就是「不加远程机时正常」的原因。
-    renderWithRemotes();
-    fireEvent.click(await screen.findByTitle("toolbar.cloudcli"));
-    await screen.findByRole("menuitem", { name: /box/ });
+    // 平铺路径（台数在上限内）完全不经过 Popover，所以这条必须用超限的夹具。
+    renderWithRemotes({ remotes: MANY_REMOTES });
+    fireEvent.click(await screen.findByTitle(/toolbar.cloudcliCount/));
+    await screen.findByRole("menuitem", { name: /box1/ });
     const wrapper = document.querySelector(
       "[data-radix-popper-content-wrapper]",
     ) as HTMLElement | null;
@@ -279,8 +351,8 @@ describe("入口的多目标分流", () => {
     // 同一个根因的另一面：`IconButton` 不透传余下 props 时，Radix 注入的
     // `aria-haspopup` / `aria-expanded` / `aria-controls` / `data-state` 全被吞掉,
     // 屏幕阅读器读不出这是个可展开的菜单按钮。transform 那条断言覆盖不到这一侧。
-    renderWithRemotes();
-    const trigger = await screen.findByTitle("toolbar.cloudcli");
+    renderWithRemotes({ remotes: MANY_REMOTES });
+    const trigger = await screen.findByTitle(/toolbar.cloudcliCount/);
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(trigger);
     await waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
@@ -291,8 +363,8 @@ describe("入口的多目标分流", () => {
     // 组件曾在 `IconButton` 上另挂一个 `onClick` toggle，而 `Popover.Trigger` 已经
     // 注入 `onOpenToggle`。两个 toggle 当时恰好不抵消，但那是次数的巧合——
     // 这条钉住「开→合→开」，哪天又有人补一个 handler 就会红。
-    renderWithRemotes();
-    const trigger = await screen.findByTitle("toolbar.cloudcli");
+    renderWithRemotes({ remotes: MANY_REMOTES });
+    const trigger = await screen.findByTitle(/toolbar.cloudcliCount/);
     fireEvent.click(trigger);
     await waitFor(() => expect(trigger.getAttribute("data-state")).toBe("open"));
     fireEvent.click(trigger);
@@ -301,11 +373,13 @@ describe("入口的多目标分流", () => {
     await waitFor(() => expect(trigger.getAttribute("data-state")).toBe("open"));
   });
 
-  it("still probes only while visible", async () => {
-    // 多项目常驻挂载（App.tsx 用 visible 切 CSS 显隐，ProjectPage 不卸载）。
-    // 本 task 把探测从 3 路加到 4+N 路，漏了这个守卫就是 N 个项目 × (4+N) 次请求。
-    // 这是批次 3 已经立好的守卫，扩充探测时最容易顺手破掉。
-    renderWithRemotes({ visible: false });
-    expect(invokeMock).not.toHaveBeenCalled();
+  it("菜单项照旧传自己的 target，不退回本机", async () => {
+    // 收回菜单是台数过多时的退路，不是功能降级——两条路径都得能开到指定那台。
+    renderWithRemotes({ remotes: MANY_REMOTES });
+    fireEvent.click(await screen.findByTitle(/toolbar.cloudcliCount/));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /box3/ }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("cloudcli_open_window", { target: "r3" }),
+    );
   });
 });

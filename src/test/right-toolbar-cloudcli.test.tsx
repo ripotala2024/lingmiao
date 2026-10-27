@@ -15,7 +15,12 @@ vi.mock("../i18n", async () => {
 vi.mock("../components/Toast", () => ({ useToast: () => ({ showToast: vi.fn() }) }));
 vi.mock("../featureFlags", async () => {
   const actual = await vi.importActual<typeof import("../featureFlags")>("../featureFlags");
-  return { ...actual, get CLOUDCLI_ENABLED() { return cloudcliEnabled; } };
+  return {
+    ...actual,
+    get CLOUDCLI_ENABLED() {
+      return cloudcliEnabled;
+    },
+  };
 });
 
 const SERVICE_STOPPED = {
@@ -41,7 +46,11 @@ function renderToolbar({
   activePanel = null as RightPanel,
   onToggle = vi.fn(),
   enabled = true,
-}: { activePanel?: RightPanel; onToggle?: (p: Exclude<RightPanel, null>) => void; enabled?: boolean } = {}) {
+}: {
+  activePanel?: RightPanel;
+  onToggle?: (p: Exclude<RightPanel, null>) => void;
+  enabled?: boolean;
+} = {}) {
   cloudcliEnabled = enabled;
   invokeMock.mockImplementation((cmd: string) => {
     if (cmd === "cloudcli_service_status") return Promise.resolve(SERVICE_STOPPED);
@@ -79,7 +88,8 @@ describe("右栏工具条上的 CloudCLI 入口", () => {
     const seq = Array.from(container.querySelectorAll("button[title], [data-toolbar-divider]"));
     const idx = (el: Element) => seq.indexOf(el);
     const panel = idx(screen.getByTitle("toolbar.fileExplorer"));
-    const entry = idx(screen.getByTitle("cloudcli.launch.serviceDown"));
+    // title 现在是「机器名 — 原因」（平铺后一个按钮对应一台机器），所以按子串匹配。
+    const entry = idx(screen.getByTitle(/cloudcli.launch.serviceDown/));
     const divider = seq.findIndex(
       (el, i) => i > panel && i < entry && el.hasAttribute("data-toolbar-divider"),
     );
@@ -91,14 +101,23 @@ describe("右栏工具条上的 CloudCLI 入口", () => {
     // `IconButton` 的 active 态走 inline style，没有可断言的属性（已知技术债，本批次
     // 复用它但不重写，见自审记录）。
     const { onToggle } = renderToolbar({ activePanel: "files" });
-    fireEvent.click(screen.getByTitle("cloudcli.launch.serviceDown"));
+    fireEvent.click(screen.getByTitle(/cloudcli.launch.serviceDown/));
     expect(onToggle).not.toHaveBeenCalled();
+  });
+
+  it("平铺的入口按钮排在分隔之间，不会挤掉下面的搜索与设置", () => {
+    // **右栏是 `overflow: hidden` 的固定宽度条**：平铺的台数一多就会把它下面的
+    // 搜索与设置按钮裁掉（不是挤一点），而设置正是删掉多余远程机的唯一入口。
+    // 上限由 `MAX_INLINE_TARGETS` 兜（launchState.ts），这里钉住两个按钮都还在。
+    renderToolbar();
+    expect(screen.getByTitle("toolbar.search")).toBeTruthy();
+    expect(screen.getByTitle("settings.title")).toBeTruthy();
   });
 
   it("CLOUDCLI_ENABLED 为 false 时整个入口消失", () => {
     // 门控点此前只有 AppSettingsDialog::visibleNavItems，本批次多一处。
     renderToolbar({ enabled: false });
-    expect(screen.queryByTitle("toolbar.cloudcli")).toBeNull();
-    expect(screen.queryByTitle("cloudcli.launch.serviceDown")).toBeNull();
+    expect(screen.queryByTitle(/toolbar.cloudcli/)).toBeNull();
+    expect(screen.queryByTitle(/cloudcli.launch.serviceDown/)).toBeNull();
   });
 });
