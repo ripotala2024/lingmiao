@@ -1188,16 +1188,35 @@ fn parse_semver(v: &str) -> (u32, u32, u32) {
 }
 
 /// agent 名 → npm 包名映射。用于查最新版与拼升级命令。
+///
+/// **cloudcli 不在这里**：它的发布源是灵妙自己的 OSS，不是 npm registry
+/// （见 `latest_version_source`）。留在这里会让它继续查到上游官版的版本号，
+/// 而那个号永远是三段、永远比本机四段"旧"，于是更新提示永不出现。
 fn agent_npm_package(agent: &str) -> Option<&'static str> {
     match agent {
         "claude" => Some("@anthropic-ai/claude-code"),
         "codex" => Some("@openai/codex"),
         "happy" => Some("happy-coder"),
-        // CloudCLI 不是 agent，但 CloudCliPanel 复用这条通路查 npm latest——
-        // 这样直接继承 LATEST_VERSION_CACHE 的 15 分钟缓存与 8s 超时。
-        "cloudcli" => Some("@cloudcli-ai/cloudcli"),
         _ => None,
     }
+}
+
+/// 查 latest 的来源。两种形状不能混：npm registry 的 `<pkg>/latest` 响应里
+/// 版本在顶层 `version`，而灵妙 OSS 的 `versions.json` 在顶层 `latest`。
+enum LatestSource {
+    /// npm registry（走 npmmirror 镜像）
+    Npm(&'static str),
+    /// 灵妙私有发布清单（OSS）
+    Manifest(&'static str),
+}
+
+fn latest_version_source(agent: &str) -> Option<LatestSource> {
+    // CloudCLI 不是 agent，但 CloudCliPanel 复用这条通路查 latest——
+    // 这样直接继承 LATEST_VERSION_CACHE 的 15 分钟缓存与 8s 超时。
+    if agent == "cloudcli" {
+        return Some(LatestSource::Manifest(crate::cloudcli::CLOUDCLI_VERSIONS_JSON));
+    }
+    agent_npm_package(agent).map(LatestSource::Npm)
 }
 
 /// 从 npm registry `<pkg>/latest` 响应 JSON 解析 version 字段。
@@ -1206,13 +1225,27 @@ fn parse_npm_latest_version(json: &str) -> Option<String> {
     value.get("version")?.as_str().map(|s| s.to_string())
 }
 
+/// 从灵妙 OSS `versions.json` 解析 `latest` 字段。
+///
+/// 字段名是 `latest` 而非 `version`（产地：claudecodeui 的 release 流程写出
+/// 的 `.release-artifacts/versions.json`）。读错字段会得到 `None`，而调用方
+/// 把 `None` 当成"离线"，于是更新提示静默消失而不报错。
+fn parse_manifest_latest_version(json: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    value.get("latest")?.as_str().map(|s| s.to_string())
+}
+
 static LATEST_VERSION_CACHE: OnceLock<Mutex<HashMap<String, (String, Instant)>>> = OnceLock::new();
 const LATEST_VERSION_TTL: Duration = Duration::from_secs(15 * 60);
 
-/// 查 agent 对应 npm 包的最新版本（走 npmmirror 镜像，15min 内存缓存，8s 超时）。
+/// 查某个工具的最新版本（15min 内存缓存，8s 超时）。
+///
+/// 来源分两种（`latest_version_source`）：agent 走 npm registry 镜像，
+/// cloudcli 走灵妙自己的 OSS 发布清单——后者是因为 npm 上同名的那个包是
+/// 上游官版，拿它的版本号跟本机私有版比毫无意义。
 #[tauri::command]
 pub async fn fetch_latest_agent_version(agent: String) -> Result<String, String> {
-    let pkg = agent_npm_package(&agent).ok_or_else(|| format!("unknown agent: {agent}"))?;
+    let source = latest_version_source(&agent).ok_or_else(|| format!("unknown agent: {agent}"))?;
 
     {
         let cache = LATEST_VERSION_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -1224,7 +1257,10 @@ pub async fn fetch_latest_agent_version(agent: String) -> Result<String, String>
         }
     }
 
-    let url = format!("https://registry.npmmirror.com/{pkg}/latest");
+    let url = match source {
+        LatestSource::Npm(pkg) => format!("https://registry.npmmirror.com/{pkg}/latest"),
+        LatestSource::Manifest(u) => u.to_string(),
+    };
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
         .build()
@@ -1237,8 +1273,11 @@ pub async fn fetch_latest_agent_version(agent: String) -> Result<String, String>
         .text()
         .await
         .map_err(|e| e.to_string())?;
-    let version =
-        parse_npm_latest_version(&body).ok_or_else(|| "failed to parse latest version".to_string())?;
+    let version = match source {
+        LatestSource::Npm(_) => parse_npm_latest_version(&body),
+        LatestSource::Manifest(_) => parse_manifest_latest_version(&body),
+    }
+    .ok_or_else(|| "failed to parse latest version".to_string())?;
 
     let cache = LATEST_VERSION_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     cache.lock().insert(agent, (version.clone(), Instant::now()));
@@ -1408,10 +1447,51 @@ mod tests {
         assert_eq!(agent_npm_package("claude"), Some("@anthropic-ai/claude-code"));
         assert_eq!(agent_npm_package("codex"), Some("@openai/codex"));
         assert_eq!(agent_npm_package("happy"), Some("happy-coder"));
-        // CloudCLI 不是 agent，但复用这条通路查 npm latest——那样能直接继承
-        // 15 分钟缓存与 8s 超时，不必在 cloudcli 模块里再写一份。
-        assert_eq!(agent_npm_package("cloudcli"), Some("@cloudcli-ai/cloudcli"));
         assert_eq!(agent_npm_package("unknown"), None);
+    }
+
+    /// CloudCLI **不能**出现在 npm 映射里：npm 上同名的那个包是上游官版，
+    /// 它的版本号永远是三段、永远比本机私有版的四段「旧」，于是更新提示
+    /// 永不出现。它的 latest 必须来自灵妙自己的 OSS 发布清单。
+    #[test]
+    fn cloudcli_latest_comes_from_the_private_manifest_not_npm() {
+        assert_eq!(
+            agent_npm_package("cloudcli"),
+            None,
+            "cloudcli 不该走 npm registry"
+        );
+        match latest_version_source("cloudcli") {
+            Some(LatestSource::Manifest(url)) => {
+                assert!(
+                    url.contains("oss-cn-beijing.aliyuncs.com") && url.ends_with("versions.json"),
+                    "应指向灵妙私有发布清单，实际 {url}"
+                );
+            }
+            _ => panic!("cloudcli 的 latest 来源必须是私有清单"),
+        }
+        // agent 仍走 npm registry
+        assert!(matches!(
+            latest_version_source("codex"),
+            Some(LatestSource::Npm("@openai/codex"))
+        ));
+        assert!(latest_version_source("unknown").is_none());
+    }
+
+    /// 两种响应形状的字段名不同：npm 是顶层 `version`，灵妙清单是顶层
+    /// `latest`。读错字段得到 `None`，而调用方把 `None` 当成「离线」——
+    /// 于是更新提示静默消失而不报错。
+    #[test]
+    fn the_manifest_latest_field_is_not_the_npm_version_field() {
+        let manifest = r#"{"name":"@cloudcli-ai/cloudcli","latest":"1.37.5.4","versions":[]}"#;
+        assert_eq!(
+            parse_manifest_latest_version(manifest).as_deref(),
+            Some("1.37.5.4")
+        );
+        // 用 npm 的读法去读清单 → None（字段名不同）
+        assert_eq!(parse_npm_latest_version(manifest), None);
+        // 反向同理
+        let npm = r#"{"name":"@openai/codex","version":"0.144.4"}"#;
+        assert_eq!(parse_manifest_latest_version(npm), None);
     }
 
     #[test]

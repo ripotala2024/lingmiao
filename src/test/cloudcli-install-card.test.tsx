@@ -47,21 +47,20 @@ function envWith(over: Partial<CloudCliEnvStatus>): CloudCliEnvStatus {
   };
 }
 
+// 安装与更新是同一条命令：都从灵妙私有 OSS 拉 latest tgz。
+// 不是 npm 包名——npm 上同名那个是上游官版，装上去不报错但接管功能是缺的。
+const OSS_TGZ =
+  "npm install -g https://lingmiao-website.oss-cn-beijing.aliyuncs.com/download/cloudcli/cloudcli-latest.tgz";
+
 const PLAN: CloudCliInstallPlan = {
   nodeCommands: [
     { label: "cloudcli.node.installViaNvm", command: "nvm install 22 && nvm use 22" },
   ],
-  cloudcliCommand: {
-    label: "cloudcli.install.install",
-    command: "npm install -g --registry=https://registry.npmmirror.com @cloudcli-ai/cloudcli",
-  },
-  updateCommand: {
-    label: "cloudcli.install.update",
-    command:
-      "npm install -g --registry=https://registry.npmmirror.com @cloudcli-ai/cloudcli@latest",
-  },
+  cloudcliCommand: { label: "cloudcli.install.install", command: OSS_TGZ },
+  updateCommand: { label: "cloudcli.install.update", command: OSS_TGZ },
   diagnosticPrompt: "请帮我装好 CloudCLI",
-  docsUrl: "https://www.npmjs.com/package/@cloudcli-ai/cloudcli",
+  docsUrl:
+    "https://lingmiao-website.oss-cn-beijing.aliyuncs.com/download/cloudcli/versions.json",
 };
 
 /**

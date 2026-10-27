@@ -151,16 +151,22 @@ pub(super) fn node_satisfies(version: &str) -> bool {
     parse_node_major(version).is_some_and(|m| m >= MIN_NODE_MAJOR)
 }
 
-/// 本机版本是否落后于 npm latest。**只比前三段**，照上游
-/// `isNewerVersion`（`claudecodeui/server/modules/cli/cli.service.ts:70`，
-/// 循环条件就是 `partIndex < 3`）的语义。
+/// 本机版本是否落后于发布清单里的 latest。**比全部四段。**
 ///
-/// 本机 cloudcli 版本是四段（`1.37.5.4`），npm 上是三段（`1.37.5`）。
-/// 朴素字符串比较会把本机判成「更新」，`parseFloat` 会得到 `1.37`。
+/// 曾经只比前三段，照的是上游 `isNewerVersion`
+/// （`claudecodeui/server/modules/cli/cli.service.ts:70`，循环条件
+/// `partIndex < 3`）。那个写法的前提是「latest 来自 npm registry，是三段，
+/// 而本机是四段」——两边段数不同，第四段无从比较，只能忽略。
+///
+/// **前提已经不成立**：latest 改从灵妙自己的 OSS `versions.json` 读
+/// （`app_settings::latest_version_source`），那里的版本号跟本机一样是四段。
+/// 继续只比前三段会让 `1.37.5.4` → `1.37.5.5` 这种发布**静默判为无更新**，
+/// 而灵妙分支的日常迭代恰好都落在第四段上——等于更新提示永远不出现。
+///
 /// 任一侧首段解析不出来 → `false`（保守不更新）：谎称有更新等于让用户
 /// 跑一次 10 分钟的安装换来什么都没变。
 ///
-/// **没有生产调用方是刻意的**：npm latest 由前端查（复用
+/// **没有生产调用方是刻意的**：latest 由前端查（复用
 /// `fetch_latest_agent_version` 的 15 分钟缓存），Rust 侧拿不到 latest，
 /// 所以真正做判定的是前端的 `cloudcliUpdateAvailable`。这个函数是那份实现的
 /// **权威语义参照**——两侧的测试读同一份 fixture
@@ -175,8 +181,8 @@ pub(super) fn needs_update(local: &str, latest: &str) -> bool {
     if seg(local, 0).is_none() || seg(latest, 0).is_none() {
         return false;
     }
-    for i in 0..3 {
-        // 缺段补 0：`1.37` vs `1.37.0` 应判为相等。
+    for i in 0..4 {
+        // 缺段补 0：`1.37.5` vs `1.37.5.0` 应判为相等。
         let l = seg(local, i).unwrap_or(0);
         let r = seg(latest, i).unwrap_or(0);
         if r != l {
@@ -468,14 +474,18 @@ mod tests {
             4,
             "本机 cloudcli 版本是四段（{cli_version}），这正是 needs_update 要处理的形状"
         );
-        // 四段本机版本 vs 三段 npm latest 判为「不需要更新」——本批次的核心交付。
-        let latest = cli_version
-            .rsplit_once('.')
-            .map(|(head, _)| head.to_string())
-            .unwrap();
+        // 本机版本 vs 自己判为「不需要更新」。
         assert!(
-            !needs_update(cli_version, &latest),
-            "{cli_version} vs {latest} 不该判为需要更新"
+            !needs_update(cli_version, cli_version),
+            "{cli_version} 与自己比不该判为需要更新"
+        );
+        // 第四段 +1 必须判为有更新——灵妙分支的迭代都落在这一段，而之前
+        // 「只比前三段」的实现会把它漏掉（latest 改读 OSS 后两边都是四段）。
+        let (head, last) = cli_version.rsplit_once('.').unwrap();
+        let bumped = format!("{head}.{}", last.parse::<u32>().unwrap() + 1);
+        assert!(
+            needs_update(cli_version, &bumped),
+            "{cli_version} vs {bumped} 该判为需要更新（第四段）"
         );
 
         assert!(

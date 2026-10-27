@@ -18,14 +18,37 @@ use serde::Serialize;
 
 use super::env::{self, PackageManagers, MIN_NODE_MAJOR};
 
-/// CloudCLI 的 npm 包名。
+/// CloudCLI 的包名。**仅用于显示与日志，不作为安装来源**——见下方
+/// `CLOUDCLI_LATEST_TGZ` 的说明。
 const CLOUDCLI_PKG: &str = "@cloudcli-ai/cloudcli";
 
-/// 国内镜像（AGENTS.md 镜像源规范）。10 分钟的安装里下载占相当一部分。
-const NPM_MIRROR: &str = "https://registry.npmmirror.com";
+/// 灵妙私有发布源（阿里云 OSS）。
+///
+/// **绝不从 npm registry 装。** npm 上的 `@cloudcli-ai/cloudcli` 是上游
+/// siteboon/claudecodeui 的官版，与灵妙分支**同名不同物**：灵妙需要的会话
+/// 接管能力只在私有分支里。误装官版**不报错**——`cloudcli --version` 照样
+/// 输出、服务照样起、面板照样显示「已安装」，只有接管功能静默缺失，而那
+/// 条路径的失败表现是「CloudCLI 上看不到可接管的会话」，极难归因到装错源。
+///
+/// 版本号段数是两者唯一的本地可见差异：私有版四段（`1.37.5.4`），官版三段。
+/// 产地是 `../claudecodeui`（同名 package.json），发布流程是那边的
+/// `release.sh` + `.release-artifacts/versions.json`。
+const CLOUDCLI_OSS_BASE: &str = "https://lingmiao-website.oss-cn-beijing.aliyuncs.com/download/cloudcli";
 
-/// 装不上时的官方文档落点（第三层降级）。
-const DOCS_URL: &str = "https://www.npmjs.com/package/@cloudcli-ai/cloudcli";
+/// 安装/更新都指向 `latest`：OSS 上这个文件由发布流程覆盖为最新版。
+///
+/// **不走版本化 URL**（`cloudcli-ai-cloudcli-<ver>.tgz` 虽然也在 OSS 上）：
+/// 那需要先查 `versions.json` 拿版本号再拼 URL，而安装命令是纯函数、拿不到
+/// 网络结果。`latest` 这一个固定地址让安装不依赖任何前置查询。
+const CLOUDCLI_LATEST_TGZ: &str = "cloudcli-latest.tgz";
+
+/// 发布清单。`latest` 字段是更新检测的权威来源（见 `app_settings::
+/// fetch_latest_agent_version` 对 cloudcli 的分支）。
+pub(crate) const CLOUDCLI_VERSIONS_JSON: &str =
+    "https://lingmiao-website.oss-cn-beijing.aliyuncs.com/download/cloudcli/versions.json";
+
+/// 装不上时的落点（第三层降级）。**不是 npm 页面**——那会把用户引去装官版。
+const DOCS_URL: &str = CLOUDCLI_VERSIONS_JSON;
 
 /// 一条可执行的安装命令。`label` 是 i18n key，由前端 `t()` 渲染——
 /// Rust 侧不拼人类可读文案（错误串返回纯 key 的同一条纪律）。
@@ -147,21 +170,21 @@ pub(super) fn node_install_commands(
 
 /// CloudCLI 的安装/更新命令。
 ///
-/// 更新钉 `@latest`：不钉的话 npm 可能直接复用本地缓存里的旧版本，
-/// 用户跑了 10 分钟换来版本号没变。
+/// 安装与更新是**同一条命令**：都从 OSS 拉 `cloudcli-latest.tgz`。
+/// 直接给 npm 一个 tgz URL 时它不走 registry、也不碰版本缓存，所以
+/// 不需要（也不能）钉 `@latest` —— 那个后缀只对 registry 包名有意义，
+/// 跟在 URL 后面会让 npm 把它当成路径的一部分。
+///
+/// `--registry` 同理去掉：镜像源只影响 registry 查询，对直接给的 tgz URL
+/// 无效。依赖解析仍会走 npm 默认 registry，但那是 tgz 内部依赖的事。
 pub(super) fn cloudcli_install_command(update: bool) -> InstallCommand {
-    let spec = if update {
-        format!("{CLOUDCLI_PKG}@latest")
-    } else {
-        CLOUDCLI_PKG.to_string()
-    };
     InstallCommand::new(
         if update {
             "cloudcli.install.update"
         } else {
             "cloudcli.install.install"
         },
-        format!("npm install -g --registry={NPM_MIRROR} {spec}"),
+        format!("npm install -g {CLOUDCLI_OSS_BASE}/{CLOUDCLI_LATEST_TGZ}"),
     )
 }
 
@@ -219,7 +242,12 @@ pub(super) fn diagnostic_prompt(ctx: &DiagnosticContext) -> String {
          \n\
          1. node 必须是 {MIN_NODE_MAJOR} 或更高——CloudCLI 的 `.nvmrc` 写的是 \
          `v{MIN_NODE_MAJOR}`。\n\
-         2. npm 安装请加国内镜像 `--registry={NPM_MIRROR}`，否则下载会很慢。\n\
+         2. **安装源只能是 `{CLOUDCLI_OSS_BASE}/{CLOUDCLI_LATEST_TGZ}`**，\
+         命令是 `npm install -g <那个 URL>`。\n\
+         绝对不要改用 `npm install -g {CLOUDCLI_PKG}`——npm registry 上那个是上游官版，\
+         与灵妙需要的私有分支同名不同物，装上去不报错但会话接管功能是缺的。\n\
+         判据：装完 `cloudcli --version` 应该是**四段**版本号（形如 `1.37.5.4`）；\
+         如果是三段，说明装成了官版，卸载后用上面的 URL 重装。\n\
          3. 安装耗时通常超过 10 分钟，主要花在 `better-sqlite3` 的本地编译上。\
          这也是安装失败最常见的来源：macOS 需要 Xcode Command Line Tools，\
          Windows 需要 node-gyp + MSVC 工具链。**先确认编译工具链再重试。**\n\
@@ -435,23 +463,46 @@ mod tests {
         assert!(node_install_commands(true, &PackageManagers::default()).is_empty());
     }
 
+    /// 装错源**不报错**：npm 上同名的官版照样能装、能起服务、面板照样显示
+    /// 「已安装」，只有会话接管功能静默缺失。所以这条断言是唯一能在 CI 里
+    /// 拦住「有人把源改回 npm 包名」的地方。
     #[test]
-    fn cloudcli_install_uses_the_china_mirror() {
-        // AGENTS.md 镜像源规范。10 分钟的安装里下载占相当一部分。
-        let c = cloudcli_install_command(false);
-        assert!(c.command.contains("registry.npmmirror.com"));
-        assert!(c.command.contains("@cloudcli-ai/cloudcli"));
-        assert!(
-            c.command.contains("-g"),
-            "必须全局装，否则 PATH 里没有 cloudcli"
-        );
+    fn cloudcli_installs_from_the_private_oss_never_from_npm_registry() {
+        for update in [false, true] {
+            let c = cloudcli_install_command(update);
+            assert!(
+                c.command.contains("lingmiao-website.oss-cn-beijing.aliyuncs.com"),
+                "必须从灵妙私有 OSS 装（update={update}）：{}",
+                c.command
+            );
+            assert!(
+                c.command.contains("cloudcli-latest.tgz"),
+                "指向 latest tgz（update={update}）：{}",
+                c.command
+            );
+            assert!(
+                !c.command.contains("registry.npmmirror.com")
+                    && !c.command.contains("--registry"),
+                "不该带 registry——镜像源对直接给的 tgz URL 无效（update={update}）：{}",
+                c.command
+            );
+            assert!(
+                c.command.contains("-g"),
+                "必须全局装，否则 PATH 里没有 cloudcli"
+            );
+        }
     }
 
+    /// `@latest` 只对 registry 包名有意义。跟在 tgz URL 后面会被 npm 当成
+    /// 路径的一部分，于是 404。
     #[test]
-    fn update_pins_latest_so_npm_does_not_keep_a_cached_old_version() {
+    fn tgz_url_must_not_carry_an_at_latest_suffix() {
         let c = cloudcli_install_command(true);
-        assert!(c.command.contains("@latest"));
-        assert!(c.command.contains("registry.npmmirror.com"));
+        assert!(
+            !c.command.contains("@latest"),
+            "tgz URL 不能带 @latest：{}",
+            c.command
+        );
     }
 
     #[test]
@@ -465,10 +516,8 @@ mod tests {
             node_satisfied: false,
             cloudcli_version: None,
             package_managers: vec!["brew".into(), "nvm".into()],
-            attempted_commands: vec![
-                "npm install -g --registry=https://registry.npmmirror.com @cloudcli-ai/cloudcli"
-                    .into(),
-            ],
+            // 用户真正试过的命令（私有 OSS 的 tgz），原样回显给 claude
+            attempted_commands: vec![cloudcli_install_command(false).command],
             stage: "cloudcli-install".into(),
         };
         let p = diagnostic_prompt(&ctx);
@@ -479,10 +528,11 @@ mod tests {
             "20.19.0", // 实际 node 版本
             "22",      // 要求的下限，否则 claude 不知道差多少
             "brew",
-            "nvm",                   // 可用的包管理器
-            "@cloudcli-ai/cloudcli", // 要装的包
-            "npmmirror",             // 镜像源，否则 claude 会用默认源
-            "cloudcli-install",      // 卡在哪一步
+            "nvm",                      // 可用的包管理器
+            "cloudcli-latest.tgz",      // 要装的东西——私有 OSS 的 tgz，不是 npm 包
+            "oss-cn-beijing.aliyuncs",  // 源必须出现，否则 claude 会去 npm 装官版
+            "四段",                     // 装对没装对的判据
+            "cloudcli-install",         // 卡在哪一步
         ] {
             assert!(p.contains(needle), "诊断提示词缺 {needle}:\n{p}");
         }

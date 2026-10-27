@@ -109,18 +109,20 @@ export function installCardState(env: CloudCliEnvStatus): InstallCardState {
 }
 
 /**
- * 本机 CloudCLI 是否落后于 npm latest。
+ * 本机 CloudCLI 是否落后于发布清单里的 latest。
  *
- * **只比前三段**，与 Rust 的 `cloudcli::env::needs_update` 同语义，后者照的是上游
- * `isNewerVersion`（`claudecodeui/server/modules/cli/cli.service.ts:70`，循环条件
- * 就是 `partIndex < 3`）。两侧共用同一组测试用例。
+ * **比全部四段**，与 Rust 的 `cloudcli::env::needs_update` 同语义。两侧共用同一组
+ * 测试用例（`version-cases.json`）。
  *
- * 为什么判定在前端：npm latest 由前端查（走 `fetch_latest_agent_version` 的 15 分钟
+ * 曾经只比前三段（照上游 `isNewerVersion` 的 `partIndex < 3`），因为那时 latest 来自
+ * npm registry、是三段，而本机是四段——段数不同，第四段无从比较。**那个前提已经不成立**：
+ * latest 改从灵妙 OSS 的 `versions.json` 读，两边都是四段。继续只比前三段会让
+ * `1.37.5.4` → `1.37.5.5` 静默判为无更新，而灵妙分支的迭代恰好都在第四段上。
+ *
+ * 为什么判定在前端：latest 由前端查（走 `fetch_latest_agent_version` 的 15 分钟
  * 缓存），Rust 侧拿不到 latest。
  *
- * 本机版本是四段（`1.37.5.4`），npm 上是三段（`1.37.5`）。朴素字符串比较会把本机判成
- * 「比 latest 新」，`parseFloat` 会得到 `1.37`。任一侧缺失或非法 → `false`：谎称有更新
- * 等于让用户跑一次 10 分钟的安装换来什么都没变。
+ * 任一侧缺失或非法 → `false`：谎称有更新等于让用户跑一次 10 分钟的安装换来什么都没变。
  */
 export function cloudcliUpdateAvailable(
   local: string | null,
@@ -133,8 +135,8 @@ export function cloudcliUpdateAvailable(
   };
   // 首段必须两边都解析成功，否则版本未知。
   if (seg(local, 0) === null || seg(latest, 0) === null) return false;
-  for (let i = 0; i < 3; i += 1) {
-    // 缺段补 0：`1.37` 与 `1.37.0` 应判为相等。
+  for (let i = 0; i < 4; i += 1) {
+    // 缺段补 0：`1.37.5` 与 `1.37.5.0` 应判为相等。
     const l = seg(local, i) ?? 0;
     const r = seg(latest, i) ?? 0;
     if (r !== l) return r > l;
