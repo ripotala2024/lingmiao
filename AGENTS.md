@@ -17,9 +17,21 @@ pnpm lint           # 运行 ESLint
 pnpm test           # 运行 Vitest
 pnpm tauri dev      # 启动完整桌面应用（自动启动开发服务器）
 pnpm tauri build    # 构建生产环境桌面二进制包
+
+./scripts/build-mac-arm.sh              # 本地打 mac-arm 调试包（删旧产物 → 打包 → 自检）
+./scripts/build-mac-arm.sh --app-only   # 只出 .app，跳过 dmg
+./scripts/build-mac-arm.sh --check-only # 只对现有产物跑自检
 ```
 
 Rust 后端位于 `src-tauri/`，修改后需重启 `tauri dev`。
+
+> `build-mac-arm.sh` 固化了四条交付前必检项，别绕过它直接 `pnpm tauri build`：
+> ① 先删 `bundle/`（构建中途失败时留下的是上一轮残留，而 `.app` 的 mtime 不会提醒你，
+> 于是在没有新改动的包上测半天）；② `RUSTUP_TOOLCHAIN=stable`（默认 nightly 会在
+> `pathfinder_simd` 编译失败）；③ `CFBundleIdentifier` 必须仍是 `com.hanshutx.nezha`
+> ——改了用户的 `~/.lingmiao` 数据会被当成另一个 App 的；④ `VERIFY_SYMBOLS="<命令名>"`
+> 可确认新增的 Tauri 命令真进了二进制：`invoke_handler!` 漏注册**不报编译错**，
+> 表现是运行时前端拿到「command not found」，而那要点进对应界面才看得到。
 
 ---
 
