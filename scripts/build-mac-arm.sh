@@ -77,11 +77,19 @@ ARCHS="$(lipo -archs "$BIN")"
 ok "架构 arm64"
 
 # 2. 签名。本地测试是 ad-hoc，正常；完全没签名则无法运行。
-if codesign -dv "$APP" 2>&1 | grep -q "adhoc"; then
+#
+# 先把输出落进变量再判，**不要** `codesign ... | grep -q`：那是符号检查同一个坑
+# （grep -q 提前退出 → 写端 SIGPIPE → pipefail 判失败）。判据取 `Signature=adhoc`
+# 这一行而不是宽松搜 "adhoc"：后者也会命中 `flags=0x20002(adhoc,linker-signed)`，
+# 两行同时存在时看似无害，但只有前者是「签名类型」的权威字段。
+CODESIGN_OUT="$(codesign -dv "$APP" 2>&1 || true)"
+if printf '%s' "$CODESIGN_OUT" | grep -q "^Signature=adhoc"; then
   ok "ad-hoc 签名（本地测试正常，Gatekeeper 会拦，见下方提示）"
+elif printf '%s' "$CODESIGN_OUT" | grep -q "^Signature="; then
+  SIGNER="$(printf '%s' "$CODESIGN_OUT" | grep -i "^Authority" | head -1 | cut -d= -f2- || true)"
+  ok "签名: ${SIGNER:-非 ad-hoc}"
 else
-  SIGNER="$(codesign -dv "$APP" 2>&1 | grep -i "^Authority" | head -1 | cut -d= -f2- || true)"
-  ok "签名: ${SIGNER:-未知（非 ad-hoc）}"
+  fail "读不出签名信息——未签名的 .app 在 macOS 上无法运行"
 fi
 
 # 3. identifier 没被改动。改了的话用户的 ~/.lingmiao 数据会「凭空消失」。
