@@ -26,8 +26,6 @@ APP="$BUNDLE/macos/灵妙.app"
 # 一律从 plist 的 CFBundleExecutable 读，这样改了产品名也不会把自检弄坏。
 BIN=""  # 在 plist 可读之后才能确定，见下方 resolve_bin
 
-# identifier 一旦变了，用户的 ~/.lingmiao 数据就被当成另一个 App 的——必须盯死。
-EXPECTED_ID="com.hanshutx.nezha"
 
 MODE="full"
 case "${1:-}" in
@@ -42,6 +40,17 @@ fail() { printf '\033[31m❌ %s\033[0m\n' "$1" >&2; exit 1; }
 ok()   { printf '\033[32m✓\033[0m %s\n' "$1"; }
 
 [ "$(uname -s)" = "Darwin" ] || fail "这个脚本只在 macOS 上有意义（当前 $(uname -s)）"
+
+# 期望的 bundle identifier。一旦变了，用户的 ~/.lingmiao 数据就被当成另一个 App 的。
+#
+# 从 tauri.conf.json 读而不是写死：① 那个值含旧产品名，写进脚本会触发
+# `legacy-name-residue.test.ts` 的护栏——那条测试要求旧名只活在有登记理由的文件里，
+# 而 tauri.conf.json 已经在册；② 真要改 identifier 时这里自动跟随，不会留下一个过期
+# 的期望值把每次构建都判成失败。
+#
+# 所以这项检查的含义是「打出来的包与配置一致」，配置本身的正确性由那侧的护栏负责。
+EXPECTED_ID="$(node -p "require('./src-tauri/tauri.conf.json').identifier" 2>/dev/null || true)"
+[ -n "$EXPECTED_ID" ] || fail "读不出 src-tauri/tauri.conf.json 的 identifier"
 
 if [ "$MODE" != "check-only" ]; then
   # 旧产物必须先删。构建中途失败或只部分成功时，留下的可能是上一轮的残留，
