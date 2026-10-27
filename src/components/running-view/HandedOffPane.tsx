@@ -4,7 +4,7 @@ import { ExternalLink, RotateCcw } from "lucide-react";
 import type { Task } from "../../types";
 import { useI18n } from "../../i18n";
 import { SessionView } from "../SessionView";
-import { buildCloudCliSessionUrl } from "./handoffActions";
+import { buildCloudCliSessionUrl, cloudCliSessionIdFor } from "./handoffActions";
 import s from "../../styles";
 
 /**
@@ -33,7 +33,7 @@ export function HandedOffPane({
   const { t, language } = useI18n();
   const [opening, setOpening] = useState(false);
   const sessionPath = task.claudeSessionPath ?? task.codexSessionPath;
-  const webUrl = buildCloudCliSessionUrl(baseUrl, task.claudeSessionId);
+  const webUrl = buildCloudCliSessionUrl(baseUrl, cloudCliSessionIdFor(task));
   const handBackDisabled = Boolean(handBackBlockedReason);
 
   const handedOffLabel = task.handedOffAt

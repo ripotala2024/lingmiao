@@ -6,6 +6,8 @@
 //! 所以凭据落 `~/.lingmiao/cloudcli.json`（0600），JWT 只在进程内缓存。
 
 mod auth;
+/// 同理：会话发现命令须以 `cloudcli::discover::*` 完整路径注册。
+pub mod discover;
 /// 同理：环境探测命令须以 `cloudcli::env::*` 完整路径注册。
 pub mod env;
 /// JWT 过期判定。纯函数、无命令，所以只需 `mod`——没有 `__cmd__*` 宏要带出去。

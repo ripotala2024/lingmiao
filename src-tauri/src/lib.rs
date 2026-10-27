@@ -464,6 +464,7 @@ pub fn run() {
             cloudcli::remotes::cloudcli_delete_remote,
             cloudcli::remotes::cloudcli_remote_health,
             cloudcli::names::cloudcli_sync_session_names,
+            cloudcli::discover::cloudcli_discover_sessions,
             analytics::read_session_metrics,
             session::read_session_messages,
             session::repair_session_path,

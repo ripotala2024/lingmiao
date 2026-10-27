@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isActiveTaskStatus, type Task } from "../types";
 import {
+  cloudCliSessionIdFor,
   deriveHandBackBlockedReason,
   type HandoffEligibility,
 } from "../components/running-view/handoffActions";
@@ -119,7 +120,7 @@ export function useHandoffReconciliation({
           try {
             eligibility = await invoke<HandoffEligibility | null>(
               "cloudcli_handoff_eligibility",
-              { sessionId: task.claudeSessionId },
+              { sessionId: cloudCliSessionIdFor(task) },
             );
           } catch {
             // 单条查询失败不影响其他任务，也不弹错误——服务没开是常态。
