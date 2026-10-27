@@ -5,6 +5,8 @@
  * 它们各自都有一个错法会静默损坏用户数据或静默失效，而三者都不需要 DOM。
  */
 
+import type { Task } from "../../types";
+
 /** CloudCLI `GET /handoff-eligibility` 的 payload（经 cloudcli.rs 解包后的形状）。 */
 export interface HandoffEligibility {
   sessionId: string;
@@ -97,6 +99,23 @@ export function deriveHandBackBlockedReason(
 ): string | null {
   const outcome = resolveHandBackOutcome(eligibility);
   return outcome.kind === "blocked" ? outcome.messageKey : null;
+}
+
+/**
+ * 对 CloudCLI 说话时该用哪个 session id。
+ *
+ * **不要在调用点现场写 `??`**：会话页地址、接管三端点、改名端点三处都要回答同一个
+ * 问题，各写一遍的后果是其中一处漏了 `cloudcliSessionId`，而那条路径的失败**不报错**
+ * ——`handoff-eligibility` 对 provider id 返回 200 + `SESSION_NOT_FOUND`（实测），
+ * 会话页则给一个空白页面。
+ *
+ * `cloudcliSessionId` 只有 `cloudcli_discover_sessions` 导入的任务才有（那种会话两个
+ * id 分叉）；灵妙自己起的任务两列同值，回落 `claudeSessionId` 即正确。
+ */
+export function cloudCliSessionIdFor(
+  task: Pick<Task, "cloudcliSessionId" | "claudeSessionId">,
+): string | undefined {
+  return task.cloudcliSessionId?.trim() || task.claudeSessionId;
 }
 
 /**

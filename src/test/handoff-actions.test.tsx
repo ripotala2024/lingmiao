@@ -4,6 +4,7 @@ import { translations } from "../i18n";
 import {
   buildHandoffConfirmPoints,
   buildCloudCliSessionUrl,
+  cloudCliSessionIdFor,
   canStartHandOff,
   describeHandoffError,
   deriveHandBackBlockedReason,
@@ -211,6 +212,28 @@ describe("外部浏览器链接", () => {
   it("缺 sessionId 时返回 null，不拼出 /session/undefined", () => {
     expect(buildCloudCliSessionUrl("http://localhost:3001", undefined)).toBeNull();
     expect(buildCloudCliSessionUrl("", "abc")).toBeNull();
+  });
+});
+
+describe("对 CloudCLI 说话用哪个 session id", () => {
+  // 导入的任务两个 id 分叉，接管端点只认 cloudcliSessionId——拿 claudeSessionId
+  // 去问得到 200 + SESSION_NOT_FOUND（实测），不报错，只是永远接不回来。
+  it("导入的任务用 cloudcliSessionId", () => {
+    expect(
+      cloudCliSessionIdFor({ cloudcliSessionId: "app-id", claudeSessionId: "disk-id" }),
+    ).toBe("app-id");
+  });
+
+  // 灵妙自己起的任务两列同值，CloudCLI 不会写 cloudcliSessionId，必须回落。
+  it("灵妙自己起的任务回落 claudeSessionId", () => {
+    expect(cloudCliSessionIdFor({ claudeSessionId: "disk-id" })).toBe("disk-id");
+    expect(cloudCliSessionIdFor({ cloudcliSessionId: "  ", claudeSessionId: "disk-id" })).toBe(
+      "disk-id",
+    );
+  });
+
+  it("两个都没有时为 undefined，由调用方禁用按钮", () => {
+    expect(cloudCliSessionIdFor({})).toBeUndefined();
   });
 });
 

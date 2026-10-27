@@ -69,6 +69,19 @@ pub struct Task {
     /// 驱动权转交给 CloudCLI 的时间戳（epoch ms）。仅 status == "handed_off" 时有意义。
     #[serde(rename = "handedOffAt", default, skip_serializing_if = "Option::is_none")]
     pub handed_off_at: Option<i64>,
+    /// CloudCLI 侧那条 `sessions` 行的 `session_id`。**与 `claude_session_id` 不是同一个
+    /// 值**：CloudCLI 网页新建的会话里 `session_id ≠ provider_session_id`，前者是它
+    /// 自己的 app 级 id、接管三端点只认它（实测拿 provider id 去问
+    /// `handoff-eligibility` 返回 `SESSION_NOT_FOUND`），后者才是磁盘 jsonl 的文件名、
+    /// 本地 resume 只认它。
+    ///
+    /// 灵妙自己起的任务不填这个字段——那种会话两列同值，`claude_session_id` 一个就够。
+    #[serde(
+        rename = "cloudcliSessionId",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cloudcli_session_id: Option<String>,
     #[serde(rename = "claudeSessionId", skip_serializing_if = "Option::is_none")]
     pub claude_session_id: Option<String>,
     #[serde(rename = "claudeSessionPath", skip_serializing_if = "Option::is_none")]
@@ -246,6 +259,21 @@ pub fn load_project_tasks(project_id: String) -> Result<Vec<Task>, String> {
             }
         }
     })
+}
+
+/// 读一个项目的任务，**解析失败就报错、不动文件**。
+///
+/// 与 `load_project_tasks` 的区别只有一条：那个会把损坏文件挪成
+/// `tasks.json.corrupt-<ts>`，因为它跑在启动路径上、要让用户回到一个可用的空列表。
+/// 后台的附带动作（如 `cloudcli::discover` 的导入）需要的是相反的保证：解析不了就
+/// 完全不碰那个项目——它手上只有几条新任务，拿去覆盖等于把用户的历史任务换掉。
+pub(crate) fn read_project_tasks_strict(project_id: &str) -> Result<Vec<Task>, String> {
+    let path = tasks_path(project_id)?;
+    if !path.exists() {
+        return Ok(vec![]);
+    }
+    let raw = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    serde_json::from_str(&raw).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

@@ -35,6 +35,7 @@ import {
 } from "./taskNormalize";
 import {
   canStartHandOff,
+  cloudCliSessionIdFor,
   describeHandoffError,
   resolveHandBackOutcome,
   type HandoffEligibility,
@@ -49,6 +50,8 @@ import { isHideWindowShortcut, isToggleKanbanShortcut } from "./shortcuts";
 import { APP_PLATFORM } from "./platform";
 import { ProjectAppearanceProvider } from "./hooks/useProjectAppearance";
 import { useHandoffReconciliation } from "./hooks/useHandoffReconciliation";
+import { useCloudCliDiscovery } from "./hooks/useCloudCliDiscovery";
+import { CLOUDCLI_ENABLED } from "./featureFlags";
 import { normalizeProjectAvatar } from "./projectAvatar";
 import { useTerminalManager } from "./hooks/useTerminalManager";
 import { useWorktreeDiffStats } from "./hooks/useWorktreeDiffStats";
@@ -1030,13 +1033,13 @@ function App() {
     // 对齐名字时设置面板里有那个按钮。
     if (task.name?.trim()) {
       void invoke("cloudcli_sync_session_names", {
-        items: [{ sessionId: task.claudeSessionId, name: task.name.trim() }],
+        items: [{ sessionId: cloudCliSessionIdFor(task), name: task.name.trim() }],
       }).catch(() => {});
     }
     // 标记归属失败**不回滚**：进程已经没了，退不回去。状态仍是 handed_off，
     // 提示用户去 CloudCLI 上手动接管即可。
     try {
-      await invoke("cloudcli_hand_off_session", { sessionId: task.claudeSessionId });
+      await invoke("cloudcli_hand_off_session", { sessionId: cloudCliSessionIdFor(task) });
     } catch (e: unknown) {
       // 走 describeHandoffError 而不是 String(e)：这条路径经 cached_or_fresh_token
       // 到 fetch_token，后者的错误串是纯 i18n key，裸着插进句子用户会看到
@@ -1044,6 +1047,23 @@ function App() {
       showToast(t("handoff.markFailed", { error: describeHandoffError(e, t) }), "warning");
     }
   }
+
+  // 把 CloudCLI 网页新建的会话导入成任务。反方向（灵妙 → CloudCLI）本来就成立，
+  // 因为两边索引同一批 jsonl；这个 hook 补的是「对方建的、灵妙从没见过的进程」。
+  useCloudCliDiscovery({
+    // 等项目加载完：空列表时后端的 plan_import 一条也匹配不上，白跑一次 sqlite 读取。
+    enabled: CLOUDCLI_ENABLED && projects.length > 0,
+    projectId: activeProject?.id ?? null,
+    onImported: (imported) => {
+      // 后端已经落盘，这里只并入 state。**按 id 去重**：切项目抖动可能让两轮
+      // 发现带回同一批任务，直接 concat 会让列表里出现重复行。
+      setTasks((prev) => {
+        const have = new Set(prev.map((t) => t.id));
+        const fresh = imported.filter((t) => !have.has(t.id));
+        return fresh.length ? [...prev, ...fresh] : prev;
+      });
+    },
+  });
 
   // 窗口重获焦点时与 CloudCLI 对一次账：对方若已标记持有而我这边还当成自己的，
   // 立即放手（不询问），消除双写窗口；对方若交回了则落到 interrupted 等用户 resume。
@@ -1085,7 +1105,7 @@ function App() {
     let eligibility: HandoffEligibility | null;
     try {
       eligibility = await invoke<HandoffEligibility | null>("cloudcli_handoff_eligibility", {
-        sessionId: task.claudeSessionId,
+        sessionId: cloudCliSessionIdFor(task),
       });
     } catch {
       // 查不到就按「无结论」处理：本地 resume 不依赖对方的标记，
@@ -1099,7 +1119,7 @@ function App() {
     }
     if (outcome.kind === "proceed") {
       try {
-        await invoke("cloudcli_hand_back_session", { sessionId: task.claudeSessionId });
+        await invoke("cloudcli_hand_back_session", { sessionId: cloudCliSessionIdFor(task) });
       } catch (e: unknown) {
         // 交回标记失败不阻断本地 resume——resume 起的是我们自己的进程。
         showToast(t("handoff.markFailed", { error: describeHandoffError(e, t) }), "warning");

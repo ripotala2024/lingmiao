@@ -47,6 +47,7 @@ pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha2 = "0.10"
 hmac = "0.12"
 rand = "0.8"
+rusqlite = { version = "0.41.0", features = ["bundled"] }
 
 # 仅 Windows:关闭到托盘后进程常驻,需单实例守卫防止再次打开图标时启动重复后端
 # (两套 watcher/hook 抢写同一批 ~/.lingmiao 文件)。

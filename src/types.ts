@@ -177,6 +177,14 @@ export interface Task {
   codexSessionPath?: string;
   claudeSessionId?: string;
   claudeSessionPath?: string;
+  /** CloudCLI 侧 `sessions` 行的 `session_id`。**与 `claudeSessionId` 不是同一个值**：
+   *  CloudCLI 网页新建的会话两个 id 分叉，接管三端点只认这个（实测拿
+   *  `claudeSessionId` 去问 `handoff-eligibility` 得 `SESSION_NOT_FOUND`），而磁盘
+   *  jsonl 文件名与本地 resume 只认 `claudeSessionId`。
+   *
+   *  只有 `cloudcli_discover_sessions` 导入的任务有这个字段；灵妙自己起的任务
+   *  两列同值，不填。 */
+  cloudcliSessionId?: string;
   /** happy 自分配的 session id（cuid），用于 happy resume <id>。缺省=无法 resume。 */
   happySessionId?: string;
   /** happy 启动模式，默认 local。 */
