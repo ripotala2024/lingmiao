@@ -16,6 +16,11 @@ vi.mock("../i18n", async () => {
   return { ...actual, useI18n: () => ({ t: (k: string) => k }) };
 });
 
+// 安装与更新同一条命令：都从灵妙私有 OSS 拉 latest tgz。
+const OSS_TGZ =
+  "npm install -g https://lingmiao-website.oss-cn-beijing.aliyuncs.com/download/cloudcli/cloudcli-latest.tgz";
+const OSS_VERSIONS_JSON = "https://lingmiao-website.oss-cn-beijing.aliyuncs.com/download/cloudcli/versions.json";
+
 const SERVICE_EXTERNAL = {
   running: true,
   pid: 61058,
@@ -50,17 +55,11 @@ const PLAN = {
   nodeCommands: [
     { label: "cloudcli.node.installViaNvm", command: "nvm install 22 && nvm use 22" },
   ],
-  cloudcliCommand: {
-    label: "cloudcli.install.install",
-    command: "npm install -g --registry=https://registry.npmmirror.com @cloudcli-ai/cloudcli",
-  },
-  updateCommand: {
-    label: "cloudcli.install.update",
-    command:
-      "npm install -g --registry=https://registry.npmmirror.com @cloudcli-ai/cloudcli@latest",
-  },
+  // 安装源是灵妙私有 OSS 的 tgz，不是 npm 包名（npm 上同名那个是上游官版）
+  cloudcliCommand: { label: "cloudcli.install.install", command: OSS_TGZ },
+  updateCommand: { label: "cloudcli.install.update", command: OSS_TGZ },
   diagnosticPrompt: "请帮我在这台机器上把 CloudCLI 的运行环境装好。\n\n## 当前环境\n\n- node：已装 22.12.0",
-  docsUrl: "https://www.npmjs.com/package/@cloudcli-ai/cloudcli",
+  docsUrl: OSS_VERSIONS_JSON,
 };
 
 /**
@@ -72,7 +71,7 @@ const PLAN_EMPTY = {
   cloudcliCommand: { label: "cloudcli.install.install", command: "" },
   updateCommand: { label: "cloudcli.install.update", command: "" },
   diagnosticPrompt: "",
-  docsUrl: "https://www.npmjs.com/package/@cloudcli-ai/cloudcli",
+  docsUrl: OSS_VERSIONS_JSON,
 };
 
 function wire(

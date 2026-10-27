@@ -16,6 +16,8 @@ mod jwt;
 pub mod webview;
 /// 同理：安装决策命令须以 `cloudcli::install::*` 完整路径注册。
 pub mod install;
+/// 同理：会话改名命令须以 `cloudcli::names::*` 完整路径注册。
+pub mod names;
 /// 同理：远程条目命令须以 `cloudcli::remotes::*` 完整路径注册。
 pub mod remotes;
 /// `#[tauri::command]` 会连带生成 `__cmd__*` 宏，而 `pub use` 带不走宏——
@@ -270,6 +272,8 @@ fn resolve_base_url(cfg: Option<&CloudCliConfig>) -> String {
 
 /// session_id 直接拼进 URL 路径，必须挡住路径穿越与控制字符。
 /// Claude 的 session id 是 uuid，CloudCLI 的 app id 是 cuid，两者都只含 [A-Za-z0-9-_]。
+///
+/// `names.rs` 也用它过滤批量入参——那条路径同样把 id 拼进 URL 路径。
 fn validate_session_id(id: &str) -> Result<(), String> {
     if id.is_empty() || id.len() > 128 {
         return Err("session id 长度非法".into());

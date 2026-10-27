@@ -1022,6 +1022,17 @@ function App() {
       showToast(t("handoff.failed", { error: String(e) }), "error");
       return;
     }
+    // 顺手把任务名写到对方的会话上，这样用户切过去时看到的是同一个名字，而不是
+    // CloudCLI 从第一条提示词提的标题。**在标记归属之前**：这一步失败只是名字不同步
+    // （无害），而归属标记是整个转交的目的，不该让一个装饰性的动作挡在它前面。
+    //
+    // `void` 吞掉结果是刻意的：名字没写上不值得在转交成功时弹一个警告，而用户真要
+    // 对齐名字时设置面板里有那个按钮。
+    if (task.name?.trim()) {
+      void invoke("cloudcli_sync_session_names", {
+        items: [{ sessionId: task.claudeSessionId, name: task.name.trim() }],
+      }).catch(() => {});
+    }
     // 标记归属失败**不回滚**：进程已经没了，退不回去。状态仍是 handed_off，
     // 提示用户去 CloudCLI 上手动接管即可。
     try {

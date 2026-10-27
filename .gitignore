@@ -109,4 +109,6 @@ pnpm-workspace.yaml
 .superpowers/
 
 # aib 会话级状态（go 技能的 Tier 判定结果等），按会话 id 生成，不入库
+# 两种形态都要挡：早期按会话 id 分目录，现在是单个 json 文件
 .aib-session-state/
+.aib-session-state.json

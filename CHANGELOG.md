@@ -1,5 +1,23 @@
 # Changelog
 
+- feat(cloudcli): 把灵妙的任务名同步到 CloudCLI 的会话上。两边索引的是同一批 claude 会话，但 CloudCLI 自己从 transcript 的 `last-prompt` 提标题，所以同一个会话在两处叫不同名字——接管时只能靠时间戳和项目路径猜，而那是用户手上最容易错的一步。现在转交会话时顺手写一次，设置面板另有一个按钮把存量一次对齐（本机实测 837 条任务命中 810 条，其余是会话文件已清理）。
+
+  **sessionId 两边确实是同一个。** CloudCLI 的 `sessions` 表有 `session_id`（它自己的 app id）与 `provider_session_id`（claude 的）两列，但**从磁盘扫出来的会话两列同值**（实测 24250 条 claude 会话里 24242 条如此），而灵妙的任务全部属于这一类——是我们起的 claude 进程写出 transcript，它的 watcher 再扫到。只有通过 CloudCLI 网页新建的会话才分叉（`POST /api/providers/sessions` 先发 app id、provider id 等 SDK 跑起来才回填），而那些会话灵妙里没有对应任务。所以直接拿 `claudeSessionId` 查它的库就能命中。
+
+  **走 REST 不写它的库。** `~/.cloudcli/auth.db` 是 better-sqlite3，服务常开时并发写有锁风险；而且绕过服务改名不会触发它的缓存失效与 WS 广播，网页上得刷新才看得到。现成通路是 `PUT /api/providers/sessions/:id` + `{summary}`。**前缀 `/api/providers` 漏掉不会得到 404，而是 200 + 一整篇 SPA 的 HTML**，然后在 JSON 解析处炸掉——与接管三端点同一个坑，所以拼 URL 有测试锁着。
+
+  **写进去不会被它的下一轮扫描覆盖。** `claude-session-synchronizer.provider.ts` 在 `custom_name` 非空且不等于 `'Untitled Claude Session'` 时直接沿用，不再回头读 transcript 提标题。这是回填能稳定存在的前提——否则下一次 watcher 跑过就被打回原样，而那种失效是静默的。另外 `updateSessionCustomName` 只改 `custom_name` 不动 `updated_at`，所以回填八百条不会打乱对方的会话排序（按 `updated_at desc`）。
+
+  **只同步 `claudeSessionId`，codex 任务一律跳过。** `codexSessionId` 在对方库里是另一个 provider 的行，拿它去 PUT 要么 404、要么把灵妙的名字写到一个无关的会话上——后者不报错。
+
+  **「对方还没索引到」是跳过，不是失败。** 404 的常见原因不是会话不存在，而是会话文件已被清理，或它的 watcher 的 6 秒轮询还没跑到。算成失败会让一次正常的批量回填显示成「几十条出错」，用户据此去排查一个不存在的问题。反过来，**服务不可达必须算失败并立刻中止整轮**：静默跳过 805 条会让界面显示「同步完成，0 条」，与「全都已经一致」无法区分；而继续发剩下八百次注定失败的请求，只是让用户多等 805 × 10 秒的超时。
+
+  **待同步列表在 Rust 侧扫盘，不从前端传 `tasks`。** 设置对话框拿不到任务列表（它挂在 `SidebarFooterActions` 下，与 `App.tsx` 的 `tasks` 隔着四层组件），为这一个动作透传会给四个组件各加一个它们都不用的 prop。更要紧的是**前端的 `tasks` 只含已加载项目的任务**——冷启动后没打开过项目时那是空数组，用户点下去会得到「没有可同步的」，而磁盘上有八百条。扫盘**不复用 `storage::load_project_tasks`**：那个函数对损坏的 `tasks.json` 会把文件挪到 `tasks.json.corrupt-<ts>`，那是启动路径该做的事；同步名字是个只读的附带动作，不该因为某个项目的文件坏了就动用户的数据，也不该因此中止另外 51 个项目的同步。
+
+  **任务名按字符截断，不按字节。** CloudCLI 对超过 500 字符的 `summary` 返回 400。任务名以中文为主（一个字 3 字节），按字节截会切在 UTF-8 序列中间，而 `&s[..500]` 对那种位置是 panic 不是错误返回。
+
+  **转交时的同步排在标记归属之前，且 `void` 吞掉结果。** 名字没写上是无害的（设置面板里有按钮可以补），而归属标记是整个转交的目的，不该让一个装饰性的动作挡在它前面，也不该在转交成功时为它弹一个警告。
+
 - feat(settings): CloudCLI 设置面板批次 4——远程服务器列表 + Windows 全链路前置修复。用户可以登记自己准备的远程 CloudCLI 服务器，看到它活着没有、版本是多少，并像本机一样点一下就打开并已登录。Spec A 四批至此全部覆盖。
 
   **`TOKEN_CACHE` 必须按 `(base_url, username)` 分区，这是本批次唯一会静默串台的既有设计。** 原实现是 `Mutex<Option<String>>` 单值，注释写着「单用户单实例场景下不值得加分区」——那句话在只有本机一台时成立，远程机进来就不成立了。失败路径具体：用户点本机入口（缓存里存下本机 token），再点远程机入口，`token_usable` 判定通过（本机 token 也是 7 天有效的合法 JWT），于是**把本机的 token 注入到远程机的页面**。远程机的 JWT secret 不是本机那个（各自 `auth.db` 里生成），页面拿着它发第一个请求吃 401 → 退回登录页。**表现不是报错**，是「远程条目显示在线、点开停在登录页」，而用户刚在卡片里看到「凭据已校验」。这是最难归因的一条：单独点任一个都正常，只有按顺序点两下才出错。

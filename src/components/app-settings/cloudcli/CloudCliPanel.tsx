@@ -6,6 +6,7 @@ import { dispatchShellCommand } from "../shellCommandEvent";
 import { APP_SETTINGS_CHANGED_EVENT } from "../types";
 import { AccountCard, type HandFillInput } from "./AccountCard";
 import { InstallCard } from "./InstallCard";
+import { NameSyncCard } from "./NameSyncCard";
 import { NodeCard } from "./NodeCard";
 import { OpenModeCard } from "./OpenModeCard";
 import { RemoteCard } from "./RemoteCard";
@@ -62,7 +63,10 @@ const PLAN_UNKNOWN: CloudCliInstallPlan = {
   cloudcliCommand: { label: "cloudcli.install.install", command: "" },
   updateCommand: { label: "cloudcli.install.update", command: "" },
   diagnosticPrompt: "",
-  docsUrl: "https://www.npmjs.com/package/@cloudcli-ai/cloudcli",
+  // 灵妙私有发布清单。**不是 npm 包页面**——那会把用户引去装上游官版，
+  // 而官版装上不报错、只是会话接管功能静默缺失。
+  docsUrl:
+    "https://lingmiao-website.oss-cn-beijing.aliyuncs.com/download/cloudcli/versions.json",
 };
 
 /** 签发 api key 时的名字。带来源便于用户在 CloudCLI 的 key 列表里认出是谁签的。 */
@@ -285,6 +289,13 @@ export function CloudCliPanel() {
         onReset={reset}
         onRefresh={refresh}
       />
+
+      {/*
+        卡片五。**排在账号之后**：改名端点走 `authenticateToken`，没凭据点下去
+        必然失败。`canSync` 的判据是「凭据存过盘」而不是 `loginOk`——后者在服务
+        没跑时是 null，而那正是用户最可能先配好账号、稍后再同步的时刻。
+      */}
+      <NameSyncCard busy={busy} canSync={auth.credentialsSaved} />
 
       <OpenModeCard busy={busy} />
 
