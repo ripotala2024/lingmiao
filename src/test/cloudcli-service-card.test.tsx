@@ -47,6 +47,7 @@ function renderCard(status: CloudCliServiceStatus, overrides = {}) {
   const props = {
     status,
     busy: false,
+    error: "",
     onStart: vi.fn(),
     onStop: vi.fn(),
     onRefresh: vi.fn(),
@@ -121,12 +122,52 @@ describe("服务状态卡片", () => {
     expect(props.onRefresh).toHaveBeenCalledTimes(1);
   });
 
+  it("启停失败的原因显示在这张卡片里，不在面板底部", () => {
+    // 真实缺陷：启停错误原先只渲染在 `CloudCliPanel` 底部，而那一行排在六张卡片
+    // 之后（远程服务器卡片下面），设置对话框里要往下滚才看得到。用户点的按钮在
+    // 第三张卡片上、眼睛盯着第三张卡片，那里毫无变化 ——「点了没反应」与成功
+    // 无法区分。与 AccountCard / RemoteCard「每张卡片都要有自己的错误行」同形状。
+    renderCard(STOPPED, { error: "cloudcli.service.startTimeout" });
+    expect(screen.getByText("cloudcli.service.startTimeout")).toBeTruthy();
+  });
+
+  it("没有错误时不占位渲染空的错误行", () => {
+    const { container } = render(
+      <ServiceCard
+        status={STOPPED}
+        busy={false}
+        error=""
+        onStart={() => {}}
+        onStop={() => {}}
+        onRefresh={() => {}}
+      />,
+    );
+    // 空串不能渲染成一个空的红色行——那看起来像「出错了但说不出原因」。
+    expect(container.textContent).not.toMatch(/cloudcli\.service\.(start|stop)[A-Z]/);
+  });
+
+  it("后端返回的每个启停错误 key 都有中英文案", () => {
+    // 这些 key 来自 `service.rs` 的 Err 分支。缺文案的表现是卡片上显示一个
+    // 原始 key（`cloudcli.service.startExited`），用户读不懂也搜不到。
+    for (const key of [
+      "cloudcli.service.alreadyRunning",
+      "cloudcli.service.externalRunning",
+      "cloudcli.service.notInstalled",
+      "cloudcli.service.startExited",
+      "cloudcli.service.startTimeout",
+    ]) {
+      expect(translations.zh[key as keyof typeof translations.zh], `zh 缺 ${key}`).toBeTruthy();
+      expect(translations.en[key as keyof typeof translations.en], `en 缺 ${key}`).toBeTruthy();
+    }
+  });
+
   it("不使用 hardcode 颜色的行内样式", () => {
     // AGENTS.md：样式进 src/styles/，颜色走 var(--name)
     const { container } = render(
       <ServiceCard
         status={EXTERNAL}
         busy={false}
+        error="cloudcli.service.startTimeout"
         onStart={() => {}}
         onStop={() => {}}
         onRefresh={() => {}}

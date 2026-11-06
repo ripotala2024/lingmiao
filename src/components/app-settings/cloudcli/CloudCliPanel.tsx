@@ -95,6 +95,17 @@ export function CloudCliPanel() {
   const [latest, setLatest] = useState<string | null>(null);
   const [checkingLatest, setCheckingLatest] = useState(true);
   const [busy, setBusy] = useState(false);
+  /**
+   * 服务启停的失败原因，**单独一个 state**，渲染进 `ServiceCard` 自己的错误行。
+   *
+   * 不复用下面那个面板级 `error`：那一行排在六张卡片之后，启动失败时它出现在远程
+   * 服务器卡片下面，设置对话框里要往下滚才看得到。而用户点的按钮在第三张卡片上，
+   * 那里毫无变化 ——「点了没反应」与成功无法区分。
+   *
+   * 也不能两处都显示同一个 state：那样账号卡片的失败会连带在服务卡片上冒一条
+   * 无关的错误。每个动作的失败只出现在触发它的那张卡片里。
+   */
+  const [serviceError, setServiceError] = useState("");
   const [error, setError] = useState("");
   const [promptCopied, setPromptCopied] = useState(false);
 
@@ -194,12 +205,18 @@ export function CloudCliPanel() {
     [refresh],
   );
 
+  // 启停的失败落到 `ServiceCard` 自己的错误行（见 `serviceError` 注释）。
+  // 成功时清掉上一次的错误，否则那条失败会一直留在卡片上。
   const startService = useCallback(() => {
-    run(() => invoke("cloudcli_start_service", { port: null })).catch((e) => setError(String(e)));
+    setServiceError("");
+    run(() => invoke("cloudcli_start_service", { port: null })).catch((e) =>
+      setServiceError(String(e)),
+    );
   }, [run]);
 
   const stopService = useCallback(() => {
-    run(() => invoke("cloudcli_stop_service")).catch((e) => setError(String(e)));
+    setServiceError("");
+    run(() => invoke("cloudcli_stop_service")).catch((e) => setServiceError(String(e)));
   }, [run]);
 
   // 下面三个把错误抛回卡片：它们各自有表单或确认框要在原地显示失败原因。
@@ -275,6 +292,7 @@ export function CloudCliPanel() {
       <ServiceCard
         status={service}
         busy={busy}
+        error={serviceError}
         onStart={startService}
         onStop={stopService}
         onRefresh={refresh}

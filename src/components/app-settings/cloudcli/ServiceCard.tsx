@@ -28,12 +28,23 @@ function StatusIcon({ ok }: { ok: boolean }) {
 export function ServiceCard({
   status,
   busy,
+  error,
   onStart,
   onStop,
   onRefresh,
 }: {
   status: CloudCliServiceStatus;
   busy: boolean;
+  /**
+   * 启停失败的 i18n key，无错误时为空串。
+   *
+   * **由面板传入而不是卡片自持**：启停动作在 `CloudCliPanel` 里（`run()` 统一管
+   * busy 与刷新），卡片只是呈现方。但错误**必须显示在这张卡片里**——面板底部那个
+   * 错误行排在六张卡片之后，启动失败时它出现在远程服务器卡片下面，要滚动才看得到。
+   * 用户点的是第三张卡片上的按钮、眼睛盯着第三张卡片，那里毫无变化，于是「点了
+   * 没反应」与成功无法区分。
+   */
+  error: string;
   onStart: () => void;
   onStop: () => void;
   onRefresh: () => void;
@@ -126,6 +137,9 @@ export function ServiceCard({
           {t("cloudcli.service.refresh")}
         </button>
       </div>
+
+      {/* 后端错误串是纯 i18n key（`cloudcli.service.*`），直接 t() 即可。 */}
+      {error ? <div style={s.hooksPanelErrorRow}>{t(error)}</div> : null}
     </div>
   );
 }
