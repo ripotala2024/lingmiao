@@ -197,9 +197,34 @@ pub(super) fn needs_update(local: &str, latest: &str) -> bool {
 /// 跑 `<path> --version` 取版本。**stderr 直接丢弃**（`Stdio::null()`）：
 /// `cloudcli --version` 实测会往 stderr 喷 dotenv 的 ENOENT 噪音。
 /// 只取 stdout 之后仍用 `parse_version_output` 挑行，是因为噪音也可能落在 stdout。
+///
+/// **必须注入 `login_shell_path()`**，即便已经拿到了绝对路径：`cloudcli` 的 shebang
+/// 是 `#!/usr/bin/env node`，而 `execve` 解析 shebang 用的是**调用方的 PATH**，
+/// 不是脚本自身所在的目录。从 Dock / Finder 启动的 `.app` 继承 launchd 的 PATH
+/// （本机 `launchctl getenv PATH` 为空 → `/usr/bin:/bin:/usr/sbin:/sbin`），
+/// 那里面没有 nvm 的 node。
+///
+/// 失败态**不是报错**：`env: node: No such file or directory` 走 stderr（已丢弃），
+/// exit 127，stdout 空 → `parse_version_output` 返回 `None` → `probe_failed`，
+/// 面板显示「找到了 CloudCLI，但读不出版本号」并给出路径——路径明明是对的，
+/// 在终端里手跑那条命令又完全正常，于是没有任何线索指向 PATH。
+///
+/// 同文件的 `detect_path`（`platform/unix.rs`）与 `service.rs::spawn_env` 都注入了，
+/// 所以「路径探得到、服务起得来、偏偏版本读不出」正是这一处漏注入的特征表现。
 async fn read_version(path: &str) -> Option<String> {
+    read_version_with_path(path, crate::platform::login_shell_path()).await
+}
+
+/// `read_version` 的可测形式：`search_path` 是注入给子进程的 `PATH`。
+///
+/// 把 PATH 提成参数**只为可测**——`ps eww` 在 macOS 上读不到其他进程的环境
+/// （SIP），所以「PATH 真的注进去了」这件事只能靠在测试里换一个 PATH 来验：
+/// 给对的 PATH 能读出版本、给最小 PATH 读不出来。生产调用方只有
+/// `read_version` 一个，固定用 `login_shell_path()`。
+async fn read_version_with_path(path: &str, search_path: &str) -> Option<String> {
     let mut cmd = tokio::process::Command::new(path);
     cmd.arg("--version")
+        .env("PATH", search_path)
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
@@ -564,6 +589,76 @@ mod tests {
         assert_eq!(
             accept_fallback_path("  /Users/x/.nvm/versions/node/v22.12.0/bin/node \n"),
             Some("/Users/x/.nvm/versions/node/v22.12.0/bin/node".to_string()),
+        );
+    }
+
+    /// **真因回归**：`cloudcli` 的 shebang 是 `#!/usr/bin/env node`，而 `execve`
+    /// 解析 shebang 用的是**调用方的 PATH**，不是脚本自身所在的目录。
+    ///
+    /// 从 Dock / Finder 启动的 `.app` 继承 launchd 的 PATH（实测 `launchctl getenv
+    /// PATH` 为空 → `/usr/bin:/bin:/usr/sbin:/sbin`），里面没有 nvm 的 node。
+    /// 不注入 `login_shell_path()` 的表现**不是报错**：`env: node: No such file or
+    /// directory` 走 stderr（被 `Stdio::null()` 丢掉），exit 127、stdout 空，
+    /// 于是 `probe_failed` → 面板显示「找到了 CloudCLI，但读不出版本号」并给出
+    /// 一个完全正确的路径，而在终端里手跑同一条命令一切正常。
+    ///
+    /// 这里用一个**真的带 shebang 的脚本**复现，而不是断言源码里有那行 `.env(...)`：
+    /// 要钉死的是「子进程能不能解析 shebang 里的解释器」这个行为本身。
+    #[cfg(unix)]
+    #[test]
+    fn read_version_injects_path_so_a_shebang_script_can_find_its_interpreter() {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("lingmiao-shebang-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 收尾用 guard：断言失败时也要把临时目录删掉。
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+
+        // 「解释器」：一个只会打印版本号的壳，名字刻意不在任何标准目录里。
+        let interp = dir.join("lingmiao-fake-node");
+        {
+            let mut f = std::fs::File::create(&interp).unwrap();
+            writeln!(f, "#!/bin/sh").unwrap();
+            writeln!(f, "echo 1.37.6.1").unwrap();
+        }
+        std::fs::set_permissions(&interp, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        // 「cloudcli」：shebang 指向上面那个解释器，**只写名字不写路径**——
+        // 这正是 `#!/usr/bin/env node` 的形状。
+        let tool = dir.join("fake-cloudcli");
+        {
+            let mut f = std::fs::File::create(&tool).unwrap();
+            writeln!(f, "#!/usr/bin/env lingmiao-fake-node").unwrap();
+        }
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let tool_path = tool.to_str().unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+
+        // PATH 里有解释器 → 读得出版本。这是注入 `login_shell_path()` 后的行为。
+        let found = rt.block_on(read_version_with_path(tool_path, dir.to_str().unwrap()));
+        assert_eq!(
+            found.as_deref(),
+            Some("1.37.6.1"),
+            "PATH 里有解释器时必须读出版本号"
+        );
+
+        // 最小 PATH（launchd 给 GUI app 的那个）→ 读不出来。
+        // 这一条就是不注入 PATH 时用户实际撞到的状态。
+        let missing = rt.block_on(read_version_with_path(
+            tool_path,
+            "/usr/bin:/bin:/usr/sbin:/sbin",
+        ));
+        assert!(
+            missing.is_none(),
+            "解释器不在 PATH 上时 stdout 为空，这正是要靠注入 PATH 避免的失败态"
         );
     }
 
