@@ -60,9 +60,7 @@ function renderToolbar({
   const result = render(
     <RightToolbar
       activePanel={activePanel}
-      activeTool={null}
       onToggle={onToggle}
-      onToggleTool={vi.fn()}
       terminalActive={false}
       onToggleTerminal={vi.fn()}
       onOpenSearch={vi.fn()}

@@ -79,41 +79,4 @@ export const lingmiao = {
     borderRadius: 6,
   },
 
-  // ── 记忆管理面板（claude-mem worker）────────────────────────────────────────
-  memPanel: {
-    width: "100%",
-    height: "100%",
-    flexDirection: "column" as const,
-    background: "var(--bg-sidebar)",
-  },
-  memHeader: {
-    display: "flex",
-    alignItems: "center",
-    gap: 8,
-    padding: "8px 12px",
-    borderBottom: "1px solid var(--border-dim)",
-  },
-  memTitle: { fontSize: 13, fontWeight: 600, color: "var(--text-primary)" },
-  memVersionBadge: {
-    fontSize: 11,
-    fontFamily: "var(--font-mono)",
-    color: "var(--text-secondary)",
-    padding: "2px 6px",
-    background: "var(--bg-input)",
-    border: "1px solid var(--border-dim)",
-    borderRadius: 4,
-  },
-  memVersionStale: {
-    fontSize: 11,
-    fontFamily: "var(--font-mono)",
-    color: "var(--text-error, #f85149)",
-    padding: "2px 6px",
-    border: "1px solid var(--text-error, #f85149)",
-    borderRadius: 4,
-  },
-  memHeaderSpacer: { flex: 1 },
-  memRestartBtn: { padding: "4px 12px", fontSize: 12 },
-  memInfoText: { padding: 16, fontSize: 12, color: "var(--text-secondary)" },
-  memErrorText: { padding: 16, fontSize: 12, color: "var(--text-error, #f85149)" },
-  memFrame: { flex: 1, border: "none", width: "100%" },
 } satisfies Record<string, React.CSSProperties>;
