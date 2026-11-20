@@ -112,32 +112,6 @@ fn run_shell(cmd_line: &str) -> CmdResult {
     run_shell_with(cmd_line, ShellKind::Default)
 }
 
-/// 在指定工作目录下执行（用于 `bun install` 必须在 worker 的 package.json 目录里跑）。
-fn run_shell_in(cmd_line: &str, cwd: &std::path::Path) -> CmdResult {
-    let (program, pre_args) = shell_program_args(ShellKind::Default);
-    let mut cmd = Command::new(program);
-    crate::subprocess::configure_background_command(&mut cmd);
-    for arg in pre_args {
-        cmd.arg(arg);
-    }
-    cmd.arg(cmd_line)
-        .current_dir(cwd)
-        .env("PATH", crate::app_settings::get_login_shell_path())
-        .stdin(Stdio::null());
-    match cmd.output() {
-        Ok(out) => CmdResult {
-            ok: out.status.success(),
-            stdout: String::from_utf8_lossy(&out.stdout).to_string(),
-            stderr: String::from_utf8_lossy(&out.stderr).to_string(),
-        },
-        Err(e) => CmdResult {
-            ok: false,
-            stdout: String::new(),
-            stderr: e.to_string(),
-        },
-    }
-}
-
 // ─── 平台/命令决策纯函数（无副作用，便于单测两平台分支）─────────────────────────
 
 /// git 残留清理步骤的展示命令（实际执行走 Rust fs::remove_*，此处仅供详情页展示）。
@@ -419,13 +393,6 @@ fn sync_marketplaces_inner(app: &tauri::AppHandle, token: &str, force: bool) -> 
         }
     }
     for plugin in INSTALL_PLUGINS {
-        // aib 自带 claude-mem 记忆服务，其 worker 依赖 Bun：安装 aib 前先确保
-        // Bun 存在，否则插件 Setup hook 无法自动补依赖、worker 起不来（记忆功能
-        // 不可用）。仅记进度、不计入成败统计；失败也继续装插件。
-        if *plugin == "aib@lingmiaoai" {
-            let (ok, detail) = ensure_bun_installed();
-            emit(app, "lingmiao-market-progress", "确保 Bun 运行时", ok, &detail);
-        }
         // 已安装则 install 会失败，紧接着 update 兜底刷新到最新版
         let inst = run_shell(&format!("claude plugin install {plugin}"));
         let r = if inst.ok {
@@ -442,19 +409,6 @@ fn sync_marketplaces_inner(app: &tauri::AppHandle, token: &str, force: bool) -> 
         let ok = r.ok || disable_already_satisfied(&r.stderr);
         let detail = mask_token(if r.ok { &r.stdout } else { &r.stderr }, token);
         step(app, &mut summary, &format!("禁用 {plugin}"), ok, &detail);
-    }
-    // 清退官版 claude-mem@thedotmack（记忆服务已随 aib 自带，worker 由 dev_tools
-    // 指向 aib 缓存内的 worker-cli.js；官版常驻 worker 会赖着旧路径且其子进程不带
-    // windowsHide 导致弹窗）。不计入成败统计，仅 emit 告知。
-    {
-        let (ok, detail) = uninstall_legacy_claude_mem();
-        emit(
-            app,
-            "lingmiao-market-progress",
-            "清退 claude-mem@thedotmack",
-            ok,
-            &detail,
-        );
     }
     // 清理过时官版 claude-hud（HUD 已随 aib 自带）。不计入成败统计，仅 emit 告知。
     {
@@ -543,54 +497,6 @@ fn uninstall_legacy_claude_hud() -> (bool, String) {
             }
         } else {
             notes.push("无残留缓存".into());
-        }
-    }
-
-    (ok, notes.join("；"))
-}
-
-/// 清退官版 claude-mem@thedotmack：卸载插件 + 移除市场 + 删缓存和市场副本。
-/// 记忆服务已由 aib 自带；保留官版会让常驻 worker 赖着 thedotmack 路径，
-/// aib 更新后继续运行旧代码，并在 Windows 上反复弹 conhost 黑窗。
-fn uninstall_legacy_claude_mem() -> (bool, String) {
-    let mut notes: Vec<String> = Vec::new();
-    let mut ok = true;
-
-    for (label, cmd) in [
-        (
-            "插件",
-            "claude plugin uninstall claude-mem@thedotmack",
-        ),
-        ("市场", "claude plugin marketplace remove thedotmack"),
-    ] {
-        let r = run_shell(cmd);
-        if r.ok || legacy_cleanup_satisfied(&r.stderr) {
-            notes.push(format!("{label}已清退/本就不存在"));
-        } else {
-            ok = false;
-            notes.push(format!("{label}清退失败：{}", r.stderr.trim()));
-        }
-    }
-
-    if let Some(home) = crate::platform::home_dir() {
-        for (label, dir) in [
-            (
-                "插件缓存",
-                home.join(".claude/plugins/cache/thedotmack/claude-mem"),
-            ),
-            (
-                "市场副本",
-                home.join(".claude/plugins/marketplaces/thedotmack"),
-            ),
-        ] {
-            if !dir.exists() {
-                notes.push(format!("无残留{label}"));
-            } else if let Err(e) = std::fs::remove_dir_all(&dir) {
-                ok = false;
-                notes.push(format!("清理{label}失败：{e}"));
-            } else {
-                notes.push(format!("{label}已清除"));
-            }
         }
     }
 
@@ -797,12 +703,7 @@ pub async fn lingmiao_plugin_refresh(plugin: String, hard: bool) -> Result<CmdRe
             }
             upd
         };
-        let mut stdout = mask_token(&r.stdout, &token);
-        // 更新 aib 后，记忆服务(claude-mem)随 aib 自带，需重启指向最新版本，否则旧 worker 常驻会赖着不切
-        if r.ok && p == "aib" {
-            let restart = crate::dev_tools::restart_worker_blocking();
-            stdout.push_str(&format!("\n[claude-mem] {restart}"));
-        }
+        let stdout = mask_token(&r.stdout, &token);
         CmdResult {
             ok: r.ok,
             stdout,
@@ -958,19 +859,12 @@ pub(crate) fn build_step_detail(key: &str) -> Option<StepDetail> {
         }),
         "bun" => Some(StepDetail {
             key: "bun".into(),
-            label: "Bun 运行时（记忆服务依赖）".into(),
-            description: "aib 自带的 claude-mem 记忆服务 worker 依赖 Bun 及其缓存中的 zod。已装则跳过 Bun 安装；随后强制重建 worker 依赖，修复 zod 缓存损坏导致的会话启动 ENOENT / 记忆管理 program not found。"
-                .into(),
-            items: vec![
-                item(
-                    "安装 Bun".into(),
-                    "已装则跳过，否则 npm install -g bun".into(),
-                ),
-                item(
-                    "修复 worker 依赖".into(),
-                    "在 claude-mem 目录执行 bun install --force（失败回退 --no-cache）".into(),
-                ),
-            ],
+            label: "Bun 运行时".into(),
+            description: "检测 Bun 是否已安装，缺失时通过 npm 全局安装。".into(),
+            items: vec![item(
+                "安装 Bun".into(),
+                "已装则跳过，否则 npm install -g bun".into(),
+            )],
         }),
         "market" => Some(StepDetail {
             key: "market".into(),
@@ -1163,17 +1057,14 @@ fn resolve_npm_cmd(pkg: &str) -> String {
     }
 }
 
-/// 检测 Bun 是否可用（PATH 上有 bun）。claude-mem 的 worker 依赖 Bun 运行，
-/// 其插件 Setup hook 只在检测到 Bun 时才自动 `bun install` 补依赖并拉起 worker，
-/// 缺 Bun 时静默放弃。故安装 claude-mem 前需确保 Bun 存在。
+/// 检测 Bun 是否可用（PATH 上有 bun）。
 fn bun_available() -> bool {
     !crate::platform::detect_path("bun").is_empty()
 }
 
 /// 确保 Bun 已安装：已有则返回 (true, 提示)，否则用 npm 全局安装。
 /// 用 `npm install -g bun` 而非官方脚本：跨平台统一、复用登录 shell PATH 注入，
-/// npm 全局 bin 已在 PATH 上，`version-check.js` 的 findBun() 可通过 where/which 定位到。
-/// 失败不阻断后续（claude-mem 插件仍会装上，仅 worker 暂不可用，与改动前行为一致）。
+/// npm 全局 bin 已在 PATH 上，后续需要 Bun 的工具可以直接发现它。
 fn ensure_bun_installed() -> (bool, String) {
     if bun_available() {
         return (true, "Bun 已安装".to_string());
@@ -1185,355 +1076,34 @@ fn ensure_bun_installed() -> (bool, String) {
         (
             false,
             format!(
-                "Bun 安装失败，claude-mem 记忆功能暂不可用（可手动运行 `npm install -g bun`）：{}",
+                "Bun 安装失败（可手动运行 `npm install -g bun`）：{}",
                 r.stderr.trim()
             ),
         )
     }
 }
 
-/// 定位最新 aib 的 claude-mem 目录（含 package.json，用于 bun install）。
-/// 与 dev_tools::locate_worker_cli_in 同一套「按版本号数值段取最新」策略，
-/// 但这里只需目录、不校验 worker-cli.js，故独立实现避免耦合。
-fn locate_claude_mem_dir() -> Option<std::path::PathBuf> {
-    let home = crate::platform::home_dir()?;
-    let root = home
-        .join(".claude")
-        .join("plugins")
-        .join("cache")
-        .join("lingmiaoai")
-        .join("aib");
-    if !root.exists() {
-        return None;
-    }
-    // 版本号按数值段比较，避免字典序把 2.4.9 误判为大于 2.4.38
-    let ver_key = |name: &str| -> Vec<u64> {
-        name.split(|c: char| !c.is_ascii_digit())
-            .filter(|s| !s.is_empty())
-            .filter_map(|s| s.parse::<u64>().ok())
-            .collect()
-    };
-    let latest = std::fs::read_dir(&root)
-        .ok()?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .max_by(|a, b| {
-            let ka = a.file_name().and_then(|n| n.to_str()).map(ver_key).unwrap_or_default();
-            let kb = b.file_name().and_then(|n| n.to_str()).map(ver_key).unwrap_or_default();
-            ka.cmp(&kb)
-        })?;
-    let dir = latest.join("mcp").join("claude-mem");
-    if dir.join("package.json").exists() {
-        Some(dir)
-    } else {
-        None
-    }
-}
-
-/// 修复/重建 claude-mem worker 的依赖。
-///
-/// 背景：worker-service.cjs 运行时 `require("zod/v3")` 等子路径，依赖解析到
-/// Bun 全局缓存 `~/.bun/install/cache/zod@x@@@1/`。若该缓存条目损坏或不完整
-/// （部分下载、跨机拷贝、旧版残留），worker 首次会话即报
-/// `ENOENT reading ...\.bun\install\cache\zod@4.4.3@@@1\v3\index.cjs`，
-/// 侧边记忆管理随之 "program not found"。而 version-check.js 的既有重试只在
-/// `bun install` 本身非零退出时触发，对「缓存损坏但 install 成功」无能为力。
-///
-/// 修复策略：在 worker 目录用 `bun install --force` 强制从 registry 重拉全部
-/// 依赖、覆盖损坏缓存条目。比手删缓存目录更稳（缓存名带 registry 变体后缀，
-/// 手删易漏）。--force 后仍失败则回退 --no-cache 完全绕开缓存。
-/// 返回 (是否执行了修复动作, 面向用户的说明)。幂等：可反复运行。
-fn repair_worker_deps() -> (bool, String) {
-    let Some(dir) = locate_claude_mem_dir() else {
-        return (false, "未找到 aib 自带记忆服务目录，跳过依赖修复".into());
-    };
-    if !bun_available() {
-        return (false, "Bun 不可用，跳过 worker 依赖修复".into());
-    }
-    // 先杀掉占用文件的 worker，否则 Windows 上 --force 重写 node_modules 会被锁
-    let _ = crate::dev_tools::restart_worker_blocking();
-
-    // worker 真正运行时需要的核心依赖：zod 及其 v3 子路径。判定成败以「zod/v3
-    // 是否就位」为准，而非 bun 退出码。
-    let zod_ok = || dir.join("node_modules").join("zod").join("v3").join("index.cjs").exists();
-
-    // 主路径：--ignore-scripts 跳过所有 postinstall。tree-sitter-* 这些包的
-    // postinstall 会连 GitHub 编译/下载原生二进制，国内网络必超时（实测
-    // ETIMEDOUT），且它们的纯 JS 部分仍会装上、原生二进制缺失只影响代码结构
-    // 解析增强、不影响记忆核心（存取观察依赖的是 zod）。跳过后 7s 装完、稳定退出。
-    let ignore = run_shell_in("bun install --force --ignore-scripts", &dir);
-    if ignore.ok || zod_ok() {
-        return (true, "已通过 `bun install --force --ignore-scripts` 重建 worker 依赖（记忆核心就绪）".into());
-    }
-    // 回退一：完全绕开缓存重拉（仍跳过脚本）
-    let nocache = run_shell_in("bun install --no-cache --force --ignore-scripts", &dir);
-    if nocache.ok || zod_ok() {
-        return (true, "已通过 `bun install --no-cache --ignore-scripts` 重建 worker 依赖".into());
-    }
-    // 回退二：不跳脚本硬装一次（网络好时能把 tree-sitter 二进制也装上）
-    let full = run_shell_in("bun install --force", &dir);
-    if full.ok || zod_ok() {
-        (true, "已通过 `bun install --force` 重建 worker 依赖".into())
-    } else {
-        (
-            true,
-            format!(
-                "worker 依赖修复未成功（可在 {} 手动运行 `bun install --force --ignore-scripts`）：{}",
-                dir.display(),
-                full.stderr.trim()
-            ),
-        )
-    }
-}
-
-/// 步骤：检测+安装 npm 全局包（已存在则 update，否则 install）
-#[tauri::command]
-pub async fn lingmiao_init_npm_packages(app: tauri::AppHandle) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || {
-        for pkg in NPM_PACKAGES {
-            let r = run_shell(&resolve_npm_cmd(pkg));
-            emit(
-                &app,
-                "lingmiao-init-progress",
-                &format!("npm {pkg}"),
-                r.ok,
-                if r.ok { &r.stdout } else { &r.stderr },
-            );
-        }
-        emit(&app, "lingmiao-init-progress", "npm 全局包", true, "完成");
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-/// 步骤：agent-browser（npm 安装 + 下载 Chromium）
-#[tauri::command]
-pub async fn lingmiao_init_agent_browser() -> Result<CmdResult, String> {
-    tokio::task::spawn_blocking(|| {
-        let install = run_shell("npm install -g agent-browser");
-        if !install.ok {
-            return install;
-        }
-        run_shell("agent-browser install")
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-/// 探测 sh 是否可用：非 Windows 恒为 true；Windows 检查 PATH 上是否有 sh/bash（Git for Windows）。
-fn rtk_has_sh() -> bool {
-    if !cfg!(windows) {
-        return true;
-    }
-    !crate::platform::detect_path("sh").is_empty()
-        || !crate::platform::detect_path("bash").is_empty()
-}
-
-/// 步骤：RTK Token 压缩 CLI（curl 安装脚本，依赖 sh）。Windows 无 sh 时给出安装 Git for Windows 提示。
-#[tauri::command]
-pub async fn lingmiao_init_rtk() -> Result<CmdResult, String> {
-    tokio::task::spawn_blocking(|| match rtk_command(rtk_has_sh()) {
-        Ok(line) => run_shell(&line),
-        Err(msg) => CmdResult {
-            ok: false,
-            stdout: String::new(),
-            stderr: msg,
-        },
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-/// 探测 mac CPU 架构（uname -m）。返回 "arm64" / "x86_64"，失败默认 x86_64。
-fn rg_detect_arch() -> String {
-    let out = run_shell("uname -m");
-    let s = out.stdout.trim();
-    if s.contains("arm64") || s.contains("aarch64") {
-        "arm64".to_string()
-    } else {
-        "x86_64".to_string()
-    }
-}
-
-/// mac：curl 下 tar.gz 到临时目录，tar 解出 rg 二进制到 bin_dir。
-fn rg_download_extract_unix(url: &str, bin_dir: &str) -> CmdResult {
-    let cmd = format!(
-        "set -e; tmp=$(mktemp -d); curl -fsSL '{url}' -o \"$tmp/rg.tar.gz\"; \
-         tar -xzf \"$tmp/rg.tar.gz\" -C \"$tmp\"; \
-         f=$(find \"$tmp\" -type f -name rg | head -n1); \
-         cp \"$f\" '{bin_dir}/rg'; chmod +x '{bin_dir}/rg'; rm -rf \"$tmp\""
-    );
-    run_shell(&cmd)
-}
-
-/// win：PowerShell 下 zip 解压取 rg.exe 到 bin_dir。
-fn rg_download_extract_win(url: &str, bin_dir: &str) -> CmdResult {
-    let cmd = format!(
-        "$ErrorActionPreference='Stop'; $tmp=Join-Path $env:TEMP ([guid]::NewGuid()); \
-         New-Item -ItemType Directory -Path $tmp | Out-Null; \
-         Invoke-WebRequest -Uri '{url}' -OutFile \"$tmp\\rg.zip\"; \
-         Expand-Archive -Path \"$tmp\\rg.zip\" -DestinationPath $tmp -Force; \
-         $f=Get-ChildItem -Path $tmp -Recurse -Filter rg.exe | Select-Object -First 1; \
-         Copy-Item $f.FullName -Destination '{bin_dir}\\rg.exe' -Force; \
-         Remove-Item -Recurse -Force $tmp"
-    );
-    run_shell_with(&cmd, ShellKind::PowerShell)
-}
-
-/// 写 PATH（失败不致命，返回提示文案）。mac 幂等追加 rc；win 改用户级 PATH。
-fn rg_write_path(home: &std::path::Path, bin_dir: &str, is_win: bool) -> String {
-    if is_win {
-        // 读改写用户级 PATH（不用 setx，规避截断）；已含则跳过
-        let cmd = format!(
-            "$p=[Environment]::GetEnvironmentVariable('PATH','User'); \
-             if ($p -notlike '*{bin_dir}*') {{ \
-               [Environment]::SetEnvironmentVariable('PATH', $p + ';{bin_dir}', 'User') }}"
-        );
-        let r = run_shell_with(&cmd, ShellKind::PowerShell);
-        if r.ok {
-            "已写入用户 PATH，需重开终端生效".into()
-        } else {
-            format!("PATH 未写入，请手动把 {bin_dir} 加入用户 PATH")
-        }
-    } else {
-        let shell = std::env::var("SHELL").unwrap_or_default();
-        let rc = rg_shell_rc(&shell, home);
-        let line = rg_path_export_line(bin_dir);
-        let existing = std::fs::read_to_string(&rc).unwrap_or_default();
-        if !rg_rc_needs_line(&existing, &line) {
-            return "PATH 已在 shell 配置中".into();
-        }
-        let new = format!("{existing}\n{line}\n");
-        if std::fs::write(&rc, new).is_ok() {
-            format!("已写入 {}，需重开终端生效", rc.to_string_lossy())
-        } else {
-            format!("PATH 未写入，请手动把 {bin_dir} 加入 PATH")
-        }
-    }
-}
-
-/// 二进制兜底：下载 release 解压到 bin 目录并尝试写 PATH。
-/// 返回 (二进制是否就位, detail 文案)。PATH 写入失败不影响第一项。
-fn rg_fallback_binary() -> (bool, String) {
-    let is_win = cfg!(windows);
-    let Some(home) = crate::platform::home_dir() else {
-        return (false, "找不到用户目录，无法兜底安装".into());
-    };
-    let arch = if is_win {
-        "x86_64".to_string()
-    } else {
-        rg_detect_arch()
-    };
-    let Some((url, _kind)) = rg_release_asset(is_win, &arch) else {
-        return (
-            false,
-            format!("当前平台/架构（{arch}）无官方 rg 二进制，请手动安装：https://github.com/BurntSushi/ripgrep/releases"),
-        );
-    };
-    let bin_dir = rg_bin_dir(&home, is_win);
-    let bin_dir_str = bin_dir.to_string_lossy().to_string();
-    if std::fs::create_dir_all(&bin_dir).is_err() {
-        return (false, format!("无法创建目录 {bin_dir_str}"));
-    }
-
-    let dl = if is_win {
-        rg_download_extract_win(&url, &bin_dir_str)
-    } else {
-        rg_download_extract_unix(&url, &bin_dir_str)
-    };
-    if !dl.ok {
-        return (
-            false,
-            format!("下载/解压失败：{}。可手动安装：{url}", dl.stderr.trim()),
-        );
-    }
-
-    // PATH 写入失败不致命
-    let path_note = rg_write_path(&home, &bin_dir_str, is_win);
-    (true, format!("已安装到 {bin_dir_str}。{path_note}"))
-}
-
-/// 步骤：预装 ripgrep（rg）。已装跳过；否则包管理器优先，无包管理器则二进制兜底（写用户 PATH）。
-#[tauri::command]
-pub async fn lingmiao_init_rg() -> Result<CmdResult, String> {
-    tokio::task::spawn_blocking(|| {
-        // 1. 已装跳过
-        if !crate::platform::detect_path("rg").is_empty() {
-            return CmdResult {
-                ok: true,
-                stdout: "rg 已安装，跳过".into(),
-                stderr: String::new(),
-            };
-        }
-        // 2. 包管理器优先
-        let (kind, cmds) = rg_pkg_install_command(cfg!(windows));
-        for c in &cmds {
-            let _ = run_shell_with(c, kind);
-            if !crate::platform::detect_path("rg").is_empty() {
-                return CmdResult {
-                    ok: true,
-                    stdout: format!("已通过包管理器安装：{c}"),
-                    stderr: String::new(),
-                };
-            }
-        }
-        // 3. 二进制兜底
-        let (ok, detail) = rg_fallback_binary();
-        if ok {
-            CmdResult {
-                ok: true,
-                stdout: detail,
-                stderr: String::new(),
-            }
-        } else {
-            CmdResult {
-                ok: false,
-                stdout: String::new(),
-                stderr: detail,
-            }
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn lingmiao_init_claude() -> Result<CmdResult, String> {
-    tokio::task::spawn_blocking(|| {
-        let (kind, line) = claude_install_command(cfg!(windows));
-        run_shell_with(&line, kind)
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-/// 步骤：Bun 运行时。aib 自带的 claude-mem 记忆服务 worker 依赖 Bun，缺失时
-/// worker 起不来、记忆功能不可用。作为独立步骤单列，便于用户单独触发/排查。
-/// 复用 ensure_bun_installed：已装跳过，否则 npm 全局安装；幂等。
+/// 步骤：Bun 运行时。已安装则跳过，否则通过 npm 全局安装。
 #[tauri::command]
 pub async fn lingmiao_init_bun() -> Result<CmdResult, String> {
     tokio::task::spawn_blocking(|| {
         let (bun_ok, bun_detail) = ensure_bun_installed();
-        if !bun_ok {
-            // Bun 没装成功，后续依赖修复无从谈起，直接返回失败
-            return CmdResult {
+        if bun_ok {
+            Ok(CmdResult {
+                ok: true,
+                stdout: bun_detail,
+                stderr: String::new(),
+            })
+        } else {
+            Ok(CmdResult {
                 ok: false,
                 stdout: String::new(),
                 stderr: bun_detail,
-            };
-        }
-        // Bun 就绪后，主动重建/修复 worker 依赖缓存，
-        // 解决 zod 缓存损坏导致的会话启动 ENOENT / 记忆管理 program not found
-        let (_repaired, repair_detail) = repair_worker_deps();
-        CmdResult {
-            ok: true,
-            stdout: format!("{bun_detail}\n{repair_detail}"),
-            stderr: String::new(),
+            })
         }
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
 }
 
 /// 步骤：LSP 环境（TypeScript LSP via npm + Python LSP via pipx/pip）
@@ -1691,12 +1261,8 @@ mod tests {
         let d = super::build_step_detail("bun").unwrap();
         assert_eq!(d.key, "bun");
         assert!(!d.items.is_empty());
-        // market 步骤已不再把 claude-mem@thedotmack 列入安装项（记忆服务随 aib 自带）
-        let m = super::build_step_detail("market").unwrap();
-        assert!(!m
-            .items
-            .iter()
-            .any(|i| i.command.contains("claude-mem@thedotmack")));
+        assert_eq!(d.label, "Bun 运行时");
+        assert!(d.items.iter().any(|i| i.command.contains("npm install -g bun")));
     }
 
     #[test]
@@ -1859,8 +1425,8 @@ mod tests {
         let orphan_old = mk("lingmiaoai", "aib", "2.4.15", true);
         mk("lingmiaoai", "aib", "2.4.16", false);
         // 另一个市场的孤儿
-        let orphan_other = mk("thedotmack", "claude-mem", "13.3.0", true);
-        mk("thedotmack", "claude-mem", "14.0.0", false);
+        let orphan_other = mk("example-market", "example-plugin", "13.3.0", true);
+        mk("example-market", "example-plugin", "14.0.0", false);
 
         let found = super::find_orphan_dirs(&root);
         assert_eq!(found.len(), 2, "应只找到 2 个带 .orphaned_at 的目录");
@@ -1880,7 +1446,7 @@ mod tests {
             root.join("lingmiaoai/aib/2.4.16").exists(),
             "当前版本不应被删"
         );
-        assert!(root.join("thedotmack/claude-mem/14.0.0").exists());
+        assert!(root.join("example-market/example-plugin/14.0.0").exists());
 
         let _ = fs::remove_dir_all(&root);
     }

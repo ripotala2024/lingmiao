@@ -114,7 +114,7 @@ ErrorBoundary  (全局兜底)
 >
 > **「没装」「版本不够」「探测失败」是三种状态，不许合并**（`ToolProbe` 的三态：路径空 → 没装；有路径无版本 → 探测失败；有版本但不达标 → 版本不够）。`nodeCardState` 的判定顺序先 `probeFailed` 再 `missing` 再 `nodeSatisfied`，反了会把「读不出版本」吃进「版本不够」。
 >
-> **「node 版本不够」绝不提供自动切换**（`canAutoInstallNode` 只在 `missing` 态为 true，`DegradeActions` 另有 `copyOnly` prop 把会执行的按钮整组关掉）——nvm 切版本会让当前版本下的全局包（codex / bun / claude-mem worker / cloudcli 自己）集体从 PATH 消失，这是难以撤销的连带伤害，不该由「装 CloudCLI」触发。
+> **「node 版本不够」绝不提供自动切换**（`canAutoInstallNode` 只在 `missing` 态为 true，`DegradeActions` 另有 `copyOnly` prop 把会执行的按钮整组关掉）——nvm 切版本会让当前版本下的全局包（codex / bun / cloudcli 自己）集体从 PATH 消失，这是难以撤销的连带伤害，不该由「装 CloudCLI」触发。
 >
 > **诊断提示词走剪贴板，不送进 shell**：`ShellTerminalPanel::sendCommand` 直接 `invoke("send_input")` 写 PTY 不做转义，多行 markdown 会被逐行当命令执行，其中的反引号还会触发命令替换。安装命令（单行）才走 `OPEN_AGENT_UPGRADE_EVENT`。
 >

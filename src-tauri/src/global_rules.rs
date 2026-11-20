@@ -77,11 +77,6 @@ const PROJECT_GITIGNORE_ENTRIES: &[GitignoreEntry] = &[
         entry: ".cursor/rules/AIB_BASE_RULE.mdc\n.cursor/rules/root-prompt.mdc\n.cursor/rules/root-prompt.md",
     },
     GitignoreEntry {
-        marker: ".cursor/rules/claude-mem-context.mdc",
-        comment: "# Claude-Mem Cursor 集成文件（灵妙 AI 桥自动添加）",
-        entry: ".cursor/rules/claude-mem-context.mdc\n.cursor/hooks.json",
-    },
-    GitignoreEntry {
         marker: ".gemini/",
         comment: "# Gemini CLI 本地配置（灵妙 AI 桥自动添加）",
         entry: ".gemini/",

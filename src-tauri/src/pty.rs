@@ -283,7 +283,7 @@ const TERMINAL_SOFT_NEWLINE: &str = "\x1b\r";
 // 就绪检测轮询间隔与最长等待。检测不到 ❯(极端情况)时到点兜底注入,不致永久卡住。
 const INJECT_READY_POLL: Duration = Duration::from_millis(50);
 const INJECT_READY_MAX_WAIT: Duration = Duration::from_secs(30);
-// 见到 ❯ 后还需等输出静默这么久才注入。SessionStart hook(如 claude-mem)会在提示符
+// 见到 ❯ 后还需等输出静默这么久才注入。SessionStart hook会在提示符
 // 出现后继续刷屏,过早注入的文字会被重绘吃掉(实测真实环境文字丢失即因此)。静默期
 // 到达即认为 TUI 稳定。若一直不静默,由 INJECT_READY_MAX_WAIT 兜底。
 const INJECT_QUIET_PERIOD: Duration = Duration::from_millis(700);
@@ -342,7 +342,7 @@ fn spawn_first_message_injection(
 ) {
     tokio::task::spawn_blocking(move || {
         // 等待 TUI 就绪:既要见过 ❯,又要 pty 输出静默 INJECT_QUIET_PERIOD——后者确保
-        // SessionStart hook(claude-mem 等)的刷屏已结束,否则注入的文字会被重绘吃掉。
+        // SessionStart hook的刷屏已结束,否则注入的文字会被重绘吃掉。
         // 一直不满足则由 INJECT_READY_MAX_WAIT 兜底,不致永久卡住。
         let start = Instant::now();
         loop {

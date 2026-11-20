@@ -86,7 +86,7 @@ export function nodeCardState(env: CloudCliEnvStatus): NodeCardState {
  * 能否提供「自动安装 node」的按钮。
  *
  * **只有 `missing` 才允许**（Review Focus 4）。`outdated` 一律 false：点下去 nvm 会切
- * 版本，用户当前版本下的全局包（codex / bun / claude-mem worker / cloudcli 自己）集体
+ * 版本，用户当前版本下的全局包（codex / bun / cloudcli 自己）集体
  * 「消失」。这是难以撤销的连带伤害，不该由一个「装 CloudCLI」的动作触发
  * （Spec A §5.1 卡片一）。`probeFailed` 同样 false——状态未知时不该动环境。
  *
