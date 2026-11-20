@@ -77,6 +77,11 @@ beforeEach(() => {
 });
 
 describe("右栏工具条上的 CloudCLI 入口", () => {
+  it("不再渲染旧记忆管理入口", () => {
+    renderToolbar();
+    expect(screen.queryByTitle("toolbar.memory")).toBeNull();
+  });
+
   it("与面板开关组之间有分隔，不混在一起", () => {
     // Spec A §5.2：点击是开独立窗口、不切换右栏内容。混进开关组会让用户
     // 预期点了会换右栏，而实际上弹出一个窗口。
