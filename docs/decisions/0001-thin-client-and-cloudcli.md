@@ -1,6 +1,7 @@
 # ADR-0001：灵妙 APP 薄层化与 CloudCLI 会话边界
 
 - 决策日期：2026-11-22
+- 同日澄清：APP 保留 Claude Code／Codex 宿主 CLI 的最小安装与更新入口；其余环境维护交由 Harness Doctor
 - 决策状态：已接受
 - 实施状态：未实施；本文仅记录已确认方向、保留边界与验收条件
 - 适用范围：灵妙 APP；跨仓职责以 [Harness ADR-0010](https://github.com/ripotala2024/lingmiao-marketplace/blob/main/docs/decisions/0010-thin-app-and-cloudcli-boundaries.md) 为主决策
@@ -11,7 +12,7 @@
 
 APP 与 Harness 各自维护初始化、依赖安装和配置应用，容易出现同一环境由两处改写、旧插件路径和命令继续生效的问题。APP 又在自身任务文件中维护 CloudCLI 会话的标题、状态和 ID 映射，并通过发现、标题回填和驱动权对账保持两侧接近，增加了数据与执行状态分歧的机会。
 
-已确认的方向是缩小 APP 的职责：初始化交给 Harness Doctor，会话交给 CloudCLI，APP 保留桌面入口、项目导航、必要的参数保存和界面承载。此前只移除 claude-mem 的旧分支已废弃；后续实施以届时最新 main 为基础，不继续在旧分支上叠加改造。
+已确认的方向是缩小 APP 的职责：APP 保留 Claude Code／Codex 宿主 CLI 的最小检测、安装、更新与结果验证，其余初始化和环境维护交给 Harness Doctor，会话交给 CloudCLI；APP 继续承担桌面入口、项目导航、必要的参数保存和界面承载。此前只移除 claude-mem 的旧分支已废弃；后续实施以届时最新 main 为基础，不继续在旧分支上叠加改造。
 
 ## 当前实现与目标状态
 
@@ -19,7 +20,7 @@ APP 与 Harness 各自维护初始化、依赖安装和配置应用，容易出�
 
 | 当前实现 | 已接受的目标 |
 | --- | --- |
-| APP 有初始化按钮、环境探测与安装编排、自动写全局规则等路径 | 初始化、依赖安装、修复与初始化产物统一由 Harness Doctor 负责 |
+| APP 有初始化按钮、环境探测与安装编排、自动写全局规则等路径 | APP 保留 Claude Code／Codex 宿主 CLI 的最小引导；其余初始化、依赖安装、修复与初始化产物由宿主 Agent 通过 Harness Doctor 处理 |
 | 参数保存与宿主配置应用存在关联路径 | 本阶段仅保存 Claude、Codex、灵妙参数，不通过 APP 参数同步写入或覆盖宿主 settings/config/auth |
 | CloudCLI 网页会话被导入 APP 的 tasks.json，标题另行回填 | 会话以 CloudCLI 为准，不再创建第二套会话元数据和状态机 |
 | APP 窗口获焦时对账，双方通过 handoff/handback 标记配合本地 PTY | APP 退出这套定开双向同步与驱动权交接链 |
@@ -30,19 +31,23 @@ APP 与 Harness 各自维护初始化、依赖安装和配置应用，容易出�
 
 ### 1. APP 保持薄层职责
 
-APP 负责桌面外壳、项目导航、窗口和显示偏好、用户参数的保存，以及 CloudCLI 的连接与页面承载。会话的名称、内容、状态和会话身份由 CloudCLI 负责，环境安装与初始化由 Harness Doctor 负责。
+APP 负责桌面外壳、项目导航、窗口和显示偏好、用户参数的保存、Claude Code／Codex 宿主 CLI 的最小引导，以及 CloudCLI 的连接与页面承载。会话的名称、内容、状态和会话身份由 CloudCLI 负责；超出宿主 CLI 最小引导的环境安装、初始化与修复，由 Harness Doctor 负责。
 
 保留项目、文件、Git、worktree 等已经有明确用户价值的能力，不因“薄层化”推导出未经决定的全面重写。后续若调整这些功能，另行评估，不与本次会话和初始化职责清理混为一谈。
 
-### 2. 初始化和依赖安装全部退出 APP
+### 2. APP 保留最小宿主 CLI 引导，其余环境维护交给 Harness Doctor
 
-APP 不再维护第二套环境安装、版本选择、修复脚本或初始化完成判据。范围包含旧初始化流程涉及的 Claude、Codex、Node、CloudCLI、浏览器工具、rtk、rg、插件与相关依赖；实际需要哪些依赖，以 Harness 当前契约为准。
+APP 保留 Claude Code 和 Codex 两个宿主 CLI 的检测、安装、更新与结果验证，使用户能够获得可执行的宿主。检测只回答与这两个 CLI 直接相关的路径、版本和可执行性问题，不扩展为通用环境诊断器或安装器。
 
-全局规则、项目规则、HUD、插件物料及新项目的 Harness 初始化由 Doctor 负责。APP 原有初始化按钮、启动时自动初始化或写入、项目切换触发的规则或忽略文件维护，以及远程安装脚本中的重复安装逻辑，都纳入退出范围。
+若所选 CLI 安装方式确实需要 Node 或其他前置，APP 只处理安装这两个 CLI 不可缺少的最小前置；实际安装渠道、平台限制和前置清单须在实施时核验。这不是保留旧的整套依赖安装流程，也不授权 APP 为 CloudCLI、浏览器工具、rtk、rg、插件等继续安装或维护环境。
 
-APP 可以提供 Doctor 的入口或展示结果，但具体启动命令、状态返回和结果契约须在实施前核验。文档不能把旧 `/aib:init`、旧缓存扫描或硬编码技能路径当成新契约，也不能默认安装本次已不再需要的旧依赖。
+其余依赖安装、环境诊断与修复、全局和项目规则、HUD、插件物料及新项目的 Harness 初始化，统一由 Harness Doctor 承担。旧的一条龙初始化按钮、启动时自动初始化或写入、项目切换触发的规则或忽略文件维护，以及远程脚本中超出两个宿主 CLI 最小引导的安装逻辑，都纳入退出范围；不能因保留宿主 CLI 引导而恢复这些路径。
 
-APP 自身的导航、偏好和参数持久化继续存在。保存这些数据不等于允许 APP 初始化或覆写宿主环境。CloudCLI 服务的日常连接与运行操作也应与安装、升级、修复分开，不借运行入口恢复一套 APP 安装器。
+Doctor 是 Harness 内的能力，由已经能够运行、具备所需模型访问与工具能力的 Claude Code／Codex Agent 结合实际环境执行。APP 可以提供进入宿主或调用 Doctor 的入口、展示执行结果；不在 APP 内另建 AI 安装器，也不把 Doctor 的判断与修复流程重新硬编码一份。具体调用入口、状态返回和结果契约仍须在实施前核验，不能沿用旧 `/aib:init`、旧缓存扫描或硬编码技能路径充当新契约。
+
+“CLI 已安装／可执行”不等于“已登录、模型可用、Harness 已加载或 Doctor 已就绪”。APP 的验证结果必须只报告实际确认的层次；尚缺的登录、模型访问或 Harness 前置要明确呈现，不能通过写入宿主 settings/config/auth 来补洞。官方宿主自身的原生登录与配置能力继续保留，参数边界仍按第 3 节执行。
+
+APP 自身的导航、偏好和参数持久化继续存在。CloudCLI 服务的日常连接与运行操作应与安装、升级、修复分开，不借运行入口恢复超出两个宿主 CLI 的 APP 安装器。
 
 ### 3. 参数继续保存，暂不向宿主配置应用
 
@@ -104,7 +109,7 @@ CloudCLI 官方原有的会话继续、chat/shell 切换、provider ID 映射、
 以下步骤是实施约束，不代表已经执行：
 
 1. 固定实施基线，盘点存量数据与运行中的会话，准备可恢复的迁移／回退方式。
-2. 核验 Harness Doctor 的初始化覆盖面、CloudCLI 的正式接口和可支持版本；先建立可用替代入口。
+2. 先按目标机器的实际状态提供所选 Claude Code／Codex 宿主 CLI 的最小引导与验证；所需原生登录、模型访问和 Harness 前置满足后，再由运行中的宿主 Agent 执行 Doctor。核验 Doctor 的环境维护覆盖面、CloudCLI 的正式接口和可支持版本，建立可用替代入口；不能依赖尚无法运行的宿主来完成其自身首次安装。
 3. 分离“参数保存”与“参数应用”，保证旧值保全、保存结果不误导用户；接入 CloudCLI 页面与会话引用。
 4. 在旧运行路径与历史数据能够安全收尾后，停止 APP 的导入、标题回填、归属对账及相关自动触发，再收缩旧状态模型。
 5. 与 CloudCLI 的定开能力下线协调版本顺序。不能让仍依赖旧接口的 APP 版本在无兼容安排下遇到接口消失；具体采用过渡门控、版本门槛或分批发布，由实施方案决定。
@@ -114,7 +119,8 @@ CloudCLI 官方原有的会话继续、chat/shell 切换、provider ID 映射、
 
 ## 尚待实施设计确认
 
-- Doctor 的入口、执行状态、失败反馈及支持平台契约；
+- Claude Code／Codex 两个宿主 CLI 的安装渠道、更新策略、最小前置、平台支持和验证边界；
+- 宿主 Agent 执行 Doctor 的入口、执行状态、失败反馈及支持平台契约；
 - 参数传给 CloudCLI／运行时的接口、字段、优先级和生效时机；
 - 主区域内嵌方案、默认模式，以及是否仍需 APP 独立原生执行路径；
 - 历史任务的映射、独有待办／prompt 的保留界面与迁移格式；
@@ -124,7 +130,9 @@ CloudCLI 官方原有的会话继续、chat/shell 切换、provider ID 映射、
 
 ## 验收条件
 
-- APP 不再自行初始化或安装依赖；保存、应用、切换、启动等 APP 参数同步入口均不写入或覆盖宿主 settings/config/auth。Doctor 承担初始化职责，官方宿主自身的原生登录与配置能力继续可用。
+- APP 能检测、安装、更新并验证 Claude Code／Codex 宿主 CLI；安装必需前置仅服务于这两个 CLI，不保留通用环境安装器。
+- 其余初始化、依赖安装、诊断与修复由运行中的宿主 Agent 使用模型与工具执行 Harness Doctor，APP 内没有第二套 AI 安装器。
+- 验证明确区分 CLI 可执行、登录、模型访问和 Harness／Doctor 就绪；保存、应用、切换、启动等 APP 参数同步入口均不写入或覆盖宿主 settings/config/auth，也不能以完成安装或就绪为理由绕过。官方宿主自身的原生登录与配置能力继续可用。
 - 打开、创建、改名和继续会话以 CloudCLI 为准，不生成第二套权威会话记录。
 - APP 不再调用旧反向发现、标题回填和归属对账链；失联不会导致用户历史被删除或覆盖。
 - 主任务区和可选终端模式使用正确会话、项目与运行目标；没有两个执行器同时写同一会话。
@@ -137,7 +145,7 @@ CloudCLI 官方原有的会话继续、chat/shell 切换、provider ID 映射、
 
 | 历史文档 | 本 ADR 取代的部分 | 保留内容 |
 | --- | --- | --- |
-| [CloudCLI 设置设计](../superpowers/specs/2026-10-24-cloudcli-settings-design.md) | APP 一条龙安装／初始化职责、依赖私有接管能力的产品边界、未来页面承载方向 | 当时的实现背景、认证与凭据隔离、WebView 和远程访问验证依据 |
+| [CloudCLI 设置设计](../superpowers/specs/2026-10-24-cloudcli-settings-design.md) | 超出 Claude Code／Codex 最小引导的 APP 一条龙安装／初始化职责、依赖私有接管能力的产品边界、未来页面承载方向 | 当时的实现背景、认证与凭据隔离、WebView 和远程访问验证依据 |
 | [会话驱动权切换设计](../superpowers/specs/2026-10-25-cloudcli-session-switch-design.md) | APP↔CloudCLI 双向驱动权切换作为持续目标 | 旧实现行为、进程退出和数据保护的历史依据 |
 | [会话驱动权切换计划](../superpowers/plans/2026-10-25-cloudcli-session-switch.md) | 继续扩展或恢复旧对账与交接链的实施方向 | 已有步骤与回归要求的历史记录 |
 | [会话反向发现记录](../superpowers/plans/cloudcli-session-discovery-quickplan.md) | 把 CloudCLI 会话导入 APP 持久任务的目标 | 当时的数据判据、限制与实现证据 |
@@ -148,4 +156,4 @@ CloudCLI 官方原有的会话继续、chat/shell 切换、provider ID 映射、
 
 跨仓边界、CloudCLI 来源审计及后续关联决策见 [Harness ADR-0010](https://github.com/ripotala2024/lingmiao-marketplace/blob/main/docs/decisions/0010-thin-app-and-cloudcli-boundaries.md)。本文件负责 APP 的执行边界和数据保留约束。
 
-本次仅新增决策记录与文档入口，并标注相关旧设计的适用范围。没有据此修改业务代码、执行初始化、迁移用户数据或发布新版本。
+本次仅记录并澄清决策边界、同步相关文档提示。没有据此修改业务代码、安装或更新宿主 CLI、执行初始化、迁移用户数据或发布新版本。
