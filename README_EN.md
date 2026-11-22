@@ -114,6 +114,10 @@ One-click branch creation, AI-generated Git messages, a dedicated code review vi
   <img src="docs/images/light.png" alt="Light Theme" width="48%" />
 </p>
 
+## Architecture Decisions
+
+The [architecture decision index](./docs/decisions/README.md) records accepted directions and their implementation status. The thin APP and CloudCLI boundary decision has not been implemented; release notes remain the reference for shipped behavior.
+
 ## 🙏 Acknowledgments
 
 LingMiao would not exist without the following outstanding open-source projects. Our deepest thanks to all of them:

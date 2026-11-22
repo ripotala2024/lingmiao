@@ -1,5 +1,7 @@
 # CloudCLI 一条龙设置与远程访问入口 — 设计文档
 
+> **局部取代说明（2026-11-22）**：新的 APP 职责边界见 [ADR-0001](../../decisions/0001-thin-client-and-cloudcli.md)。APP 的初始化／依赖安装、一条龙配置应用和未来会话承载方向已重新决策；认证、凭据隔离、WebView 与远程访问的历史实现依据继续保留。正文中的状态与现状描述是当时快照，不表示新架构已实施。本文不再作为继续扩充 APP 安装器的依据。
+
 - 日期：2026-10-24
 - 状态：待实现
 - 关联记忆：`cloudcli-ws-protocol-verified`、`cloudcli-nezha-integration-plan`

@@ -1,5 +1,7 @@
 # 灵妙 ↔ CloudCLI 会话驱动权切换 实施计划
 
+> **历史计划适用范围（2026-11-22）**：新的目标以 [ADR-0001](../../decisions/0001-thin-client-and-cloudcli.md) 为准：APP 将退出定开双向同步与驱动权交接，当前仅完成决策记录，未实施清退。以下步骤保留为历史实现记录，不应重新执行来恢复旧链路；进程退出与数据保护约束在旧代码退役前继续有效。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use /aib:superpowers-subagent-driven-development (recommended) or superpowers-executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 让一条 Claude 会话的驱动权在灵妙本地 PTY 和 CloudCLI 之间来回交接，并在 CloudCLI 单方面抢走归属时自动放手，消除双写窗口。

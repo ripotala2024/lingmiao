@@ -114,6 +114,10 @@ xattr -rd com.apple.quarantine /Applications/灵妙.app
   <img src="docs/images/eyecare.png" alt="Eye Care" width="30%" />
 </p>
 
+## 架构决策
+
+[架构决策索引](./docs/decisions/README.md)记录已确认的演进方向及实施状态。当前 APP 薄层化与 CloudCLI 边界决策尚未实施，发布功能仍以对应版本说明为准。
+
 ## 🙏 鸣谢
 
 灵妙的诞生离不开以下优秀的开源项目，向它们致敬：
