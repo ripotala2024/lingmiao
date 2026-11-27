@@ -121,10 +121,26 @@ struct EvidenceRecord {
 }
 
 #[derive(Debug, Deserialize)]
+struct ProducerShas {
+    app: String,
+    cloudcli: String,
+    harness: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct ComponentManifest {
+    #[serde(rename = "schemaVersion")]
+    schema_version: String,
     component: String,
     version: String,
     channel: EvidenceChannel,
+    platform: String,
+    architecture: String,
+    source: String,
+    sha256: String,
+    capabilities: Vec<String>,
+    #[serde(rename = "rollbackSlot")]
+    rollback_slot: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -134,6 +150,10 @@ struct CandidateRecord {
     #[serde(rename = "candidateId")]
     candidate_id: String,
     channel: EvidenceChannel,
+    #[serde(rename = "createdAt")]
+    created_at: String,
+    #[serde(rename = "producerShas")]
+    producer_shas: ProducerShas,
     components: Vec<ComponentManifest>,
 }
 
@@ -181,6 +201,10 @@ fn validate_rollback(receipt: &RollbackReceipt, candidate_id: &str, component: &
     Ok(())
 }
 
+fn valid_sha256(value: &str) -> bool {
+    value.len() == 64 && value.chars().all(|character| character.is_ascii_hexdigit())
+}
+
 fn validate_candidate(candidate: &CandidateRecord, evidence: &EvidenceRecord) -> Result<(Option<String>, Option<EvidenceChannel>), String> {
     if candidate.schema_version != CONTRACT_SCHEMA_VERSION {
         return Err("candidate.schemaVersion must be desktop.contracts.v1".into());
@@ -189,18 +213,46 @@ fn validate_candidate(candidate: &CandidateRecord, evidence: &EvidenceRecord) ->
     if candidate.candidate_id != evidence.candidate_id {
         return Err("candidate.candidateId does not match evidence.candidateId".into());
     }
+    timestamp(&candidate.created_at, "candidate.createdAt")?;
+    for (name, sha) in [
+        ("candidate.producerShas.app", &candidate.producer_shas.app),
+        ("candidate.producerShas.cloudcli", &candidate.producer_shas.cloudcli),
+        ("candidate.producerShas.harness", &candidate.producer_shas.harness),
+    ] {
+        if sha.len() < 7 {
+            return Err(format!("{name} must contain at least 7 characters"));
+        }
+    }
+    if candidate.components.is_empty() {
+        return Err("candidate.components must contain at least one manifest".into());
+    }
     let mut version = None;
     let mut channel = Some(candidate.channel.clone());
+    let mut matched_component = false;
     for manifest in &candidate.components {
+        if manifest.schema_version != CONTRACT_SCHEMA_VERSION {
+            return Err("candidate.components[].schemaVersion must be desktop.contracts.v1".into());
+        }
         non_empty(&manifest.component, "candidate.components[].component")?;
         non_empty(&manifest.version, "candidate.components[].version")?;
+        non_empty(&manifest.platform, "candidate.components[].platform")?;
+        non_empty(&manifest.architecture, "candidate.components[].architecture")?;
+        non_empty(&manifest.source, "candidate.components[].source")?;
+        non_empty(&manifest.rollback_slot, "candidate.components[].rollbackSlot")?;
+        if !valid_sha256(&manifest.sha256) {
+            return Err("candidate.components[].sha256 must be a 64-character hexadecimal digest".into());
+        }
         if manifest.component == evidence.component {
+            matched_component = true;
             if manifest.channel != candidate.channel {
                 return Err("candidate component channel does not match candidate.channel".into());
             }
             version = Some(manifest.version.clone());
             channel = Some(manifest.channel.clone());
         }
+    }
+    if !matched_component {
+        return Err("candidate.components does not contain evidence.component".into());
     }
     Ok((version, channel))
 }
@@ -278,7 +330,7 @@ mod tests {
 
     fn valid_envelope() -> &'static str {
         r#"{
-          "candidate":{"schemaVersion":"desktop.contracts.v1","candidateId":"preview-001","channel":"preview","createdAt":"2026-11-27T15:00:00Z","components":[{"schemaVersion":"desktop.contracts.v1","component":"cloudcli","version":"1.37.8.2","channel":"preview"}]},
+          "candidate":{"schemaVersion":"desktop.contracts.v1","candidateId":"preview-001","channel":"preview","createdAt":"2026-11-27T15:00:00Z","producerShas":{"app":"472e074","cloudcli":"829dbee","harness":"3ba7cdf"},"components":[{"schemaVersion":"desktop.contracts.v1","component":"cloudcli","version":"1.37.8.2","channel":"preview","platform":"macos","architecture":"arm64","source":"https://example.invalid/cloudcli","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","capabilities":["health"],"rollbackSlot":"cloudcli.previous"}]},
           "evidence":{"schemaVersion":"desktop.contracts.v1","evidenceId":"ev-001","candidateId":"preview-001","component":"cloudcli","environment":{"platform":"macos","architecture":"arm64"},"observedAt":"2026-11-27T15:05:00Z","action":"manifest-structural-validation","result":"PASS","healthReceipt":"artifact://health/ev-001","rollbackReceipt":null,"references":["artifact://logs/ev-001"],"redacted":true},
           "rollbackReceipt":null
         }"#
