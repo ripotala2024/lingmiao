@@ -371,9 +371,12 @@ mod tests {
 
     #[test]
     fn rejects_rollback_candidate_mismatch() {
-        let payload = valid_envelope().replace("\"rollbackReceipt\":null", "\"rollbackReceipt\":{\"schemaVersion\":\"desktop.contracts.v1\",\"receiptId\":\"rb-1\",\"candidateId\":\"other-001\",\"component\":\"cloudcli\",\"fromVersion\":\"1\",\"toVersion\":\"2\",\"reason\":\"health-check-failed\",\"result\":\"PASS\",\"startedAt\":\"2026-11-27T15:10:00Z\",\"completedAt\":\"2026-11-27T15:10:04Z\"}")
-            .replace("\"candidateId\":\"other-001\"", "\"candidateId\":\"preview-001\"");
-        let error = parse_acceptance_evidence(&payload).expect_err("rollback mismatch must fail");
+        let payload = r#"{
+          "candidate":{"schemaVersion":"desktop.contracts.v1","candidateId":"preview-001","channel":"preview","createdAt":"2026-11-27T15:00:00Z","producerShas":{"app":"472e074","cloudcli":"829dbee","harness":"3ba7cdf"},"components":[{"schemaVersion":"desktop.contracts.v1","component":"cloudcli","version":"1.37.8.2","channel":"preview","platform":"macos","architecture":"arm64","source":"https://example.invalid/cloudcli","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","capabilities":["health"],"rollbackSlot":"cloudcli.previous"}]},
+          "evidence":{"schemaVersion":"desktop.contracts.v1","evidenceId":"ev-001","candidateId":"preview-001","component":"cloudcli","environment":{"platform":"macos","architecture":"arm64"},"observedAt":"2026-11-27T15:05:00Z","action":"manifest-structural-validation","result":"PASS","rollbackReceipt":"artifact://rollback/rb-1","references":["artifact://logs/ev-001"],"redacted":true},
+          "rollbackReceipt":{"schemaVersion":"desktop.contracts.v1","receiptId":"rb-1","candidateId":"other-001","component":"cloudcli","fromVersion":"1","toVersion":"2","reason":"health-check-failed","result":"PASS","startedAt":"2026-11-27T15:10:00Z","completedAt":"2026-11-27T15:10:04Z"}
+        }"#;
+        let error = parse_acceptance_evidence(payload).expect_err("rollback mismatch must fail");
         assert!(error.contains("rollbackReceipt.candidateId"));
     }
 }
