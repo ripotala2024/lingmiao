@@ -90,7 +90,7 @@ fn validate_receipt(receipt: DeliveryReceipt) -> Result<DeliveryReceiptSummary, 
             && rollback
                 .evidence_ref
                 .as_deref()
-                .is_none_or(str::is_empty)
+                .map_or(true, str::is_empty)
         {
             return Err("rollbackEvidenceRequired".to_string());
         }
