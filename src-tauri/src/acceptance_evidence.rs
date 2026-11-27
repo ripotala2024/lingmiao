@@ -205,11 +205,22 @@ fn valid_sha256(value: &str) -> bool {
     value.len() == 64 && value.chars().all(|character| character.is_ascii_hexdigit())
 }
 
+fn valid_candidate_id(value: &str) -> bool {
+    value.chars().all(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-'))
+}
+
+fn valid_component(value: &str) -> bool {
+    matches!(value, "app" | "cloudcli" | "claude-code" | "codex" | "harness" | "node" | "python" | "git")
+}
+
 fn validate_candidate(candidate: &CandidateRecord, evidence: &EvidenceRecord) -> Result<(Option<String>, Option<EvidenceChannel>), String> {
     if candidate.schema_version != CONTRACT_SCHEMA_VERSION {
         return Err("candidate.schemaVersion must be desktop.contracts.v1".into());
     }
     non_empty(&candidate.candidate_id, "candidate.candidateId")?;
+    if !valid_candidate_id(&candidate.candidate_id) {
+        return Err("candidate.candidateId contains unsupported characters".into());
+    }
     if candidate.candidate_id != evidence.candidate_id {
         return Err("candidate.candidateId does not match evidence.candidateId".into());
     }
@@ -234,6 +245,9 @@ fn validate_candidate(candidate: &CandidateRecord, evidence: &EvidenceRecord) ->
             return Err("candidate.components[].schemaVersion must be desktop.contracts.v1".into());
         }
         non_empty(&manifest.component, "candidate.components[].component")?;
+        if !valid_component(&manifest.component) {
+            return Err("candidate.components[].component is not a Contract-0 component".into());
+        }
         non_empty(&manifest.version, "candidate.components[].version")?;
         non_empty(&manifest.platform, "candidate.components[].platform")?;
         non_empty(&manifest.architecture, "candidate.components[].architecture")?;
