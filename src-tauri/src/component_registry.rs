@@ -247,20 +247,22 @@ mod tests {
     }
 
     #[test]
-    fn compatibility_statuses_are_explicit() {
+    fn compatibility_statuses_serialize_as_stable_values() {
         assert_eq!(
-            [
-                CompatibilityStatus::Unknown,
-                CompatibilityStatus::Unverified,
-                CompatibilityStatus::Compatible,
-                CompatibilityStatus::Incompatible,
-            ],
-            [
-                CompatibilityStatus::Unknown,
-                CompatibilityStatus::Unverified,
-                CompatibilityStatus::Compatible,
-                CompatibilityStatus::Incompatible,
-            ]
+            serde_json::to_value(CompatibilityStatus::Unknown).unwrap(),
+            "unknown"
+        );
+        assert_eq!(
+            serde_json::to_value(CompatibilityStatus::Unverified).unwrap(),
+            "unverified"
+        );
+        assert_eq!(
+            serde_json::to_value(CompatibilityStatus::Compatible).unwrap(),
+            "compatible"
+        );
+        assert_eq!(
+            serde_json::to_value(CompatibilityStatus::Incompatible).unwrap(),
+            "incompatible"
         );
     }
 
