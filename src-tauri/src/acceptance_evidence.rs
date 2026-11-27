@@ -140,7 +140,7 @@ struct ComponentManifest {
     sha256: String,
     capabilities: Vec<String>,
     #[serde(rename = "rollbackSlot")]
-    rollback_slot: String,
+    rollback_slot: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -238,7 +238,9 @@ fn validate_candidate(candidate: &CandidateRecord, evidence: &EvidenceRecord) ->
         non_empty(&manifest.platform, "candidate.components[].platform")?;
         non_empty(&manifest.architecture, "candidate.components[].architecture")?;
         non_empty(&manifest.source, "candidate.components[].source")?;
-        non_empty(&manifest.rollback_slot, "candidate.components[].rollbackSlot")?;
+        if let Some(rollback_slot) = &manifest.rollback_slot {
+            non_empty(rollback_slot, "candidate.components[].rollbackSlot")?;
+        }
         if !valid_sha256(&manifest.sha256) {
             return Err("candidate.components[].sha256 must be a 64-character hexadecimal digest".into());
         }
@@ -246,6 +248,12 @@ fn validate_candidate(candidate: &CandidateRecord, evidence: &EvidenceRecord) ->
             matched_component = true;
             if manifest.channel != candidate.channel {
                 return Err("candidate component channel does not match candidate.channel".into());
+            }
+            if manifest.platform != evidence.environment.platform {
+                return Err("candidate component platform does not match evidence.environment.platform".into());
+            }
+            if manifest.architecture != evidence.environment.architecture {
+                return Err("candidate component architecture does not match evidence.environment.architecture".into());
             }
             version = Some(manifest.version.clone());
             channel = Some(manifest.channel.clone());
