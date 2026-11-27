@@ -213,6 +213,14 @@ fn valid_component(value: &str) -> bool {
     matches!(value, "app" | "cloudcli" | "claude-code" | "codex" | "harness" | "node" | "python" | "git")
 }
 
+fn valid_platform(value: &str) -> bool {
+    matches!(value, "macos" | "windows" | "linux")
+}
+
+fn valid_architecture(value: &str) -> bool {
+    matches!(value, "arm64" | "x86_64" | "aarch64")
+}
+
 fn validate_candidate(candidate: &CandidateRecord, evidence: &EvidenceRecord) -> Result<(Option<String>, Option<EvidenceChannel>), String> {
     if candidate.schema_version != CONTRACT_SCHEMA_VERSION {
         return Err("candidate.schemaVersion must be desktop.contracts.v1".into());
@@ -250,7 +258,13 @@ fn validate_candidate(candidate: &CandidateRecord, evidence: &EvidenceRecord) ->
         }
         non_empty(&manifest.version, "candidate.components[].version")?;
         non_empty(&manifest.platform, "candidate.components[].platform")?;
+        if !valid_platform(&manifest.platform) {
+            return Err("candidate.components[].platform is not a Contract-0 platform".into());
+        }
         non_empty(&manifest.architecture, "candidate.components[].architecture")?;
+        if !valid_architecture(&manifest.architecture) {
+            return Err("candidate.components[].architecture is not a Contract-0 architecture".into());
+        }
         non_empty(&manifest.source, "candidate.components[].source")?;
         let Some(rollback_slot) = &manifest.rollback_slot else {
             return Err("candidate.components[].rollbackSlot is required".into());
