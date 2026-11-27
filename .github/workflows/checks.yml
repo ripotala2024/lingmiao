@@ -5,7 +5,29 @@ on:
   pull_request:
 
 jobs:
-  checks:
+  security-audit:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --version 0.22.1 --locked
+
+      - name: Run cargo audit
+        working-directory: src-tauri
+        run: cargo audit
+
+  quality:
     runs-on: ubuntu-latest
 
     steps:
@@ -30,13 +52,6 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: ./src-tauri -> target
-
-      - name: Install cargo-audit
-        run: cargo install cargo-audit --version 0.22.1 --locked
-
-      - name: Run cargo audit
-        working-directory: src-tauri
-        run: cargo audit
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
