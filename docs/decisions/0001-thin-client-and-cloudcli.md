@@ -1,5 +1,7 @@
 # ADR-0001：灵妙 APP 薄层化与 CloudCLI 会话边界
 
+> **2026-11-27 候选演进说明：** [ADR-0002](0002-cloudcli-first-desktop-evolution.md) 已确认日常会话完全 CloudCLI 化、APP 统一管理基础运行环境及独立后台服务。本文中与新决策冲突的目标限制以 ADR-0002 为准，其他保护边界保留。业务尚未实施；历史原文保留。
+
 - 决策日期：2026-11-22
 - 同日澄清：APP 保留 Claude Code／Codex 宿主 CLI 的最小安装与更新入口；其余环境维护交由 Harness Doctor
 - 决策状态：已接受
