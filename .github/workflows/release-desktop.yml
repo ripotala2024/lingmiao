@@ -11,6 +11,14 @@ on:
         description: "要构建的平台（逗号分隔，留空=全部）。可选值：windows-x86_64, macos-arm64, macos-x86_64"
         required: false
         default: ""
+      channel:
+        description: "发布通道。Preview 只生成候选元数据，Stable 仍需后续验收门禁。"
+        required: false
+        type: choice
+        options:
+          - preview
+          - stable
+        default: preview
 
 permissions:
   contents: read
@@ -40,6 +48,38 @@ jobs:
             echo "::error::Version mismatch — tag '$TAG' must equal package.json ($PKG), tauri.conf.json ($TAURI), and Cargo.toml ($CARGO)"
             exit 1
           fi
+
+  resolve-channel:
+    name: Resolve release channel
+    runs-on: ubuntu-latest
+    outputs:
+      channel: ${{ steps.resolve.outputs.channel }}
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - name: Resolve channel from tag or dispatch input
+        id: resolve
+        env:
+          CHANNEL_INPUT: ${{ github.event.inputs.channel }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            if [[ "$VERSION" == *-* ]]; then
+              CHANNEL=preview
+            else
+              CHANNEL=stable
+            fi
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+            CHANNEL="${CHANNEL_INPUT:-preview}"
+          fi
+          case "$CHANNEL" in
+            preview|stable) ;;
+            *) echo "::error::Unsupported release channel: $CHANNEL"; exit 1 ;;
+          esac
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Resolved channel=$CHANNEL version=$VERSION"
 
   setup-matrix:
     name: Resolve build matrix
@@ -159,8 +199,8 @@ jobs:
 
   release:
     name: Create GitHub Release
-    needs: build
-    if: github.event_name == 'push'
+    needs: [build, resolve-channel]
+    if: github.event_name == 'push' && needs.build.result == 'success' && needs.resolve-channel.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -171,6 +211,34 @@ jobs:
         with:
           path: release-artifacts
           merge-multiple: true
+
+      - name: Write release channel metadata
+        env:
+          CHANNEL: ${{ needs.resolve-channel.outputs.channel }}
+          VERSION: ${{ needs.resolve-channel.outputs.version }}
+        run: |
+          set -euo pipefail
+          CANDIDATE_ID="lingmiao-${CHANNEL}-${VERSION}-${GITHUB_SHA:0:12}"
+          jq -n \
+            --arg candidateId "$CANDIDATE_ID" \
+            --arg version "$VERSION" \
+            --arg channel "$CHANNEL" \
+            --arg sourceRef "$GITHUB_REF" \
+            --arg appCommit "$GITHUB_SHA" \
+            '{
+              schemaVersion: 1,
+              contract: "desktop.contracts.v1",
+              product: "lingmiao",
+              candidateId: $candidateId,
+              version: $version,
+              channel: $channel,
+              sourceRef: $sourceRef,
+              appCommit: $appCommit,
+              candidateStatus: "pending-producer-binding",
+              evidenceRefs: [],
+              rollbackStatus: "not-ready"
+            }' > release-artifacts/release-channel.json
+          cat release-artifacts/release-channel.json
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
