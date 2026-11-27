@@ -67,9 +67,7 @@ pub struct AcceptanceEvidence {
     pub component: String,
     /// Derived from the matching candidate manifest. Contract-0 evidence
     /// intentionally omits these manifest fields.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub channel: Option<EvidenceChannel>,
     pub environment: EvidenceEnvironment,
     #[serde(rename = "baseSha", skip_serializing_if = "Option::is_none")]
