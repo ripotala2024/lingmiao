@@ -12,6 +12,15 @@ const SCHEMA_VERSION: u32 = 1;
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub enum CompatibilityStatus {
+    Unknown,
+    Unverified,
+    Compatible,
+    Incompatible,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct ComponentProbe {
     pub id: String,
     pub display_name: String,
@@ -20,7 +29,7 @@ pub struct ComponentProbe {
     pub source: String,
     pub version: Option<String>,
     pub executable_path: Option<String>,
-    pub compatible: Option<bool>,
+    pub compatibility: CompatibilityStatus,
     pub capabilities: Vec<String>,
     pub checked_at: String,
     pub detail: Option<String>,
@@ -120,7 +129,7 @@ fn probe_component(definition: &ComponentDefinition, checked_at: &str) -> Compon
             source: "unknown".to_string(),
             version: None,
             executable_path: None,
-            compatible: None,
+            compatibility: CompatibilityStatus::Unknown,
             capabilities: Vec::new(),
             checked_at: checked_at.to_string(),
             detail: Some("executableNotFound".to_string()),
@@ -136,7 +145,7 @@ fn probe_component(definition: &ComponentDefinition, checked_at: &str) -> Compon
             source: classify_source(&executable_path),
             version: None,
             executable_path: Some(executable_path),
-            compatible: None,
+            compatibility: CompatibilityStatus::Unknown,
             capabilities: vec!["executable".to_string()],
             checked_at: checked_at.to_string(),
             detail: Some("versionCommandFailed".to_string()),
@@ -162,7 +171,7 @@ fn probe_component(definition: &ComponentDefinition, checked_at: &str) -> Compon
         executable_path: Some(executable_path),
         // Compatibility is intentionally unknown until a manifest-backed check
         // is available. A detected executable must not be presented as ready.
-        compatible: None,
+        compatibility: CompatibilityStatus::Unverified,
         capabilities,
         checked_at: checked_at.to_string(),
         detail: Some("manifestNotLoaded".to_string()),
@@ -235,6 +244,24 @@ mod tests {
     #[test]
     fn classifies_missing_version_output() {
         assert_eq!(parse_version_output(b"\n\n"), None);
+    }
+
+    #[test]
+    fn compatibility_statuses_are_explicit() {
+        assert_eq!(
+            [
+                CompatibilityStatus::Unknown,
+                CompatibilityStatus::Unverified,
+                CompatibilityStatus::Compatible,
+                CompatibilityStatus::Incompatible,
+            ],
+            [
+                CompatibilityStatus::Unknown,
+                CompatibilityStatus::Unverified,
+                CompatibilityStatus::Compatible,
+                CompatibilityStatus::Incompatible,
+            ]
+        );
     }
 
     #[test]
