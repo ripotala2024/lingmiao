@@ -140,7 +140,7 @@ struct ComponentManifest {
     sha256: String,
     capabilities: Vec<String>,
     #[serde(rename = "rollbackSlot")]
-    rollback_slot: Option<String>,
+    rollback_slot: Option<Option<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -238,7 +238,10 @@ fn validate_candidate(candidate: &CandidateRecord, evidence: &EvidenceRecord) ->
         non_empty(&manifest.platform, "candidate.components[].platform")?;
         non_empty(&manifest.architecture, "candidate.components[].architecture")?;
         non_empty(&manifest.source, "candidate.components[].source")?;
-        if let Some(rollback_slot) = &manifest.rollback_slot {
+        let Some(rollback_slot) = &manifest.rollback_slot else {
+            return Err("candidate.components[].rollbackSlot is required".into());
+        };
+        if let Some(rollback_slot) = rollback_slot {
             non_empty(rollback_slot, "candidate.components[].rollbackSlot")?;
         }
         if !valid_sha256(&manifest.sha256) {
@@ -362,6 +365,12 @@ mod tests {
         assert_eq!(evidence.channel, Some(EvidenceChannel::Preview));
         assert_eq!(evidence.result, EvidenceResult::Pass);
         assert!(evidence.redacted);
+    }
+
+    #[test]
+    fn accepts_a_null_rollback_slot() {
+        let payload = valid_envelope().replace("\"rollbackSlot\":\"cloudcli.previous\"", "\"rollbackSlot\":null");
+        parse_acceptance_evidence(&payload).expect("null rollback slot is valid");
     }
 
     #[test]
