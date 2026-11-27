@@ -561,10 +561,7 @@ pub fn run() {
             if let tauri::RunEvent::Reopen { .. } = _event {
                 show_main_window(_app_handle);
             }
-            // CloudCLI 服务跟随灵妙生命周期（Spec A §3.8）：不 detach、不开机自启。
-            // `kill_on_drop` 在进程被 exit 直接收走时不一定跑到，所以这里显式补一刀。
-            if let tauri::RunEvent::Exit = _event {
-                cloudcli::kill_service_on_exit();
-            }
+            // D05: CloudCLI service is independent from APP process exit. Explicit stop
+            // and restart commands own termination and enforce the owned_by_us boundary.
         });
 }
