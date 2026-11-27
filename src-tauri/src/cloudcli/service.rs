@@ -12,10 +12,14 @@ use std::path::PathBuf;
 
 /// 本进程启动的服务子进程。`None` 表示本进程没起过（或已退出）。
 ///
-/// 存 `Child` 而非裸 pid 有两个理由：`kill_on_drop(true)` 需要句柄才生效，
-/// 且复用 pid 的风险（服务退出后系统把同一 pid 分给别的进程，我们误判为
-/// 「这是我们的服务」继而去 kill）只有持句柄才能排除。
+/// 存 `Child` 而非裸 pid 可以验证归属，避免服务退出后 pid 被系统复用时
+/// 误把别的进程当成我们启动的服务。服务句柄关闭时不自动终止子进程，
+/// 因此 APP 退出不会影响 CloudCLI，显式停止仍通过 `terminate_service_child` 完成。
 static SERVICE_CHILD: Mutex<Option<tokio::process::Child>> = Mutex::new(None);
+
+/// D05 服务生命周期契约：APP 负责启动和显式停止，APP 退出不应杀掉 CloudCLI。
+/// 显式停止/重启仍由 `cloudcli_stop_service` 通过 owned-by-us 校验后执行。
+const SERVICE_KILL_ON_APP_EXIT: bool = false;
 
 /// 服务自己写的 marker，含实际监听地址。
 ///
@@ -297,8 +301,8 @@ pub async fn cloudcli_service_status() -> Result<CloudCliServiceStatus, String> 
 /// CloudCLI 缺省用 PATH 里的 `claude`，不注入的失败态是「服务起来了但 web 里点不动
 /// claude」，没有任何报错指向真因（Spec A §5.1 卡片三）。
 ///
-/// 服务跟随灵妙生命周期（Spec A §3.8）：`kill_on_drop(true)` + 退出时显式 kill，
-/// 不 detach、不开机自启。
+/// APP 负责启动与显式停止，服务与 APP 退出解耦（D05）。服务句柄不启用
+/// `kill_on_drop`，APP 退出后 CloudCLI 继续运行；显式停止仍走 TERM→超时硬杀。
 #[tauri::command]
 pub async fn cloudcli_start_service(port: Option<u16>) -> Result<(), String> {
     use std::time::{Duration, Instant};
@@ -341,7 +345,8 @@ pub async fn cloudcli_start_service(port: Option<u16>) -> Result<(), String> {
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
+        // D05: dropping the APP's Child handle must not terminate CloudCLI.
+        .kill_on_drop(SERVICE_KILL_ON_APP_EXIT);
     crate::subprocess::configure_background_tokio_command(&mut cmd);
     let child = cmd.spawn().map_err(|e| e.to_string())?;
     *SERVICE_CHILD.lock() = Some(child);
@@ -436,27 +441,6 @@ pub async fn cloudcli_stop_service() -> Result<(), String> {
     }
     // 3 秒宽限：上游 cleanup 要停 browser 会话与 plugins，比单纯退出慢。
     terminate_service_child(3_000).await.map(|_| ())
-}
-
-/// 灵妙退出时同步杀掉服务（Spec A §3.8）。`RunEvent::Exit` 里 runtime 可能已不可用，
-/// 所以走同步 kill 而非 `Child::kill().await`。
-pub(crate) fn kill_service_on_exit() {
-    let child = SERVICE_CHILD.lock().take();
-    if let Some(child) = child {
-        if let Some(pid) = child.id() {
-            #[cfg(unix)]
-            // SAFETY: 目标 pid 来自本进程持有的子进程句柄，尚未被 wait 回收。
-            unsafe {
-                libc::kill(pid as i32, libc::SIGTERM);
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = std::process::Command::new("taskkill")
-                    .args(["/PID", &pid.to_string(), "/T", "/F"])
-                    .status();
-            }
-        }
-    }
 }
 
 /// 等服务进程真正退出（最多 `timeout_ms`）。重置流程靠它保证删库时没人持有 fd：
@@ -743,6 +727,12 @@ mod tests {
         } else {
             assert!(st.pid.is_none());
         }
+    }
+
+    #[test]
+    fn app_exit_does_not_kill_service_child() {
+        // D05: APP 退出只释放句柄，显式 stop/restart 仍走 owned child 路径。
+        assert!(!SERVICE_KILL_ON_APP_EXIT);
     }
 
     #[test]
