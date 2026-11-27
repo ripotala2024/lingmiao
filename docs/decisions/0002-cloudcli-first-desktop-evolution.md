@@ -1,8 +1,8 @@
 # ADR-0002：灵妙 APP 下一代架构演进（CloudCLI 化与本机运行环境管理）
 
 - 决策日期：2026-11-27
-- 决策状态：D01–D06 已确认；其余专题待讨论
-- 实施状态：未实施；本次只建立长期演进分支及记录决策
+- 决策状态：D01–D06、D07.1 已确认；其余专题待讨论
+- 实施状态：未实施；目前仅记录决策，尚未修改业务代码
 - 实施分支：`feat/lingmiao-next`；长期 Draft PR，目标 main
 - 基线：`be3eacdf1874bcfc4bd1c774c42d0700a5101184`
 - 关联：[APP ADR-0001](0001-thin-client-and-cloudcli.md)、[Harness ADR-0010](https://github.com/ripotala2024/lingmiao-marketplace/blob/main/docs/decisions/0010-thin-app-and-cloudcli-boundaries.md)、[CloudCLI ADR-0001](https://github.com/ripotala2024/cloud-cli/blob/main/docs/decisions/0001-retire-lingmiao-handoff-customization.md)
@@ -34,7 +34,7 @@
 
 | ID | 专题 | 设计状态 | 实施状态 |
 | --- | --- | --- | --- |
-| D07 | 组件安装、更新、版本兼容与制品分发；支持平台、源、镜像、依赖图、私有目录、日志及恢复 | 待讨论（下一项） | 未实施 |
+| D07 | 组件安装、更新、版本兼容与制品分发；支持平台、源、镜像、依赖图、私有目录、日志及恢复 | 部分确认（D07.1）；D07.2 下一项 | 未实施 |
 | D08 | 模型与 Provider 配置、凭据和启动时序、本机/远端参数边界 | 待讨论 | 未实施 |
 | D09 | Harness 首次安装、Doctor 入口、升级及双方职责清单 | 待讨论 | 未实施 |
 | D10 | 主工作区 UI、多项目、CloudCLI 嵌入、Chat/Shell 与运行目标 | 待讨论 | 未实施 |
@@ -43,6 +43,29 @@
 | D13 | 发布、跨仓版本兼容、灰度回退与端到端验收 | 待讨论 | 未实施 |
 
 建议每项专题先核对分支 HEAD、相关源码和既有决策；讨论确认后更新 ADR 或专题文档，单独标记实施和验证状态，再按已批准范围提交。相互依赖的事项应先明确契约再实施；不能以表中编号作为未经确认的具体实施授权。每次提交保持可审查、可测试，不重复开 APP 主演进 PR。
+
+### D07.1 制品分发策略（B：混合分发，2026-11-27 用户确认）
+
+**已确认方向：** 第三方基础组件优先采用官方发行渠道或可信镜像，CloudCLI 由灵妙发布流水线构建完整生产运行制品并通过现有 OSS 渠道分发；继承 D04 的优先复用与私有运行环境原则。用户补充询问预编译是否包含依赖、是否即开即用，明确将以下作为目标验收要求：
+
+- CloudCLI 制品包含构建完成的前端/静态资源、后端、CLI、锁定的完整生产依赖及其必要资源，包含 `better-sqlite3`、`node-pty` 等匹配目标运行环境的预编译原生模块及辅助程序。正常安装不需要用户执行 npm install、现场编译或安装 Python/C++ 编译工具链来补齐 CloudCLI 依赖。
+- 以操作系统、CPU 架构、实际 Node ABI/兼容范围为制品选择和测试依据；现有 Electron ABI 制品不能直接当作普通 Node 制品。下载、校验、解压、通过兼容 Node 启动并通过健康检查，是即开即用的验收口径，不等于无需首次认证、模型配置或项目初始化。
+- Node 运行时、Python、Git、Claude Code、Codex 作为独立组件管理，默认不打入每个 CloudCLI 服务端包；Node 的精确兼容选择、独立分发与运行路径在 D07.2–D07.4 中细化。其他工具缺失不应迫使已具备完整依赖的 CloudCLI 在用户机器现场编译。
+- 复用 CloudCLI 现有 OSS 版本化发布和 server:bundle 基础，新增适配普通 Node 的构建目标。现有 npm tgz 兼容渠道先保留，不作为新 APP 的默认完整制品安装路径；不静默退回公共 npm 或现场编译。发布须绑定源码版本、目标平台、运行时兼容信息、制品校验及真实启动验证；签名/索引格式、Runner 分工、平台矩阵、失败回退与兼容窗口仍待设计验证。
+
+**证据：** CloudCLI 主干 `829dbe919ceac6fa2e34a7840de00a480c9be86b` 的 [OSS 发布技能](https://github.com/ripotala2024/cloud-cli/blob/829dbe919ceac6fa2e34a7840de00a480c9be86b/.claude/skills/run-cloudcli-release/SKILL.md) 与 [server bundle 脚本](https://github.com/ripotala2024/cloud-cli/blob/829dbe919ceac6fa2e34a7840de00a480c9be86b/scripts/release/build-server-bundle.js)；当前 tgz 安装仍需 npm 依赖解析，server bundle 存在 Electron native rebuild。此处只确认目标，不代表已生成、发布或验证普通 Node 制品。
+
+### D07 后续子决策
+
+| ID | 专题 | 设计状态 | 实施状态 |
+| --- | --- | --- | --- |
+| D07.1 | 混合分发与 CloudCLI 完整依赖制品 | 已确认方向；具体兼容与制品验收待落实 | 未实施 |
+| D07.2 | 基础组件清单、必需/按需分层与依赖关系 | 待讨论（下一项） | 未实施 |
+| D07.3 | 版本与兼容性策略 | 待讨论 | 未实施 |
+| D07.4 | 私有目录与环境隔离 | 待讨论 | 未实施 |
+| D07.5 | 国内网络与镜像加速 | 待讨论 | 未实施 |
+| D07.6 | 安装执行、异常修复与回退 | 待讨论 | 未实施 |
+| D07.7 | 环境管理中心交互设计 | 待讨论 | 未实施 |
 
 ## 4. 当前证据与基线风险
 
@@ -60,4 +83,4 @@
 - APP 日常会话以 CloudCLI 为准，无第二套执行器、无私有 DB 读取或镜像状态；官方恢复和原生会话保留。
 - 参数不静默覆写宿主、数据迁移可恢复、版本与来源可追溯；前端/Rust/安全审计/CI 与真机端到端分别记录。
 
-本次只记录 D01–D06，不实施代码、不恢复旧分支、不改其他仓库、不部署或发布。
+截至本次更新仅记录 D01–D06、D07.1，不实施代码、不恢复旧分支、不改其他仓库、不部署或发布。
