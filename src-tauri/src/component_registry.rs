@@ -228,15 +228,8 @@ mod tests {
     }
 
     #[test]
-    fn parses_stderr_when_stdout_is_empty() {
-        assert_eq!(
-            parse_version_output(b""),
-            None
-        );
-        assert_eq!(
-            parse_version_output(b""),
-            None
-        );
+    fn empty_version_output_is_missing() {
+        assert_eq!(parse_version_output(b""), None);
     }
 
     #[test]
