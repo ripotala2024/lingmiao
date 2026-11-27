@@ -291,6 +291,15 @@ pub fn parse_acceptance_evidence(payload: &str) -> Result<AcceptanceEvidence, St
     if evidence.references.is_empty() {
         return Err("references must contain at least one reference".into());
     }
+    for reference in &evidence.references {
+        non_empty(reference, "references[]")?;
+    }
+    if let Some(health_receipt) = &evidence.health_receipt {
+        non_empty(health_receipt, "healthReceipt")?;
+    }
+    if let Some(rollback_receipt) = &evidence.rollback_receipt {
+        non_empty(rollback_receipt, "rollbackReceipt")?;
+    }
     if !evidence.redacted {
         return Err("redacted must be true for desktop acceptance evidence".into());
     }
