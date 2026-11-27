@@ -34,6 +34,10 @@ pub(super) struct LocalServerMarker {
 }
 
 /// 前端渲染卡片三所需的全部状态。
+/// Stable service-state JSON returned to the APP.
+///
+/// D05 requires `running` to describe reachability and `ownedByUs` to gate
+/// destructive actions. An external service remains visible and read-only.
 #[derive(Serialize, Debug, PartialEq)]
 pub struct CloudCliServiceStatus {
     pub running: bool,
@@ -510,6 +514,16 @@ mod tests {
         assert!(!st.owned_by_us);
         assert!(st.pid.is_none());
         assert!(st.lan_urls.is_empty());
+    }
+
+    #[test]
+    fn service_status_json_contract_preserves_lifecycle_fields() {
+        let status = service_status_from_marker(None, None);
+        let json = serde_json::to_value(status).expect("status serializes");
+        assert_eq!(json.get("running").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(json.get("ownedByUs").and_then(|v| v.as_bool()), Some(false));
+        assert!(json.get("lanUrls").is_some());
+        assert!(json.get("version").is_some());
     }
 
     #[test]
