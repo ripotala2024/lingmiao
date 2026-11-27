@@ -140,7 +140,7 @@ struct ComponentManifest {
     sha256: String,
     capabilities: Vec<String>,
     #[serde(rename = "rollbackSlot")]
-    rollback_slot: Option<Option<String>>,
+    rollback_slot: Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -266,11 +266,12 @@ fn validate_candidate(candidate: &CandidateRecord, evidence: &EvidenceRecord) ->
             return Err("candidate.components[].architecture is not a Contract-0 architecture".into());
         }
         non_empty(&manifest.source, "candidate.components[].source")?;
-        let Some(rollback_slot) = &manifest.rollback_slot else {
-            return Err("candidate.components[].rollbackSlot is required".into());
-        };
-        if let Some(rollback_slot) = rollback_slot {
-            non_empty(rollback_slot, "candidate.components[].rollbackSlot")?;
+        match &manifest.rollback_slot {
+            Value::Null => {}
+            Value::String(rollback_slot) => {
+                non_empty(rollback_slot, "candidate.components[].rollbackSlot")?;
+            }
+            _ => return Err("candidate.components[].rollbackSlot must be a string or null".into()),
         }
         if !valid_sha256(&manifest.sha256) {
             return Err("candidate.components[].sha256 must be a 64-character hexadecimal digest".into());
