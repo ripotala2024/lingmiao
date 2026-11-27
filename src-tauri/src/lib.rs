@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use usage::CodexRpcClient;
 
+mod acceptance_evidence;
 mod agent_assist;
 mod agent_assist_http;
 mod analytics;
@@ -372,6 +373,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             hide_main_window,
             update_tray_menu,
+            acceptance_evidence::read_acceptance_evidence,
             pty::run_task,
             pty::resume_task,
             pty::fork_task,
