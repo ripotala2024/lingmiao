@@ -15,7 +15,6 @@ mod host_adapter;
 mod acceptance_evidence;
 mod lingmiao;
 mod lingmiao_apply;
-mod lingmiao_usage;
 mod cloudcli;
 mod config;
 mod event_watcher;
@@ -28,11 +27,9 @@ mod notification;
 mod platform;
 mod pty;
 mod session;
-mod skills;
 mod storage;
 mod subprocess;
 mod usage;
-mod lingmiao_init;
 mod shell;
 
 use session::{ClaudeSessionInfo, CodexSessionInfo};
@@ -302,10 +299,6 @@ pub fn run() {
             });
             // 启动 hook 事件文件 watcher
             crate::event_watcher::start(app.handle().clone());
-            // 每日首次启动：后台刷新 common_configs（失败不阻塞启动）
-            tauri::async_runtime::spawn(async {
-                crate::common_config::run_daily_refresh().await;
-            });
             // 文件树的 fs 事件监听(watch_dir/unwatch_dir 的托管状态与防抖线程)
             crate::fs_watcher::init(app);
             // Windows: 创建系统托盘图标(关闭窗口时收起到托盘,而非退出)
@@ -495,47 +488,11 @@ pub fn run() {
             notification::mark_notification_read,
             notification::mark_all_notifications_read,
             usage::read_usage_snapshot,
-            lingmiao_usage::read_lingmiao_usage_snapshot,
             hooks::get_hook_status,
             hooks::get_hook_readiness,
             hooks::install_hooks,
             hooks::uninstall_hooks,
-            skills::get_skill_hub_config,
-            skills::set_skill_hub_path,
-            skills::clear_skill_hub,
-            skills::detect_aib_skills_path,
-            skills::list_skills,
-            skills::list_skill_installations,
-            skills::install_skill,
-            skills::uninstall_skill,
-            skills::cleanup_installations_for_project,
-            skills::delete_skill,
-            skills::list_claude_skills,
-            lingmiao_init::lingmiao_marketplace_list,
-            lingmiao_init::lingmiao_sync_marketplaces,
-            lingmiao_init::lingmiao_plugin_action,
-            lingmiao_init::lingmiao_plugin_status,
-            lingmiao_init::lingmiao_init_step_detail,
-            lingmiao_init::lingmiao_marketplace_refresh,
-            lingmiao_init::lingmiao_plugin_refresh,
-            lingmiao_init::lingmiao_init_cleanup_git,
-            lingmiao_init::lingmiao_init_claude,
-            lingmiao_init::lingmiao_init_bun,
-            lingmiao_init::lingmiao_init_npm_packages,
-            lingmiao_init::lingmiao_init_agent_browser,
-            lingmiao_init::lingmiao_init_rtk,
-            lingmiao_init::lingmiao_init_rg,
-            lingmiao_init::lingmiao_init_lsp,
-            common_config::save_lingmiao_credentials,
-            common_config::save_lingmiao_git_token,
-            common_config::load_lingmiao_credentials,
-            common_config::fetch_common_configs,
-            common_config::fetch_api_configs,
-            lingmiao_apply::apply_lingmiao_claude_config,
-            lingmiao_apply::apply_lingmiao_claude_config_auto,
-            lingmiao_apply::apply_lingmiao_codex_config,
             lingmiao_apply::sync_claude_model_settings,
-            lingmiao_apply::repair_aib_statusline,
             shell::open_url,
             agent_assist::suggest_scripts,
             config::get_script_command,
