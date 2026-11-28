@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "desktop.contracts.v1",
+  "candidateId": "lingmiao-preview-0.5.0-4",
+  "channel": "preview",
+  "createdAt": "2026-11-27T00:00:00Z",
+  "producerShas": {
+    "app": "472e074c27f433672e800a40886ac46fa39ba64e",
+    "cloudcli": "9da03565f09ba751484a22d1796059fa89c7498c",
+    "harness": "e515b6cd84eac03831435219ef045b18ddf74a02"
+  },
+  "components": [{
+    "schemaVersion": "desktop.contracts.v1",
+    "component": "app",
+    "version": "0.5.0-4",
+    "channel": "preview",
+    "platform": "macos",
+    "architecture": "arm64",
+    "source": "artifact://lingmiao/desktop/macos-arm64",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "signature": null,
+    "dependencies": [],
+    "capabilities": ["desktop-ui", "component-probe"],
+    "runtimePath": null,
+    "healthUrl": null,
+    "markerPath": null,
+    "rollbackSlot": "lingmiao.app.previous"
+  }],
+  "compatibility": {"platforms": [{"platform": "macos", "architectures": ["arm64"]}], "capabilities": {"desktop-ui": "required"}},
+  "acceptanceRequired": ["core.startup", "core.cloudcli-connect", "core.harness-diagnose"],
+  "previousCandidateId": null
+}
