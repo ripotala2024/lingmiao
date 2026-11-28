@@ -127,7 +127,7 @@ pub struct HostEvents {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "UPPERCASE")]
+#[serde(rename_all = "lowercase")]
 pub enum UpdateOwner {
     App,
     Host,
@@ -175,6 +175,7 @@ pub struct HostAdapterObservation {
     #[serde(rename = "observedAt")]
     pub observed_at: String,
     pub version: HostVersion,
+    #[serde(rename = "loadedState")]
     pub loaded_state: LoadedState,
     pub capabilities: HostCapabilities,
     pub events: HostEvents,
