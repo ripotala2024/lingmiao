@@ -100,7 +100,7 @@ fn sync_model_fields() -> Result<(), String> {
 
 /// 设置面板切换模型 / 1M 开关后即时落盘，无需再点「一键应用灵妙配置」。
 ///
-/// 与 `apply_lingmiao_claude_config` 的区别：只改模型三档字段，不触碰鉴权 env、
+/// 与旧的全量配置写入路径的区别：只改模型三档字段，不触碰鉴权 env、
 /// permissions、statusLine，也不需要灵妙凭证——关掉 1M 开关即刻清掉 `[1m]` 后缀。
 #[tauri::command]
 pub async fn sync_claude_model_settings() -> Result<(), String> {
