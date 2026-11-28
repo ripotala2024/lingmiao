@@ -690,8 +690,6 @@ function App() {
     invoke("init_project_config", { projectPath: path }).catch((e: unknown) => {
       showToast(t("toast.initProjectConfigFailed", { error: String(e) }), "warning");
     });
-    // 打开项目时维护项目级 .gitignore（best-effort，静默）
-    invoke("sync_project_gitignore", { projectPath: path }).catch(() => {});
   }
 
   function handleImportGit() {
@@ -723,8 +721,6 @@ function App() {
     invoke("init_project_config", { projectPath: project.path }).catch((e: unknown) => {
       showToast(t("toast.initProjectConfigFailed", { error: String(e) }), "warning");
     });
-    // 切换项目时维护项目级 .gitignore（best-effort，静默）
-    invoke("sync_project_gitignore", { projectPath: project.path }).catch(() => {});
   }
 
   function handleBack() {
