@@ -8,7 +8,7 @@
  *
  * 恢复清单（只有两处，已实测两态测试全绿，无需改动任何测试）：
  * 1. 本文件 `HAPPY_ENABLED` 改为 `true`
- * 2. `src-tauri/src/lingmiao_init.rs::NPM_PACKAGES` 放回被注释的 `"happy"`
+ * 2. 在 Harness/运行时重新提供 Happy 安装能力后，恢复对应安装编排。
  *
  * 后端 happy 命令、`pty.rs` / `session.rs` 的 happy 分支、happy 专属组件与
  * 测试均保留不动——开关关闭时前端无调用方，这些路径自然不可达；存量 happy
