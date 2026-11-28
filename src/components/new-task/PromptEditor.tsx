@@ -1,6 +1,5 @@
 import { useRef, useCallback, useEffect } from "react";
 import type { Project } from "../../types";
-import type { ClaudeSkillInfo } from "../../types";
 import { CODE_EXTS } from "../../utils";
 import type { FileEntry, CrossProjectRef, MentionItem } from "./MentionPopover";
 import { useI18n } from "../../i18n";
@@ -46,29 +45,6 @@ function getMentionInfo(): {
 }
 
 // 检测光标前的 `/技能` 触发，仅在行首（`/` 之前同行只有空白）生效
-function getSlashInfo(): {
-  node: Text;
-  slashOffset: number;
-  endOffset: number;
-  query: string;
-} | null {
-  const sel = window.getSelection();
-  if (!sel || sel.rangeCount === 0) return null;
-  const range = sel.getRangeAt(0);
-  if (!range.collapsed) return null;
-  if (range.startContainer.nodeType !== Node.TEXT_NODE) return null;
-  const textNode = range.startContainer as Text;
-  const textBefore = textNode.textContent!.substring(0, range.startOffset);
-  const slashIdx = textBefore.lastIndexOf("/");
-  if (slashIdx === -1) return null;
-  // 行首约束：`/` 之前（最后一个换行之后）的同行内容必须为空白
-  const lineStart = textBefore.lastIndexOf("\n") + 1;
-  if (textBefore.substring(lineStart, slashIdx).trim() !== "") return null;
-  const query = textBefore.substring(slashIdx + 1);
-  if (query.includes(" ") || query.includes("\n") || query.includes("/")) return null;
-  return { node: textNode, slashOffset: slashIdx, endOffset: range.startOffset, query };
-}
-
 function createChipElement(
   file: FileEntry,
   crossProject?: CrossProjectRef,
@@ -444,15 +420,11 @@ export function PromptEditor({
   isEmpty,
   mentionItems,
   mentionIndex,
-  skillItems,
-  skillIndex,
   onSetIsEmpty,
   onUpdateMention,
   onSelectFile,
   onSelectProject,
-  onSelectSkill,
   onSetMentionIndex,
-  onSetSkillIndex,
   sendShortcut,
   onSubmit,
   onContentChange,
@@ -465,15 +437,11 @@ export function PromptEditor({
   isEmpty: boolean;
   mentionItems: MentionItem[];
   mentionIndex: number;
-  skillItems: ClaudeSkillInfo[];
-  skillIndex: number;
   onSetIsEmpty: (empty: boolean) => void;
   onUpdateMention: () => void;
   onSelectFile: (file: FileEntry, crossProject?: CrossProjectRef) => void;
   onSelectProject: (project: Project) => void;
-  onSelectSkill: (slashName: string) => void;
   onSetMentionIndex: (index: number) => void;
-  onSetSkillIndex: (index: number) => void;
   sendShortcut: SendShortcut;
   onSubmit: (immediate: boolean) => void;
   onContentChange?: (content: PromptEditorContent) => void;
@@ -673,37 +641,6 @@ export function PromptEditor({
     [captureContent, editorRef, onSelectProject],
   );
 
-  const selectSkill = useCallback(
-    (slashName: string) => {
-      const editor = editorRef.current;
-      if (!editor) return;
-      const info = getSlashInfo();
-      if (!info) return;
-
-      const { node, slashOffset, endOffset } = info;
-      const range = document.createRange();
-      range.setStart(node, slashOffset);
-      range.setEnd(node, endOffset);
-      range.deleteContents();
-
-      const inserted = document.createTextNode(`${slashName} `);
-      range.insertNode(inserted);
-
-      const newRange = document.createRange();
-      newRange.setStart(inserted, inserted.length);
-      newRange.collapse(true);
-      const sel = window.getSelection()!;
-      sel.removeAllRanges();
-      sel.addRange(newRange);
-
-      onSelectSkill(slashName);
-      onSetIsEmpty(false);
-      captureContent();
-      editor.focus();
-    },
-    [captureContent, editorRef, onSelectSkill, onSetIsEmpty],
-  );
-
   function updateMentionState() {
     const info = getMentionInfo();
     if (info) {
@@ -763,28 +700,6 @@ export function PromptEditor({
           if (item.kind === "file") selectFile(item.file, item.crossProject);
           else selectProject(item.project);
         }
-        return;
-      }
-      if (e.key === "Escape") {
-        onUpdateMention();
-        return;
-      }
-    }
-    if (skillItems.length > 0) {
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        onSetSkillIndex(Math.min(skillIndex + 1, skillItems.length - 1));
-        return;
-      }
-      if (e.key === "ArrowUp") {
-        e.preventDefault();
-        onSetSkillIndex(Math.max(skillIndex - 1, 0));
-        return;
-      }
-      if (e.key === "Enter" || e.key === "Tab") {
-        e.preventDefault();
-        const item = skillItems[skillIndex];
-        if (item) selectSkill(item.slashName);
         return;
       }
       if (e.key === "Escape") {
