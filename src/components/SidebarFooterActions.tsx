@@ -11,11 +11,8 @@ import type {
 import { AppSettingsDialog } from "./AppSettingsDialog";
 import {
   OPEN_APP_SETTINGS_EVENT,
-  OPEN_HAPPY_LOGIN_EVENT,
   type OpenAppSettingsDetail,
 } from "./app-settings/types";
-import { ENABLE_LINGMIAO_USAGE } from "../platform";
-import { UsagePopover } from "./UsagePopover";
 import { useI18n } from "../i18n";
 import s from "../styles";
 
@@ -80,12 +77,6 @@ export function SidebarFooterActions({
     return () => window.removeEventListener(OPEN_APP_SETTINGS_EVENT, open);
   }, [projectId]);
 
-  // 触发 Happy 登录时关闭设置弹窗，让出底部内嵌 shell。
-  useEffect(() => {
-    const close = () => setShowAppSettings(false);
-    window.addEventListener(OPEN_HAPPY_LOGIN_EVENT, close);
-    return () => window.removeEventListener(OPEN_HAPPY_LOGIN_EVENT, close);
-  }, []);
 
   return (
     <>
@@ -108,7 +99,6 @@ export function SidebarFooterActions({
             <Moon size={14} strokeWidth={1.8} color="var(--text-hint)" />
           )}
         </button>
-        {ENABLE_LINGMIAO_USAGE ? <UsagePopover projectId={projectId} /> : null}
       </div>
 
       {showAppSettings && (
