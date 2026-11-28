@@ -1883,7 +1883,7 @@ function App() {
       {!activeProject && (
         <div style={s.appWelcomeLayer}>
           <WelcomePage
-            projects={visibleProjectsForWelcome}
+            projects={sortedProjects}
             allProjects={sortedProjects}
             tasks={tasks}
             onOpen={handleOpen}
@@ -1893,8 +1893,6 @@ function App() {
             onToggleProjectHidden={handleToggleProjectHidden}
             onRenameProject={handleRenameProject}
             onUpdateProjectAvatar={handleUpdateProjectAvatar}
-            skillHubConfig={skillHubConfig}
-            onEnterSkillHub={handleEnterSkillHub}
             themeVariant={themeVariant}
             themeMode={themeMode}
             systemPrefersDark={systemPrefersDark}
