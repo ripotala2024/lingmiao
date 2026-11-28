@@ -74,7 +74,6 @@ export function AgentConfigPanel({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [applying, setApplying] = useState(false);
   const [longContext1m, setLongContext1m] = useState(false);
   // 三档模型配置 state
   const [opusModel, setOpusModel] = useState("opus");
@@ -222,38 +221,6 @@ export function AgentConfigPanel({
   function handleCancel() {
     setFileState({ status: "loaded", content: original });
     setEditing(false);
-  }
-
-  async function applyLingmiao() {
-    setApplying(true);
-    try {
-      const creds = await invoke<{ api_key: string; serial: string }>("load_lingmiao_credentials");
-      if (!creds.api_key) {
-        showToast("请先在「灵妙账号」页填写 API Key", "warning");
-        return;
-      }
-      if (agentKey === "claude") {
-        if (!creds.serial) {
-          showToast("请先填写序列号", "warning");
-          return;
-        }
-        const apiConfigs = await invoke("fetch_api_configs", { serial: creds.serial });
-        await invoke("apply_lingmiao_claude_config", { apiConfigs, apiKey: creds.api_key });
-      } else {
-        await invoke("apply_lingmiao_codex_config", { apiKey: creds.api_key });
-      }
-      showToast("已应用灵妙配置", "success");
-      // 重新加载编辑器内容
-      const content = await invoke<string | null>("read_agent_config_file", { agent: agentKey });
-      if (content != null) {
-        setFileState({ status: "loaded", content });
-        setOriginal(content);
-      }
-    } catch (e) {
-      showToast(`应用失败: ${e}`, "error");
-    } finally {
-      setApplying(false);
-    }
   }
 
   const isDirty = fileState.status === "loaded" && fileState.content !== original;
@@ -421,28 +388,6 @@ export function AgentConfigPanel({
             <button style={s.agentConfigEditButton} onClick={() => setEditing(true)}>
               <Pencil size={12} />
               {t("common.edit")}
-            </button>
-          )}
-          {fileState.status === "loaded" && !editing && (
-            <button
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 5,
-                padding: "4px 10px",
-                background: "none",
-                border: "1px solid var(--border-medium)",
-                borderRadius: 6,
-                fontSize: 12,
-                color: "var(--text-secondary)",
-                cursor: applying ? "not-allowed" : "pointer",
-                opacity: applying ? 0.6 : 1,
-              }}
-              onClick={applyLingmiao}
-              disabled={applying}
-              title="从灵妙账号拉取并写入推荐配置"
-            >
-              {applying ? "应用中…" : "一键应用灵妙配置"}
             </button>
           )}
           {saved && (
