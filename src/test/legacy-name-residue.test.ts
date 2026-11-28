@@ -20,7 +20,6 @@ const ALLOWED = new Set([
   // Legacy 迁移路径：删了老用户的配置/数据读不到（spec §4.3）
   "src-tauri/src/config.rs", // 项目级 .nezha → .lingmiao 就地迁移
   "src-tauri/src/storage.rs", // ~/.nezha → ~/.lingmiao 全局迁移
-  "src-tauri/src/lingmiao_init.rs", // rc 里的旧 `# added by nezha` 标记识别
   ".gitignore", // 老用户仓库里可能还有 .nezha
 
   // 旧 localStorage key 常量：读取点回落用（spec §4.4）
