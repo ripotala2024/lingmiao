@@ -33,6 +33,7 @@ mod usage;
 mod lingmiao_init;
 mod global_rules;
 mod shell;
+mod host_adapter;
 
 use session::{ClaudeSessionInfo, CodexSessionInfo};
 
