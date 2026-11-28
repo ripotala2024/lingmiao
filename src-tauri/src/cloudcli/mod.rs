@@ -38,7 +38,6 @@ pub use auth::CloudCliAuthStatus;
 /// latest——那个 json 的 `latest` 字段是更新检测的权威来源，而 npm registry
 /// 上同名包是上游官版，版本号跟我们的私有版不可比。
 pub(crate) use install::CLOUDCLI_VERSIONS_JSON;
-pub(crate) use service::kill_service_on_exit;
 
 use auth::{
     backup_path_for, classify_login_error, classify_register_error, parse_api_key,

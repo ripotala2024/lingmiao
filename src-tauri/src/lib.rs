@@ -10,6 +10,9 @@ mod agent_assist_http;
 mod analytics;
 mod app_settings;
 pub mod common_config;
+mod component_registry;
+mod host_adapter;
+mod acceptance_evidence;
 mod lingmiao;
 mod lingmiao_apply;
 mod lingmiao_usage;
@@ -372,6 +375,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             hide_main_window,
             update_tray_menu,
+            acceptance_evidence::read_acceptance_evidence,
             pty::run_task,
             pty::resume_task,
             pty::fork_task,
@@ -443,6 +447,7 @@ pub fn run() {
             happy::happy_stop_session,
             happy::happy_auth_status,
             happy::happy_auth_logout,
+            component_registry::probe_component_registry,
             cloudcli::cloudcli_config_status,
             cloudcli::cloudcli_save_config,
             cloudcli::cloudcli_handoff_eligibility,
@@ -561,10 +566,7 @@ pub fn run() {
             if let tauri::RunEvent::Reopen { .. } = _event {
                 show_main_window(_app_handle);
             }
-            // CloudCLI 服务跟随灵妙生命周期（Spec A §3.8）：不 detach、不开机自启。
-            // `kill_on_drop` 在进程被 exit 直接收走时不一定跑到，所以这里显式补一刀。
-            if let tauri::RunEvent::Exit = _event {
-                cloudcli::kill_service_on_exit();
-            }
+            // D05: CloudCLI service is independent from APP process exit. Explicit stop
+            // and restart commands own termination and enforce the owned_by_us boundary.
         });
 }
