@@ -577,38 +577,6 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    // 用 backend 列表作为内容权威,但顺序以 prev 为准:用户拖拽产生的顺序保存在
-    // 前端 state 里,不能被一次后台 reload 还原。共有项的字段由 authoritative 覆盖;
-    // prev 独有的(尚未持久化)条目保留;authoritative 独有的(skill hub 等新增)
-    // 追加到末尾。
-    const mergeProjects = (authoritative: Project[]) => {
-      setProjects((prev) => {
-        const authMap = new Map<string, Project>();
-        authoritative.forEach((p) => authMap.set(p.id, p));
-        const seenIds = new Set<string>();
-        const next: Project[] = [];
-        for (const p of prev) {
-          const auth = authMap.get(p.id);
-          if (auth !== undefined) {
-            next.push(auth);
-            seenIds.add(p.id);
-          } else {
-            next.push(p);
-          }
-        }
-        for (const p of authoritative) {
-          if (!seenIds.has(p.id)) next.push(p);
-        }
-        return next;
-      });
-    };
-
-    invoke<Project[]>("load_projects")
-      .then(mergeProjects)
-      .catch(console.error);
-  }, []);
-
   // Tauri event listeners (agent-output is handled inside useTerminalManager)
   useEffect(() => {
     const p1 = listen<{ task_id: string; status: TaskStatus; failure_reason?: string }>(
