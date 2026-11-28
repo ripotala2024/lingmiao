@@ -490,8 +490,6 @@ pub fn run() {
             usage::read_usage_snapshot,
             hooks::get_hook_status,
             hooks::get_hook_readiness,
-            hooks::install_hooks,
-            hooks::uninstall_hooks,
             lingmiao_apply::sync_claude_model_settings,
             shell::open_url,
             agent_assist::suggest_scripts,
