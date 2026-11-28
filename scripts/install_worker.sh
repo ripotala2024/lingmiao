@@ -833,7 +833,6 @@ APICONF_EOF
   "model": "opus",
   "enabledPlugins": {
     "aib@lingmiaoai": true,
-    "claude-mem@thedotmack": true,
     "document-skills@anthropic-agent-skills": true,
     "example-skills@anthropic-agent-skills": false,
     "pyright-lsp@claude-plugins-official": true,
@@ -1007,7 +1006,6 @@ install_lingmiao_ecosystem() {
       "https://github.com/anthropics/claude-plugins-official.git"
       "https://github.com/Piebald-AI/claude-code-lsps.git"
       "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill.git"
-      "https://github.com/thedotmack/claude-mem.git"
     )
     local mkt_ok=0 mkt_fail=0
     for url in "${marketplaces[@]}"; do
@@ -1032,7 +1030,6 @@ install_lingmiao_ecosystem() {
       "jdtls@claude-code-lsps"
       "vscode-langservers@claude-code-lsps"
       "ui-ux-pro-max@ui-ux-pro-max-skill"
-      "claude-mem@thedotmack"
     )
     local plg_ok=0 plg_fail=0
     for plugin in "${plugins[@]}"; do
@@ -1054,24 +1051,7 @@ install_lingmiao_ecosystem() {
   su - "$WORKER_USER" -c "npm install -g agent-browser@latest" || true
   su - "$WORKER_USER" -c "agent-browser install" || true
 
-  # 安装 Bun 运行时 + 启动 claude-mem Worker
-  log INFO "安装 Bun 运行时..."
-  # 国内加速：从 npmmirror 安装 bun
-  su - "$WORKER_USER" -c "npm install -g bun --registry https://registry.npmmirror.com/" || true
-
-  local mem_dir="${worker_home}/.claude/plugins/cache/thedotmack/claude-mem"
-  if [ -d "$mem_dir" ]; then
-    local latest_ver
-    latest_ver=$(ls -1 "$mem_dir" 2>/dev/null | tail -1)
-    if [ -n "$latest_ver" ]; then
-      local cli_script="${mem_dir}/${latest_ver}/scripts/worker-cli.js"
-      if [ -f "$cli_script" ]; then
-        log INFO "启动 claude-mem Worker..."
-        su - "$WORKER_USER" -c "bun '$cli_script' start" || \
-        su - "$WORKER_USER" -c "node '$cli_script' start" || true
-      fi
-    fi
-  fi
+  # Bun、浏览器和运行时治理由 Harness Doctor 负责。APP 安装器不再启动 claude-mem worker。
 
   log OK "灵妙插件生态配置完成 (用户: ${WORKER_USER})"
 }
