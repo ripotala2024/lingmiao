@@ -979,14 +979,6 @@ export function NewTaskView({
         {agent !== "codex" && (
           <>
             <AutoRouteToggle checked={autoRoute} onToggle={setAutoRoute} />
-            <SkillSelector
-              skills={skills}
-              onPick={(slashName) => {
-                // 手选技能是显式选择，优先于自动路由：关掉开关，badge 随之移除
-                setAutoRoute(false);
-                editorHandle.insertSkill(slashName);
-              }}
-            />
           </>
         )}
         <OptimizePromptButton
