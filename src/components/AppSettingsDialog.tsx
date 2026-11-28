@@ -6,10 +6,6 @@ import {
   Info,
   Settings as SettingsIcon,
   Type,
-  Zap,
-  Blocks,
-  Boxes,
-  Store,
   KeyRound,
   ExternalLink,
   Cloud,
@@ -27,22 +23,16 @@ import { useI18n } from "../i18n";
 import s from "../styles";
 import claudeLogo from "../assets/claude.svg";
 import chatgptLogo from "../assets/chatgpt.svg";
-import happyLogo from "../assets/happy.svg";
 import { AboutPanel } from "./app-settings/AboutPanel";
 import { AgentConfigPanel } from "./app-settings/AgentConfigPanel";
 import { GeneralPanel } from "./app-settings/GeneralPanel";
 import { ShortcutsPanel } from "./app-settings/ShortcutsPanel";
 import { ThemePanel } from "./app-settings/ThemePanel";
 import { FontPanel } from "./app-settings/FontPanel";
-import { HooksPanel } from "./app-settings/HooksPanel";
-import { HappyPanel } from "./app-settings/HappyPanel";
-import { SkillsPanel } from "./app-settings/SkillsPanel";
-import { LingmiaoInitPanel } from "./app-settings/LingmiaoInitPanel";
-import { LingmiaoMarketplacePanel } from "./app-settings/LingmiaoMarketplacePanel";
 import { LingmiaoSettingsPanel } from "./app-settings/LingmiaoSettingsPanel";
 import { getAgentSettingsFilePath } from "./app-settings/shared";
 import { CloudCliPanel } from "./app-settings/cloudcli/CloudCliPanel";
-import { CLOUDCLI_ENABLED, HAPPY_ENABLED } from "../featureFlags";
+import { CLOUDCLI_ENABLED } from "../featureFlags";
 import type { AgentKey, AppSettingsNavItem, NavKey, NavSection } from "./app-settings/types";
 
 const NAV_ITEMS: AppSettingsNavItem[] = [
@@ -50,7 +40,6 @@ const NAV_ITEMS: AppSettingsNavItem[] = [
   { key: "theme", labelKey: "appSettings.theme", section: "application", icon: Monitor },
   { key: "fonts", labelKey: "appSettings.fonts", section: "application", icon: Type },
   { key: "shortcuts", labelKey: "appSettings.shortcuts", section: "application", icon: Keyboard },
-  { key: "hooks", labelKey: "appSettings.hooks", section: "application", icon: Zap },
   {
     key: "claude",
     labelKey: "Claude Code",
@@ -67,27 +56,14 @@ const NAV_ITEMS: AppSettingsNavItem[] = [
     filePath: getAgentSettingsFilePath("codex"),
     lang: "toml",
   },
-  { key: "happy", labelKey: "appSettings.happy", section: "agents", logo: happyLogo },
   { key: "cloudcli", labelKey: "appSettings.cloudcli", section: "agents", icon: Cloud },
   { key: "lingmiao-settings", labelKey: "appSettings.lingmiao.settings", section: "lingmiao", icon: KeyRound },
-  { key: "skills", labelKey: "appSettings.lingmiao.skills", section: "lingmiao", icon: Blocks },
-  { key: "lingmiao-init", labelKey: "appSettings.lingmiao.init", section: "lingmiao", icon: Boxes },
-  { key: "lingmiao-market", labelKey: "appSettings.lingmiao.market", section: "lingmiao", icon: Store },
   { key: "about", labelKey: "appSettings.about", section: "about", icon: Info },
 ];
 
-/**
- * 侧边导航实际渲染的条目。happy 下线期间隐去 Happy 面板入口；
- * 两个开关作为形参是为了让各自两态都能被测试覆盖，无需 mock 模块。
- */
-export function visibleNavItems(
-  happyEnabled = HAPPY_ENABLED,
-  cloudcliEnabled = CLOUDCLI_ENABLED,
-): AppSettingsNavItem[] {
-  const hidden = new Set<NavKey>();
-  if (!happyEnabled) hidden.add("happy");
-  if (!cloudcliEnabled) hidden.add("cloudcli");
-  return hidden.size === 0 ? NAV_ITEMS : NAV_ITEMS.filter((item) => !hidden.has(item.key));
+/** Visible settings navigation. Legacy maintenance surfaces are owned by Harness Doctor. */
+export function visibleNavItems(cloudcliEnabled = CLOUDCLI_ENABLED): AppSettingsNavItem[] {
+  return cloudcliEnabled ? NAV_ITEMS : NAV_ITEMS.filter((item) => item.key !== "cloudcli");
 }
 
 const SECTION_ORDER: NavSection[] = ["application", "agents", "lingmiao", "community", "about"];
@@ -264,18 +240,13 @@ export function AppSettingsDialog({
             />
           ) : activeNav === "shortcuts" ? (
             <ShortcutsPanel key="shortcuts" />
-          ) : activeNav === "hooks" ? (
-            <HooksPanel key="hooks" />
-          ) : activeNav === "happy" ? (
-            <HappyPanel key="happy" />
+
+
           ) : activeNav === "cloudcli" ? (
             <CloudCliPanel key="cloudcli" />
-          ) : activeNav === "skills" ? (
-            <SkillsPanel key="skills" />
-          ) : activeNav === "lingmiao-init" ? (
-            <LingmiaoInitPanel key="lingmiao-init" />
-          ) : activeNav === "lingmiao-market" ? (
-            <LingmiaoMarketplacePanel key="lingmiao-market" />
+
+
+
           ) : activeNav === "lingmiao-settings" ? (
             <LingmiaoSettingsPanel key="lingmiao-settings" />
           ) : activeNav === "about" ? (
