@@ -18,7 +18,6 @@ mod lingmiao_apply;
 mod lingmiao_usage;
 mod cloudcli;
 mod config;
-mod dev_tools;
 mod event_watcher;
 mod fs;
 mod fs_watcher;
@@ -34,7 +33,6 @@ mod storage;
 mod subprocess;
 mod usage;
 mod lingmiao_init;
-mod global_rules;
 mod shell;
 
 use session::{ClaudeSessionInfo, CodexSessionInfo};
@@ -302,16 +300,6 @@ pub fn run() {
                 crate::hooks::cache_status(crate::hooks::ensure_installed());
                 let _ = crate::hooks::regenerate_claude_settings();
             });
-            // 启动后台同步全局规则文件(CLAUDE.md/GEMINI.md/AGENTS.md)与 ~/.claude/.gitignore
-            // (失败不阻塞启动,仅记录)
-            std::thread::spawn(|| {
-                if let Err(e) = crate::global_rules::sync_global_rules() {
-                    eprintln!("[global_rules] 同步全局规则失败: {e}");
-                }
-                if let Err(e) = crate::global_rules::sync_claude_gitignore() {
-                    eprintln!("[global_rules] 同步 ~/.claude/.gitignore 失败: {e}");
-                }
-            });
             // 启动 hook 事件文件 watcher
             crate::event_watcher::start(app.handle().clone());
             // 每日首次启动：后台刷新 common_configs（失败不阻塞启动）
@@ -548,10 +536,6 @@ pub fn run() {
             lingmiao_apply::apply_lingmiao_codex_config,
             lingmiao_apply::sync_claude_model_settings,
             lingmiao_apply::repair_aib_statusline,
-            dev_tools::ensure_claude_mem_running,
-            dev_tools::restart_claude_mem,
-            dev_tools::claude_mem_status,
-            global_rules::sync_project_gitignore,
             shell::open_url,
             agent_assist::suggest_scripts,
             config::get_script_command,
