@@ -10,6 +10,7 @@ mod agent_assist_http;
 mod analytics;
 mod app_settings;
 pub mod common_config;
+mod component_registry;
 mod lingmiao;
 mod lingmiao_apply;
 mod lingmiao_usage;
@@ -443,6 +444,7 @@ pub fn run() {
             happy::happy_stop_session,
             happy::happy_auth_status,
             happy::happy_auth_logout,
+            component_registry::probe_component_registry,
             cloudcli::cloudcli_config_status,
             cloudcli::cloudcli_save_config,
             cloudcli::cloudcli_handoff_eligibility,
