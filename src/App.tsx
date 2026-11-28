@@ -153,7 +153,7 @@ function isProjectsIdAscending(projects: Project[]): boolean {
 }
 
 // 拖拽重排:beforeId === null 表示拖到 visible 末尾;draggedId === beforeId 视为无操作。
-// visibleIds 是 rail 当前可见子集(过滤了 hiddenFromRail 与 hub),src/dst 在这个子序列
+// visibleIds 是 rail 当前可见子集(过滤了 hiddenFromRail),src/dst 在这个子序列
 // 里算 — 直接在完整 projects 上 splice 会因为 hidden 项夹在中间而无声改写它们的相对位置
 // (用户取消隐藏时会看到位置错乱)。重排后只回填到 visible 槽位,hidden 项原位保留。
 // 返回新数组(若顺序无变化则返回原数组,方便 setState 早退)。
@@ -1565,7 +1565,7 @@ function App() {
   }
 
   // 拖拽结束时一次性提交新顺序;beforeId === null 表示拖到 visible 末尾。
-  // visibleIds 来自 ProjectRail 内部过滤后的 railProjects(去 hiddenFromRail/hub),
+  // visibleIds 来自 ProjectRail 内部过滤后的 railProjects(去 hiddenFromRail),
   // src/dst 必须在这个子集里算,否则会无声打乱隐藏项的相对位置。
   // 拖拽期间 ProjectRail 内部只用 transform 让位,不会调到这里,避免高频重渲染和写盘。
   const handleCommitProjectOrder = useCallback(
@@ -1736,7 +1736,7 @@ function App() {
     return () => window.removeEventListener(OPEN_KANBAN_VIEW_EVENT, handle);
   }, []);
 
-  // 从看板跳转到某个项目（可选定位到具体 task）。关浮层 + 切活动项目（或进入 hub）
+  // 从看板跳转到某个项目（可选定位到具体 task）。关浮层 + 切活动项目
   // + 在该项目的本地视图状态里选中 task。三步必须一起做,任何一步漏掉都会让用户看到
   // 错位的页面状态。
   function enterProjectFromKanban(project: Project, taskId?: string) {
