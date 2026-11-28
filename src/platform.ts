@@ -26,8 +26,6 @@ export const APP_PLATFORM = detectAppPlatform();
 // 旧角标（依赖 Anthropic CLI / Codex）— 不在 Windows 上启用
 export const ENABLE_AGENT_USAGE_INSIGHTS = APP_PLATFORM !== "windows";
 
-// 灵妙用量（纯 HTTP）— 全平台启用
-export const ENABLE_LINGMIAO_USAGE = true;
 
 export function isAppleWebKit(currentNavigator: PlatformNavigator | undefined = globalThis.navigator): boolean {
   return currentNavigator?.userAgent.includes("AppleWebKit") ?? false;
