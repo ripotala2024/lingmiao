@@ -25,10 +25,6 @@ import { GitDiffViewer } from "./GitDiffViewer";
 import { ProjectRail } from "./ProjectRail";
 import { SettingsDialog } from "./SettingsDialog";
 import { RightToolbar } from "./RightToolbar";
-import { RunScriptsPanel } from "./RunScriptsPanel";
-import { HappySessionsPanel } from "./HappySessionsPanel";
-import { SkillStorePanel } from "./skill-hub/SkillStorePanel";
-import { dispatchOpenAppSettings } from "./app-settings/types";
 import { TodoTaskView } from "./TodoTaskView";
 import { ShellTerminalPanel, type ShellTerminalPanelHandle } from "./ShellTerminalPanel";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -37,7 +33,6 @@ import { useProjectPanels } from "../hooks/useProjectPanels";
 import { resolveProjectGitContext, useGitRoots } from "../hooks/useGitRoots";
 import { useI18n } from "../i18n";
 import { useShellCommandReceiver } from "./app-settings/shellCommandEvent";
-import { HAPPY_ENABLED } from "../featureFlags";
 import s from "../styles";
 
 export function ProjectPage({
@@ -709,33 +704,6 @@ export function ProjectPage({
               />
             </ErrorBoundary>
           )}
-          {HAPPY_ENABLED && rightPanel === "happy-sessions" && (
-            <ErrorBoundary label="Happy 远程会话">
-              <div style={{ width: rightPanelWidth, borderLeft: "1px solid var(--border-dim)" }}>
-                <HappySessionsPanel projectPath={project.path} />
-              </div>
-            </ErrorBoundary>
-          )}
-          {rightPanel === "run-scripts" && (
-            <ErrorBoundary label="运行脚本">
-              <RunScriptsPanel
-                projectPath={project.path}
-                width={rightPanelWidth}
-                onRunCommand={handleRunScriptCommand}
-                onOpenSettings={() => setShowSettings(true)}
-              />
-            </ErrorBoundary>
-          )}
-          {effectiveRightPanel === "skills" && (
-            <ErrorBoundary label="技能商店">
-              <SkillStorePanel
-                projectId={project.id}
-                active={visible}
-                width={rightPanelWidth}
-                onOpenAppSettings={handleOpenAppSettingsFromPanel}
-              />
-            </ErrorBoundary>
-          )}
         </div>
       )}
 
@@ -746,7 +714,6 @@ export function ProjectPage({
         onToggleTerminal={handleToggleShellTerminal}
         onOpenSearch={() => setShowFileSearch(true)}
         onOpenSettings={() => setShowSettings(true)}
-        showSkillStore={!hubMode}
         visible={visible}
       />
 
