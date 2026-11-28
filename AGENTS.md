@@ -82,7 +82,7 @@ ErrorBoundary  (全局兜底)
 
 > **复用小组件**（被多处引用）：`StatusIcon` / `IconButton` / `ProjectAvatar`。
 >
-> **已拆出的子目录**（`src/components/<dir>/`）：`app-settings/`（内含 `cloudcli/`）· `task-panel/` · `new-task/` · `file-explorer/` · `file-viewer/` · `git-diff/` · `git-view/` `project-rail/` · `cloudcli-entry/`——这些目录里是已经从主组件拆出来的子部件，新增功能优先继续往这些子目录加，不要回灌到根目录大文件里。
+> **已拆出的子目录**（`src/components/<dir>/`）：`app-settings/`（内含 `cloudcli/`）· `task-panel/` · `new-task/` · `file-explorer/` · `file-viewer/` · `git-diff/` · `git-view/` · `project-rail/` · `cloudcli-entry/`——这些目录里是已经从主组件拆出来的子部件，新增功能优先继续往这些子目录加，不要回灌到根目录大文件里。
 >
 > **CloudCLI 设置面板**（`app-settings/cloudcli/`）：`CloudCliPanel` 编排七卡片 + `NodeCard`（Node 环境四态）+ `InstallCard`（安装/更新）+ `ServiceCard`（服务状态与启停）+ `AccountCard`（账号四动作）+ `NameSyncCard`（把灵妙任务名一键写到对方会话）+ `OpenModeCard`（打开方式开关 + §5.8「这个页面是可写的」说明）+ `RemoteCard`（远程服务器列表 + 增删改 + 探测结果 + 「这些动作对远程不可用」说明）+ `RemoteForm`（单条目表单）+ `DegradeActions`（§3.5 三层降级共用）+ `CredentialForm`（手填与注册共用）+ `types.ts`（纯判定：`nodeCardState` / `canAutoInstallNode` / `installCardState` / `cloudcliUpdateAvailable` / `canStopService` / `accountActionAvailability` / `generateStrongPassword`）+ `remoteState.ts`（纯判定：`remoteFormErrorKey` / `remoteStatusLabelKey` / `canOpenRemote`）+ `nameSync.ts`（纯判定：`describeNameSyncReport` / `nameSyncFailed`——**挑哪些任务该同步的逻辑在 Rust 侧**，见 `names.rs` 与约束⑱）。入口受 `featureFlags.ts::CLOUDCLI_ENABLED` 门控（当前 `true`，门控点有两处：`AppSettingsDialog.tsx::visibleNavItems` 与 `RightToolbar.tsx`）。
 >
