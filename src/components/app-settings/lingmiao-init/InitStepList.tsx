@@ -11,7 +11,7 @@ export const INIT_STEPS: InitStep[] = [
   { key: "git", label: "Git 残留清理", command: "lingmiao_init_cleanup_git" },
   { key: "claude", label: "Claude Code（原生安装）", command: "lingmiao_init_claude" },
   { key: "npm", label: "npm 全局包", command: "lingmiao_init_npm_packages", emitsProgress: true },
-  { key: "bun", label: "Bun 运行时（记忆服务依赖）", command: "lingmiao_init_bun" },
+  { key: "bun", label: "Bun 运行时", command: "lingmiao_init_bun" },
   { key: "market", label: "插件市场 + 默认插件", command: "lingmiao_sync_marketplaces", emitsProgress: true },
   { key: "browser", label: "agent-browser", command: "lingmiao_init_agent_browser" },
   { key: "rtk", label: "RTK Token 压缩", command: "lingmiao_init_rtk" },

@@ -1,34 +1,27 @@
 import type { ReactNode } from "react";
 import { IconButton } from "./IconButton";
-import { Blocks, Folder, Search, GitBranch, History, Settings, Terminal, Brain, Smartphone, Play } from "lucide-react";
+import { Folder, Search, GitBranch, History, Settings, Terminal } from "lucide-react";
 import { useI18n } from "../i18n";
-import type { RightPanel, MainTool } from "../hooks/useProjectPanels";
-import { CLOUDCLI_ENABLED, HAPPY_ENABLED } from "../featureFlags";
+import type { RightPanel } from "../hooks/useProjectPanels";
+import { CLOUDCLI_ENABLED } from "../featureFlags";
 import { CloudCliLaunchButton } from "./cloudcli-entry/CloudCliLaunchButton";
 import s from "../styles";
 
 export function RightToolbar({
   activePanel,
-  activeTool,
   onToggle,
-  onToggleTool,
   terminalActive,
   onToggleTerminal,
   onOpenSearch,
   onOpenSettings,
-  showSkillStore = true,
   visible,
 }: {
   activePanel: RightPanel;
-  activeTool: MainTool;
   onToggle: (panel: Exclude<RightPanel, null>) => void;
-  onToggleTool: (tool: Exclude<MainTool, null>) => void;
   terminalActive: boolean;
   onToggleTerminal: () => void;
   onOpenSearch: () => void;
   onOpenSettings: () => void;
-  /** 技能库项目自身不需要「安装到本项目」入口，隐藏该按钮 */
-  showSkillStore?: boolean;
   /**
    * 宿主 `ProjectPage` 是否可见。多项目同时挂载时 `ProjectPage` 并不卸载（App.tsx
    * 用 CSS 切显隐），不透传这个值会让每个隐藏项目的 CloudCLI 入口各自探测一轮。
@@ -45,27 +38,6 @@ export function RightToolbar({
     { key: "git-changes", icon: <GitBranch size={17} />, title: t("toolbar.gitChanges") },
     { key: "git-history", icon: <History size={17} />, title: t("toolbar.gitHistory") },
   ];
-  // happy 下线期间隐去会话面板入口（HAPPY_ENABLED=true 即恢复）。
-  if (HAPPY_ENABLED) {
-    buttons.push({
-      key: "happy-sessions",
-      icon: <Smartphone size={17} />,
-      title: t("toolbar.happySessions"),
-    });
-  }
-  buttons.push({ key: "run-scripts", icon: <Play size={17} />, title: t("toolbar.runScripts") });
-  if (showSkillStore) {
-    buttons.push({ key: "skills", icon: <Blocks size={17} />, title: t("toolbar.skillStore") });
-  }
-
-  // 整页 Web UI 工具：在主编辑区全宽打开（右栏窄栏装不下）
-  const toolButtons: Array<{
-    key: Exclude<MainTool, null>;
-    icon: ReactNode;
-    title: string;
-  }> = [
-    { key: "memory", icon: <Brain size={17} />, title: t("toolbar.memory") },
-  ];
 
   const footerItems = [
     { icon: <Settings size={17} />, title: t("settings.title"), disabled: false, onClick: onOpenSettings },
@@ -80,16 +52,6 @@ export function RightToolbar({
           title={btn.title}
           active={activePanel === btn.key}
           onClick={() => onToggle(btn.key)}
-        />
-      ))}
-
-      {toolButtons.map((btn) => (
-        <IconButton
-          key={btn.key}
-          icon={btn.icon}
-          title={btn.title}
-          active={activeTool === btn.key}
-          onClick={() => onToggleTool(btn.key)}
         />
       ))}
 
