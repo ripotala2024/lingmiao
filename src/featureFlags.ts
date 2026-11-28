@@ -24,3 +24,9 @@ export const HAPPY_ENABLED: boolean = false;
  * 已合入的代码。门控点只有 `AppSettingsDialog.tsx::visibleNavItems`。
  */
 export const CLOUDCLI_ENABLED: boolean = true;
+
+/**
+ * Legacy APP maintenance surfaces are retired from the desktop navigation.
+ * Harness Doctor owns hooks, skills, plugin synchronization and environment initialization.
+ */
+export const LEGACY_APP_MAINTENANCE_ENABLED: boolean = false;
