@@ -1164,7 +1164,6 @@ update_marketplaces_and_plugins() {
     "https://github.com/anthropics/claude-plugins-official.git"
     "https://github.com/Piebald-AI/claude-code-lsps.git"
     "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill.git"
-    "https://github.com/thedotmack/claude-mem.git"
   )
 
   local plugins=(
@@ -1177,7 +1176,6 @@ update_marketplaces_and_plugins() {
     "jdtls@claude-code-lsps"
     "vscode-langservers@claude-code-lsps"
     "ui-ux-pro-max@ui-ux-pro-max-skill"
-    "claude-mem@thedotmack"
   )
 
   if [ "$mode" = "all" ]; then
