@@ -103,7 +103,7 @@ pub struct CloudCliInstallPlan {
 /// 按平台与已探测到的包管理器给出 node 安装命令，**按优先级排序**。
 ///
 /// 返回 `Vec` 而非 `Option` 是为了「优先项失败可继续试下一条」，照
-/// `lingmiao_init.rs::rg_pkg_install_command` 的既有形状。
+/// 与旧安装编排相同的纯函数命令形状。
 ///
 /// 优先级（Spec A §5.1 允许实现者调整，已在 PR 说明）：
 /// - mac：**nvm 优先**——装在用户目录下、不需要 sudo，且与本机现状一致；无则 Homebrew
