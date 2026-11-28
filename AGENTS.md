@@ -153,7 +153,6 @@ ErrorBoundary  (全局兜底)
 | `agent_assist.rs` | 智能体辅助调用：headless 命令生成任务名、commit message 等 |
 | `subprocess.rs` | 子进程通用封装（带超时 / kill_on_drop） |
 | `usage.rs` | 用量统计（token / 调用次数聚合） |
-| `skills.rs` | Skill 注册表读取（`~/.claude/skills/` 等） |
 | `platform/` | 平台相关辅助（macOS 全屏退出、Windows hook 兼容等） |
 
 核心结构体：`TaskManager` 由 Tauri 托管状态持有，内部使用 `parking_lot::Mutex` 管理 PTY 主端、写入器、子进程句柄、会话映射及已认领的会话路径。
@@ -172,7 +171,7 @@ ErrorBoundary  (全局兜底)
 >
 > 代码、`lib.rs` 注册的全部 happy 命令、`pty.rs` / `session.rs` 的 happy 分支、i18n 文案与测试**全部保留**；存量 happy 任务的 resume / 会话回放 / 浏览器打开照旧可用。
 >
-> **恢复清单（只有两处）**：① `HAPPY_ENABLED` 改 `true`；② 放回 `src-tauri/src/lingmiao_init.rs::NPM_PACKAGES` 里被注释的 `"happy"`。
+> **恢复清单（只有一处）**：① `HAPPY_ENABLED` 改 `true`。Happy 运行时包和初始化由 Harness 管理，不再通过 APP 的旧初始化模块恢复。
 >
 > 以下技术说明保持有效，供恢复时参考。
 
