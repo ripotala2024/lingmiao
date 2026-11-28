@@ -265,16 +265,8 @@ export function ProjectPage({
     [handleFileSelect, openRightPanel],
   );
 
-  // App 设置对话框由任务栏底部的 SidebarFooterActions 托管，任务栏折叠时它并未挂载，
-  // 直接派发事件会静默丢失；先展开任务栏，等它挂载后再派发，并限定只有本项目的宿主响应。
-  const handleOpenAppSettingsFromPanel = useCallback(() => {
-    setTaskPanelCollapsed(false);
-    requestAnimationFrame(() => dispatchOpenAppSettings(project.id));
-  }, [project.id]);
-
-  // 技能库项目自身没有「安装到本项目」的语义：若某项目在打开技能商店后才被设为 hub，
-  // 面板内容会被 hubMode 抑制，这里把它视为未打开，避免只剩一个空壳外框。
-  const effectiveRightPanel = rightPanel === "skills" && hubMode ? null : rightPanel;
+  // 右侧工具栏只承载文件和 Git 视图。技能商店等维护能力由 Harness Doctor 管理。
+  const effectiveRightPanel = rightPanel;
 
   // 只挂载当前选中的任务的 xterm 实例，其他任务通过 snapshot 序列化后卸载。
   // 这样同时只有 1 个 WebGL context 存活，避免长时间运行后 GPU 内存累积。
@@ -346,21 +338,6 @@ export function ProjectPage({
       return !currentlyVisible;
     });
   }, [project.path]);
-
-  // 从运行脚本面板执行命令：确保终端可见并把命令送入 shell（追加回车执行）。
-  const handleRunScriptCommand = useCallback(
-    (command: string) => {
-      const cmd = command.endsWith("\n") ? command : `${command}\n`;
-      if (showShellTerminal && shellRef.current) {
-        shellRef.current.sendCommandToPath(project.path, cmd);
-      } else {
-        pendingCmdRef.current = cmd;
-        setShellProjectPath(project.path);
-        setShowShellTerminal(true);
-      }
-    },
-    [showShellTerminal, project.path],
-  );
 
   useEffect(() => {
     if (showShellTerminal) return;
