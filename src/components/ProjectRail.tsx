@@ -34,7 +34,6 @@ export function ProjectRail({
   onImportGit,
   onToggleProjectHidden,
   onUpdateProjectAvatar,
-  singleProjectMode = false,
 }: {
   projects: Project[];
   allTasks: Task[];
@@ -50,7 +49,6 @@ export function ProjectRail({
   onImportGit: () => void;
   onToggleProjectHidden: (projectId: string) => void;
   onUpdateProjectAvatar: (projectId: string, avatar: ProjectAvatarStyle | undefined) => void;
-  singleProjectMode?: boolean;
 }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   // 右键菜单 / 外观编辑器:同一时刻只允许一个 rail 项打开,由这里统一持有。
@@ -350,7 +348,7 @@ export function ProjectRail({
             isDragging={isDragging}
             translateY={translateY}
             panel={openPanel?.projectId === project.id ? openPanel.panel : null}
-            menuEnabled={!singleProjectMode}
+            menuEnabled
             onPointerDown={handleRailItemPointerDown}
             onClick={handleRailItemClick}
             onPanelChange={handlePanelChange}
@@ -362,16 +360,14 @@ export function ProjectRail({
 
       <div className="rail-spacer" />
 
-      {!singleProjectMode && (
-        <ProjectRailActions
-          drawerOpen={drawerOpen}
-          onToggleDrawer={() => setDrawerOpen((v) => !v)}
-          onOpen={onOpen}
-          onImportGit={onImportGit}
-        />
-      )}
+      <ProjectRailActions
+        drawerOpen={drawerOpen}
+        onToggleDrawer={() => setDrawerOpen((v) => !v)}
+        onOpen={onOpen}
+        onImportGit={onImportGit}
+      />
 
-      {drawerOpen && !singleProjectMode && (
+      {drawerOpen && (
         <ProjectDrawer
           projects={projects}
           activityByProjectId={projectActivityById}
