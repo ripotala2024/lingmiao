@@ -1051,7 +1051,7 @@ install_lingmiao_ecosystem() {
   su - "$WORKER_USER" -c "npm install -g agent-browser@latest" || true
   su - "$WORKER_USER" -c "agent-browser install" || true
 
-  # Bun、浏览器和运行时治理由 Harness Doctor 负责。APP 安装器不再启动 claude-mem worker。
+  # Bun、浏览器和运行时治理由 Harness Doctor 负责。
 
   log OK "灵妙插件生态配置完成 (用户: ${WORKER_USER})"
 }
