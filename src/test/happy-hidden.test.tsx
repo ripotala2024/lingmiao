@@ -61,5 +61,4 @@ describe("happy 下线开关", () => {
     expect(screen.getByTitle("toolbar.gitChanges")).toBeTruthy();
     expect(screen.getByTitle("terminal.title")).toBeTruthy();
   });
-  });
 });
