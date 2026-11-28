@@ -159,7 +159,7 @@ pub async fn save_lingmiao_git_token(git_token: String) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
-/// 同步读取 git_token（无则空串），供 lingmiao_init 注入使用。
+/// 同步读取 git_token（无则空串），供兼容配置读取路径使用。
 pub fn load_git_token_blocking() -> String {
     credentials_path()
         .ok()
