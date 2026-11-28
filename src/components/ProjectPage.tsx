@@ -21,7 +21,6 @@ import { FileSearchDialog } from "./file-explorer/SearchPanel";
 import { FileViewer } from "./FileViewer";
 import { GitChanges } from "./GitChanges";
 import { GitHistory } from "./GitHistory";
-import { DevToolPanel } from "./DevToolPanel";
 import { GitDiffViewer } from "./GitDiffViewer";
 import { ProjectRail } from "./ProjectRail";
 import { SettingsDialog } from "./SettingsDialog";
@@ -196,7 +195,6 @@ export function ProjectPage({
   const { showToast } = useToast();
   const {
     rightPanel,
-    mainTool,
     openFiles,
     activeFilePath,
     openDiff,
@@ -205,7 +203,6 @@ export function ProjectPage({
     setOpenDiff,
     openRightPanel,
     handleTogglePanel,
-    handleToggleMainTool,
     handleFileSelect,
     handleFileTabSelect,
     handleFileTabClose,
@@ -227,8 +224,6 @@ export function ProjectPage({
   const [showFileSearch, setShowFileSearch] = useState(false);
   const [taskPanelCollapsed, setTaskPanelCollapsed] = useState(false);
   const [mountedTaskIds, setMountedTaskIds] = useState<Set<string>>(() => new Set());
-  // 主区工具一旦打开就保留挂载（保活）；切走只隐藏不卸载，避免 iframe / 服务重载
-  const [mountedTools, setMountedTools] = useState<Set<string>>(() => new Set());
   const shellRef = useRef<ShellTerminalPanelHandle>(null);
   const pendingCmdRef = useRef<string | null>(null);
   const prevHadDiffRef = useRef(false);
@@ -296,13 +291,6 @@ export function ProjectPage({
       });
     }
   }, [selectedTaskId, isNewTask]);
-
-  // 主区工具打开时登记为已挂载（保活），后续切走只隐藏
-  useEffect(() => {
-    if (mainTool && !mountedTools.has(mainTool)) {
-      setMountedTools((prev) => new Set(prev).add(mainTool));
-    }
-  }, [mainTool, mountedTools]);
 
   // diff viewer 打开/关闭时自动联动任务面板的折叠态，但只在 "无 diff → 有 diff" 或
   // "有 diff → 无 diff" 跨界的那一刻同步一次。用户中途手动展/收，以及切换不同 diff
@@ -666,28 +654,6 @@ export function ProjectPage({
               );
             })}
 
-          {/* Main-area tools (整页 Web UI，挪到主区全宽显示)。
-              首次打开后保活：用 display 切显隐，避免来回切换重载 iframe / 重启服务。 */}
-          {mountedTools.size > 0 && (
-            <div
-              style={{
-                position: "absolute",
-                inset: 0,
-                zIndex: 2,
-                display: mainTool ? "flex" : "none",
-              }}
-            >
-              {mountedTools.has("memory") && (
-                <ErrorBoundary label="记忆管理">
-                  <DevToolPanel
-                    command="ensure_claude_mem_running"
-                    title={t("toolbar.memory")}
-                    visible={mainTool === "memory"}
-                  />
-                </ErrorBoundary>
-              )}
-            </div>
-          )}
         </div>
         {showShellTerminal && (
           <ShellTerminalPanel
@@ -775,9 +741,7 @@ export function ProjectPage({
 
       <RightToolbar
         activePanel={effectiveRightPanel}
-        activeTool={mainTool}
         onToggle={handleTogglePanel}
-        onToggleTool={handleToggleMainTool}
         terminalActive={showShellTerminal}
         onToggleTerminal={handleToggleShellTerminal}
         onOpenSearch={() => setShowFileSearch(true)}
