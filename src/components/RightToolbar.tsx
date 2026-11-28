@@ -14,7 +14,6 @@ export function RightToolbar({
   onToggleTerminal,
   onOpenSearch,
   onOpenSettings,
-  showSkillStore = true,
   visible,
 }: {
   activePanel: RightPanel;
