@@ -11,6 +11,7 @@ mod analytics;
 mod app_settings;
 pub mod common_config;
 mod component_registry;
+mod host_adapter;
 mod acceptance_evidence;
 mod lingmiao;
 mod lingmiao_apply;
