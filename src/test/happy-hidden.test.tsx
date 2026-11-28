@@ -31,21 +31,23 @@ describe("happy 下线开关", () => {
     expect(visibleAgents(false, true)).toEqual(["claude", "codex"]);
   });
 
-  it("开关关闭时设置导航无 happy 项", () => {
-    expect(visibleNavItems(false).map((i) => i.key)).not.toContain("happy");
+  it("设置导航不再暴露旧维护入口", () => {
+    const keys = visibleNavItems().map((i) => i.key);
+    expect(keys).not.toContain("happy");
+    expect(keys).not.toContain("hooks");
+    expect(keys).not.toContain("skills");
+    expect(keys).not.toContain("lingmiao-init");
+    expect(keys).not.toContain("lingmiao-market");
+    expect(keys).toContain("cloudcli");
+    expect(keys).toContain("claude");
+    expect(keys).toContain("codex");
   });
 
-  it("开关开启时设置导航恢复 happy 项", () => {
-    expect(visibleNavItems(true).map((i) => i.key)).toContain("happy");
-  });
-
-  it("右栏工具栏的 Happy 会话按钮跟随开关，其他按钮不受影响", () => {
+  it("右栏只保留项目文件、Git、终端和 CloudCLI 入口", () => {
     render(
       <RightToolbar
         activePanel={null}
-        activeTool={null}
         onToggle={() => {}}
-        onToggleTool={() => {}}
         terminalActive={false}
         onToggleTerminal={() => {}}
         onOpenSearch={() => {}}
@@ -53,8 +55,11 @@ describe("happy 下线开关", () => {
         visible
       />,
     );
-    expect(screen.queryByTitle("toolbar.happySessions") !== null).toBe(HAPPY_ENABLED);
+    expect(screen.queryByTitle("toolbar.happySessions")).toBeNull();
+    expect(screen.queryByTitle("toolbar.runScripts")).toBeNull();
+    expect(screen.queryByTitle("toolbar.skillStore")).toBeNull();
     expect(screen.getByTitle("toolbar.gitChanges")).toBeTruthy();
-    expect(screen.getByTitle("toolbar.runScripts")).toBeTruthy();
+    expect(screen.getByTitle("terminal.title")).toBeTruthy();
+  });
   });
 });
