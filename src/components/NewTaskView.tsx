@@ -26,8 +26,6 @@ import { ImageAttachments } from "./new-task/ImageAttachments";
 import { TextAttachments, type PastedText } from "./new-task/TextAttachments";
 import { AgentPermSelector } from "./new-task/AgentPermSelector";
 import { LaunchModeSelector, type LaunchMode } from "./new-task/LaunchModeSelector";
-import { SkillSelector } from "./new-task/SkillSelector";
-import { SkillMentionPopover } from "./new-task/SkillMentionPopover";
 import { QuickSkillBar } from "./new-task/QuickSkillBar";
 import { AutoRouteToggle } from "./new-task/AutoRouteToggle";
 import { OptimizePromptButton } from "./new-task/OptimizePromptButton";
@@ -191,7 +189,7 @@ export function NewTaskView({
   const [autoRoute, setAutoRoute] = useState(initialDraft?.autoRoute ?? true);
   const [launchMode, setLaunchMode] = useState<LaunchMode>(initialDraft?.launchMode ?? "local");
   const [baseBranch, setBaseBranch] = useState<string>(initialDraft?.baseBranch ?? "");
-  const [skills, setSkills] = useState<ClaudeSkillInfo[]>([]);
+  const skills: ClaudeSkillInfo[] = [];
 
   const [allFiles, setAllFiles] = useState<FileEntry[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
@@ -342,12 +340,6 @@ export function NewTaskView({
     return () => window.removeEventListener(APP_SETTINGS_CHANGED_EVENT, loadTaskSettings);
   }, []);
 
-  useEffect(() => {
-    if (!project.path) return;
-    invoke<ClaudeSkillInfo[]>("list_claude_skills", { projectPath: project.path })
-      .then(setSkills)
-      .catch(() => setSkills([]));
-  }, [project.path]);
 
   // Load default agent and permission mode from project config when project changes
   useEffect(() => {
@@ -853,15 +845,6 @@ export function NewTaskView({
           />
         )}
 
-        {/* Skill dropdown (`/` 行首触发) */}
-        {slashSearch !== null && slashItems.length > 0 && (
-          <SkillMentionPopover
-            skills={slashItems}
-            index={slashIndex}
-            onSelect={() => setSlashSearch(null)}
-            onSetIndex={setSlashIndex}
-          />
-        )}
 
         {/* Inline editor */}
         <PromptEditor
