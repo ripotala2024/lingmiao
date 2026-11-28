@@ -6,13 +6,10 @@
  * 面板导航（`AppSettingsDialog.tsx`）、右栏 Happy 会话面板
  * （`RightToolbar.tsx` + `ProjectPage.tsx`）。
  *
- * 恢复清单（只有两处，已实测两态测试全绿，无需改动任何测试）：
- * 1. 本文件 `HAPPY_ENABLED` 改为 `true`
- * 2. 在 Harness/运行时重新提供 Happy 安装能力后，恢复对应安装编排。
- *
- * 后端 happy 命令、`pty.rs` / `session.rs` 的 happy 分支、happy 专属组件与
- * 测试均保留不动——开关关闭时前端无调用方，这些路径自然不可达；存量 happy
- * 任务的 resume / 浏览器打开照旧可用。
+ * 恢复清单：本文件 `HAPPY_ENABLED` 改为 `true`，并由 Harness/运行时重新提供 Happy
+ * 安装能力。后端 happy 命令、`pty.rs` / `session.rs` 的 happy 分支以及存量任务
+ * 兼容字段暂时保留，避免历史任务数据无法恢复；当前 APP 不提供 Happy 设置、登录、
+ * 会话网页或新建任务入口。
  */
 export const HAPPY_ENABLED: boolean = false;
 
