@@ -694,7 +694,6 @@ function App() {
 
   function handleBack() {
     setActiveProject(null);
-    setHubMode(false);
   }
 
   function invokeRunTask(task: Task, projectPath: string, images: string[], texts: string[] = []) {
