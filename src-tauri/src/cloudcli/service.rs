@@ -6,9 +6,12 @@
 //! **只停灵妙自己起的进程**（Spec A §3.8）：marker 里的 pid 不是本进程记录的子进程
 //! → 只读展示，不给停止按钮。用户自己在终端起的服务或官方桌面版起的服务，停它属于越界。
 
+use chrono::Utc;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::path::PathBuf;
+use uuid::Uuid;
 
 /// 本进程启动的服务子进程。`None` 表示本进程没起过（或已退出）。
 ///
@@ -25,12 +28,32 @@ const SERVICE_KILL_ON_APP_EXIT: bool = false;
 ///
 /// 全字段 `Option`：marker 是别人写的文件，字段缺失要能降级而不是解析失败
 /// （解析失败会把「服务在跑但 marker 格式变了」变成「服务没跑」）。
-#[derive(Deserialize, Debug, Default)]
+#[derive(Clone, Deserialize, Debug, Default)]
 pub(super) struct LocalServerMarker {
     pub(super) pid: Option<u32>,
     pub(super) host: Option<String>,
     pub(super) port: Option<u16>,
     pub(super) url: Option<String>,
+    pub(super) app_root: Option<String>,
+    pub(super) install_mode: Option<String>,
+    pub(super) updated_at: Option<String>,
+}
+
+const OWNER_TOKEN_ENV: &str = "LINGMIAO_CLOUDCLI_OWNER_TOKEN";
+const OWNERSHIP_SCHEMA_VERSION: u8 = 1;
+
+#[derive(Clone, Deserialize, Serialize, Debug, PartialEq, Eq)]
+struct ServiceOwnershipLease {
+    #[serde(rename = "schemaVersion")]
+    schema_version: u8,
+    pid: u32,
+    #[serde(rename = "markerSha256")]
+    marker_sha256: String,
+    executable: String,
+    #[serde(rename = "ownerToken")]
+    owner_token: String,
+    #[serde(rename = "startedAt")]
+    started_at: String,
 }
 
 /// 前端渲染卡片三所需的全部状态。
@@ -64,8 +87,111 @@ fn marker_path() -> Option<PathBuf> {
 }
 
 pub(super) fn read_marker() -> Option<LocalServerMarker> {
+    marker_snapshot().map(|(marker, _)| marker)
+}
+
+fn ownership_path() -> Option<PathBuf> {
+    cloudcli_home().map(|d| d.join("lingmiao-service-owner.json"))
+}
+
+fn marker_snapshot() -> Option<(LocalServerMarker, String)> {
     let raw = std::fs::read_to_string(marker_path()?).ok()?;
-    serde_json::from_str(&raw).ok()
+    let marker = serde_json::from_str(&raw).ok()?;
+    let mut digest = Sha256::new();
+    digest.update(raw.as_bytes());
+    Some((marker, format!("{:x}", digest.finalize())))
+}
+
+fn read_ownership_lease() -> Option<ServiceOwnershipLease> {
+    let raw = std::fs::read_to_string(ownership_path()?).ok()?;
+    let lease: ServiceOwnershipLease = serde_json::from_str(&raw).ok()?;
+    if lease.schema_version != OWNERSHIP_SCHEMA_VERSION
+        || lease.pid == 0
+        || lease.marker_sha256.len() != 64
+        || lease.owner_token.trim().is_empty()
+        || lease.executable.trim().is_empty()
+    {
+        return None;
+    }
+    Some(lease)
+}
+
+fn write_ownership_lease(lease: &ServiceOwnershipLease) -> Result<(), String> {
+    let Some(path) = ownership_path() else {
+        return Err("cloudcli.service.ownerPathUnavailable".into());
+    };
+    let Some(parent) = path.parent() else {
+        return Err("cloudcli.service.ownerPathUnavailable".into());
+    };
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let temporary = path.with_extension(format!("json.{}.tmp", lease.pid));
+    let payload = serde_json::to_vec_pretty(lease).map_err(|e| e.to_string())?;
+    std::fs::write(&temporary, payload).map_err(|e| e.to_string())?;
+    std::fs::rename(&temporary, &path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn clear_ownership_lease() {
+    if let Some(path) = ownership_path() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn lease_identity_matches(
+    marker: &LocalServerMarker,
+    marker_sha256: &str,
+    lease: &ServiceOwnershipLease,
+) -> bool {
+    marker.pid == Some(lease.pid)
+        && marker_sha256 == lease.marker_sha256
+        && marker.app_root.as_deref().map(str::trim).filter(|value| !value.is_empty()).is_some()
+}
+
+fn process_has_owner_token(pid: u32, token: &str) -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        let environment = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+        let expected = format!("{OWNER_TOKEN_ENV}={token}");
+        return Some(environment
+            .split(|byte| *byte == 0)
+            .any(|entry| entry == expected.as_bytes()));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let output = std::process::Command::new("ps")
+            .args(["eww", "-p", &pid.to_string(), "-o", "command="])
+            .output()
+            .ok()?;
+        let command = String::from_utf8_lossy(&output.stdout);
+        if command.trim().is_empty() {
+            return None;
+        }
+        return Some(command.contains(token));
+    }
+    #[cfg(windows)]
+    {
+        let _ = (pid, token);
+        // Windows does not expose another process's environment through a
+        // stable standard API. The marker fingerprint and PID lease below
+        // remain the ownership proof on this platform.
+        return None;
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (pid, token);
+        None
+    }
+}
+
+fn lease_proves_ownership(
+    marker: &LocalServerMarker,
+    marker_sha256: &str,
+    lease: &ServiceOwnershipLease,
+) -> bool {
+    if !lease_identity_matches(marker, marker_sha256, lease) || !pid_alive(lease.pid) {
+        return false;
+    }
+    process_has_owner_token(lease.pid, &lease.owner_token).unwrap_or(true)
 }
 
 /// pid 探活。
@@ -291,10 +417,21 @@ fn spawn_env(path: &str, claude_path: &str) -> Vec<(String, String)> {
 /// 面板据此显示「未运行 + 启动按钮」。
 #[tauri::command]
 pub async fn cloudcli_service_status() -> Result<CloudCliServiceStatus, String> {
-    let marker = tokio::task::spawn_blocking(read_marker)
+    let marker_snapshot = tokio::task::spawn_blocking(marker_snapshot)
         .await
         .map_err(|e| e.to_string())?;
-    let mut status = service_status_from_marker(marker, our_service_pid());
+    let (marker, marker_sha256) = marker_snapshot
+        .clone()
+        .map(|(marker, digest)| (Some(marker), Some(digest)))
+        .unwrap_or((None, None));
+    let mut status = service_status_from_marker(marker.clone(), our_service_pid());
+    if !status.owned_by_us {
+        if let (Some(marker), Some(marker_sha256), Some(lease)) =
+            (marker.as_ref(), marker_sha256.as_deref(), read_ownership_lease())
+        {
+            status.owned_by_us = lease_proves_ownership(marker, marker_sha256, &lease);
+        }
+    }
     if let (true, Some(url)) = (status.running, status.url.clone()) {
         status.version = fetch_health_version(&url).await;
     }
@@ -338,6 +475,7 @@ pub async fn cloudcli_start_service(port: Option<u16>) -> Result<(), String> {
     })
     .await
     .map_err(|e| e.to_string())?;
+    let owner_token = Uuid::new_v4().to_string();
 
     let mut cmd = tokio::process::Command::new(&program);
     if let Some(p) = port {
@@ -346,6 +484,7 @@ pub async fn cloudcli_start_service(port: Option<u16>) -> Result<(), String> {
     for (k, v) in spawn_env(crate::platform::login_shell_path(), &claude_path) {
         cmd.env(k, v);
     }
+    cmd.env(OWNER_TOKEN_ENV, &owner_token);
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -367,6 +506,24 @@ pub async fn cloudcli_start_service(port: Option<u16>) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
         if ready {
+            let (marker, marker_sha256) = tokio::task::spawn_blocking(marker_snapshot)
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "cloudcli.service.markerUnavailable".to_string())?;
+            let pid = child_pid_from_marker(&marker)
+                .ok_or_else(|| "cloudcli.service.markerPidUnavailable".to_string())?;
+            if Some(pid) != our_service_pid() {
+                return Err("cloudcli.service.markerOwnershipMismatch".into());
+            }
+            let lease = ServiceOwnershipLease {
+                schema_version: OWNERSHIP_SCHEMA_VERSION,
+                pid,
+                marker_sha256,
+                executable: program.clone(),
+                owner_token: owner_token.clone(),
+                started_at: Utc::now().to_rfc3339(),
+            };
+            write_ownership_lease(&lease)?;
             return Ok(());
         }
         if our_service_pid().is_none() {
@@ -377,6 +534,10 @@ pub async fn cloudcli_start_service(port: Option<u16>) -> Result<(), String> {
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+}
+
+fn child_pid_from_marker(marker: &LocalServerMarker) -> Option<u32> {
+    marker.pid.filter(|pid| *pid > 0)
 }
 
 /// 优雅终止服务子进程：先 SIGTERM，轮询等它自己退，超时才硬杀。
@@ -438,13 +599,72 @@ async fn terminate_service_child(
 }
 
 /// 停止服务。**必须先查归属**：不是本进程起的就拒绝，不杀进程（Review Focus 5）。
+async fn terminate_service_pid(pid: u32, grace_ms: u64) -> Result<(), String> {
+    use std::time::{Duration, Instant};
+
+    #[cfg(unix)]
+    // SAFETY: the pid was checked against a persisted ownership lease and live marker.
+    unsafe {
+        libc::kill(i32::try_from(pid).map_err(|_| "cloudcli.service.invalidPid")?, libc::SIGTERM);
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T"])
+            .status();
+    }
+
+    let deadline = Instant::now() + Duration::from_millis(grace_ms);
+    loop {
+        if !pid_alive(pid) {
+            return Ok(());
+        }
+        if Instant::now() > deadline {
+            #[cfg(unix)]
+            // SAFETY: ownership was checked before entering this helper.
+            unsafe {
+                libc::kill(i32::try_from(pid).map_err(|_| "cloudcli.service.invalidPid")?, libc::SIGKILL);
+            }
+            #[cfg(windows)]
+            {
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .status();
+            }
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 #[tauri::command]
 pub async fn cloudcli_stop_service() -> Result<(), String> {
-    if our_service_pid().is_none() {
+    if our_service_pid().is_some() {
+        let result = terminate_service_child(3_000).await.map(|_| ());
+        if result.is_ok() {
+            clear_ownership_lease();
+        }
+        return result;
+    }
+
+    let snapshot = tokio::task::spawn_blocking(marker_snapshot)
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some((marker, marker_sha256)) = snapshot else {
+        return Err("cloudcli.service.notOurs".into());
+    };
+    let Some(lease) = read_ownership_lease() else {
+        return Err("cloudcli.service.notOurs".into());
+    };
+    let Some(pid) = marker.pid else {
+        return Err("cloudcli.service.notOurs".into());
+    };
+    if !lease_proves_ownership(&marker, &marker_sha256, &lease) || pid != lease.pid {
         return Err("cloudcli.service.notOurs".into());
     }
-    // 3 秒宽限：上游 cleanup 要停 browser 会话与 plugins，比单纯退出慢。
-    terminate_service_child(3_000).await.map(|_| ())
+    terminate_service_pid(pid, 3_000).await?;
+    clear_ownership_lease();
+    Ok(())
 }
 
 /// 等服务进程真正退出（最多 `timeout_ms`）。重置流程靠它保证删库时没人持有 fd：
@@ -536,6 +756,9 @@ mod tests {
             host: Some("0.0.0.0".into()),
             port: Some(3001),
             url: Some("http://localhost:3001".into()),
+            app_root: Some("/tmp/cloudcli".into()),
+            install_mode: Some("npm".into()),
+            updated_at: None,
         };
         let st = service_status_from_marker(Some(marker), Some(ours + 1));
         assert!(st.running);
@@ -550,6 +773,9 @@ mod tests {
             host: Some("0.0.0.0".into()),
             port: Some(3001),
             url: Some("http://localhost:3001".into()),
+            app_root: Some("/tmp/cloudcli".into()),
+            install_mode: Some("npm".into()),
+            updated_at: None,
         };
         let st = service_status_from_marker(Some(marker), Some(ours));
         assert!(st.running);
@@ -567,6 +793,7 @@ mod tests {
             host: Some("127.0.0.1".into()),
             port: Some(3001),
             url: None,
+            ..Default::default()
         };
         let st = service_status_from_marker(Some(marker), None);
         assert!(st.running);
@@ -582,6 +809,7 @@ mod tests {
             host: Some("0.0.0.0".into()),
             port: Some(3001),
             url: Some("http://localhost:3001".into()),
+            ..Default::default()
         };
         let st = service_status_from_marker(Some(marker), None);
         assert!(!st.running, "marker 里没有活 pid 不能算运行中");
@@ -598,6 +826,7 @@ mod tests {
         assert_eq!(m.pid, Some(61058));
         assert_eq!(m.host.as_deref(), Some("0.0.0.0"));
         assert_eq!(m.port, Some(3001));
+        assert_eq!(m.app_root.as_deref(), Some("/x"));
     }
 
     #[tokio::test]
@@ -744,6 +973,31 @@ mod tests {
     }
 
     #[test]
+    fn ownership_lease_requires_matching_marker_identity() {
+        let pid = std::process::id();
+        let marker = LocalServerMarker {
+            pid: Some(pid),
+            app_root: Some("/tmp/cloudcli".into()),
+            ..Default::default()
+        };
+        let lease = ServiceOwnershipLease {
+            schema_version: OWNERSHIP_SCHEMA_VERSION,
+            pid,
+            marker_sha256: "a".repeat(64),
+            executable: "/usr/local/bin/cloudcli".into(),
+            owner_token: "token".into(),
+            started_at: Utc::now().to_rfc3339(),
+        };
+        assert!(lease_identity_matches(&marker, &"a".repeat(64), &lease));
+        assert!(!lease_identity_matches(&marker, &"b".repeat(64), &lease));
+        assert!(!lease_identity_matches(
+            &LocalServerMarker { pid: Some(pid + 1), ..marker.clone() },
+            &"a".repeat(64),
+            &lease,
+        ));
+    }
+
+    #[test]
     fn app_exit_does_not_kill_service_child() {
         // D05: APP 退出只释放句柄，显式 stop/restart 仍走 owned child 路径。
         assert!(!SERVICE_KILL_ON_APP_EXIT);
@@ -778,6 +1032,7 @@ mod tests {
                 host: Some("0.0.0.0".into()),
                 port: Some(3001),
                 url: Some("http://localhost:3001".into()),
+                ..Default::default()
             }),
             None,
         );
