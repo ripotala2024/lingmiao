@@ -18,12 +18,12 @@ The first stage removes the visible APP entry points for:
 - Lingmiao initialization
 - Lingmiao marketplace synchronization
 
-The underlying Tauri commands and compatibility components remain temporarily available so existing projects and stored task/session data are not invalidated while the CloudCLI and Harness replacement contracts are finalized.
+The old Tauri maintenance commands, local memory service manager, automatic global-rule writer, and local plugin/skill initialization module are removed. Existing projects and stored task/session data are preserved because this cleanup does not delete project records, task history, session logs, or user configuration files.
 
 ## Follow-up stages
 
-1. Remove the unreachable backend commands and claude-mem worker repair paths after the Harness Doctor ownership contract is verified.
-2. Remove obsolete maintenance components and translations after downstream references are gone.
+1. Remove obsolete maintenance components, tests, and translations after downstream references are gone.
+2. Move remaining AI runtime recovery and hook installation flows to Harness Doctor.
 3. Replace the remaining APP task execution wiring only after CloudCLI session mapping and core-scenario acceptance are available.
 
 No existing project data, task history, or session records are deleted by this stage.
