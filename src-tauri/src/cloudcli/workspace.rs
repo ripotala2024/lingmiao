@@ -93,7 +93,7 @@ async fn read_projects(
         .map_err(|_| "cloudcli.workspace.unreachable".to_string())?;
 
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        return Err("cloudcli.login.unreachable".to_string());
+        return Err("cloudcli.workspace.unauthorized".to_string());
     }
     if !response.status().is_success() {
         return Err("cloudcli.workspace.failed".to_string());
