@@ -22,6 +22,7 @@ interface ProjectConfig {
     commit_prompt: string;
     commit_message_timeout_secs?: number;
   };
+  scripts: ScriptConfig[];
 }
 
 const PERMISSION_MODES: PermissionMode[] = ["ask", "auto_edit", "full_access"];
