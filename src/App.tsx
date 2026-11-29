@@ -14,7 +14,6 @@ import type {
   TerminalFontSize,
   TerminalScrollback,
   TaskDisplayWindow,
-  SkillHubConfig,
 } from "./types";
 import {
   isActiveTaskStatus,
@@ -43,7 +42,6 @@ import {
 import { WelcomePage } from "./components/WelcomePage";
 import { ProjectPage } from "./components/ProjectPage";
 import { GitImportDialog } from "./components/GitImportDialog";
-import { SKILL_HUB_CHANGED_EVENT } from "./components/app-settings/types";
 import { KanbanView, OPEN_KANBAN_VIEW_EVENT } from "./components/KanbanView";
 import { useToast } from "./components/Toast";
 import { isHideWindowShortcut, isToggleKanbanShortcut } from "./shortcuts";
@@ -305,8 +303,6 @@ function App() {
   const [cloudCliBaseUrl, setCloudCliBaseUrl] = useState<string | undefined>(undefined);
   /** taskId → 「接管回来」此刻受阻的 i18n key（对账时顺带填）。缺项 = 不受阻。 */
   const [handBackBlocked, setHandBackBlocked] = useState<Record<string, string>>({});
-  const [skillHubConfig, setSkillHubConfig] = useState<SkillHubConfig | null>(null);
-  const [hubMode, setHubMode] = useState(false);
   const [showKanban, setShowKanban] = useState(false);
   const [gitImportOpen, setGitImportOpen] = useState(false);
 
@@ -579,64 +575,6 @@ function App() {
 
     init().catch(console.error);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    // 用 backend 列表作为内容权威,但顺序以 prev 为准:用户拖拽产生的顺序保存在
-    // 前端 state 里,不能被一次后台 reload 还原。共有项的字段由 authoritative 覆盖;
-    // prev 独有的(尚未持久化)条目保留;authoritative 独有的(skill hub 等新增)
-    // 追加到末尾。
-    const mergeProjects = (authoritative: Project[]) => {
-      setProjects((prev) => {
-        const authMap = new Map<string, Project>();
-        authoritative.forEach((p) => authMap.set(p.id, p));
-        const seenIds = new Set<string>();
-        const next: Project[] = [];
-        for (const p of prev) {
-          const auth = authMap.get(p.id);
-          if (auth !== undefined) {
-            next.push(auth);
-            seenIds.add(p.id);
-          } else {
-            next.push(p);
-          }
-        }
-        for (const p of authoritative) {
-          if (!seenIds.has(p.id)) next.push(p);
-        }
-        return next;
-      });
-    };
-
-    const loadFromBackend = () => {
-      Promise.all([
-        invoke<SkillHubConfig>("get_skill_hub_config"),
-        invoke<Project[]>("load_projects"),
-      ])
-        .then(([cfg, loadedProjects]) => {
-          setSkillHubConfig(cfg ?? null);
-          mergeProjects(loadedProjects);
-        })
-        .catch(console.error);
-    };
-
-    const handleSkillHubChanged = (e: Event) => {
-      const detail = (e as CustomEvent<{ projects?: Project[] }>).detail;
-      if (detail?.projects && Array.isArray(detail.projects)) {
-        // 同步路径：set_skill_hub_path 已返回完整列表，直接 merge，避免竞态
-        invoke<SkillHubConfig>("get_skill_hub_config")
-          .then((cfg) => setSkillHubConfig(cfg ?? null))
-          .catch(console.error);
-        mergeProjects(detail.projects);
-        return;
-      }
-      // clear_skill_hub 等场景没有 projects payload，退回到全量 reload
-      loadFromBackend();
-    };
-
-    loadFromBackend();
-    window.addEventListener(SKILL_HUB_CHANGED_EVENT, handleSkillHubChanged);
-    return () => window.removeEventListener(SKILL_HUB_CHANGED_EVENT, handleSkillHubChanged);
   }, []);
 
   // Tauri event listeners (agent-output is handled inside useTerminalManager)
@@ -1614,9 +1552,7 @@ function App() {
     const current = projects.find((project) => project.id === projectId);
     if (current?.name === normalizedName) return { ok: true, name: current.name };
 
-    const renameableProjects = projects.filter(
-      (project) => project.id !== skillHubConfig?.hubProjectId,
-    );
+    const renameableProjects = projects;
     const result = validateProjectName(rawName, renameableProjects, projectId);
     if (!result.ok) return result;
 
@@ -1799,34 +1735,7 @@ function App() {
         .filter((project): project is Project => !!project),
     [mountedProjectIds, projects],
   );
-  const hubProjectId = skillHubConfig?.hubProjectId;
-  const visibleProjectsForWelcome = useMemo(
-    () => sortedProjects.filter((p) => p.id !== hubProjectId),
-    [sortedProjects, hubProjectId],
-  );
-
-  const handleEnterSkillHub = useCallback(() => {
-    if (!hubProjectId) return;
-    const hub = projects.find((p) => p.id === hubProjectId);
-    if (!hub) return;
-    const updated = { ...hub, lastOpenedAt: Date.now() };
-    setProjects((prev) => {
-      const next = prev.map((p) => (p.id === hub.id ? updated : p));
-      persistProjects(next, showToast, formatSaveProjectsError);
-      return next;
-    });
-    setHubMode(true);
-    setActiveProject(updated);
-    mountProject(updated.id);
-    invoke("init_project_config", { projectPath: updated.path }).catch((e: unknown) => {
-      showToast(t("toast.initProjectConfigFailed", { error: String(e) }), "warning");
-    });
-  }, [hubProjectId, projects, mountProject, showToast, formatSaveProjectsError, t]);
-
-  const handleExitSkillHub = useCallback(() => {
-    setHubMode(false);
-    setActiveProject(null);
-  }, []);
+  const visibleProjectsForWelcome = sortedProjects;
 
   // 看板入口在 ProjectRail 底部触发,打开全屏浮层覆盖当前页面。
   // 不切换 activeProject,关闭浮层后用户回到原先所在的任务上下文。
@@ -1836,16 +1745,10 @@ function App() {
     return () => window.removeEventListener(OPEN_KANBAN_VIEW_EVENT, handle);
   }, []);
 
-  // 从看板跳转到某个项目（可选定位到具体 task）。关浮层 + 切活动项目（或进入 hub）
-  // + 在该项目的本地视图状态里选中 task。三步必须一起做,任何一步漏掉都会让用户看到
-  // 错位的页面状态。
+  // 从看板跳转到某个项目（可选定位到具体 task）。
   function enterProjectFromKanban(project: Project, taskId?: string) {
     setShowKanban(false);
-    if (project.id === hubProjectId) {
-      handleEnterSkillHub();
-    } else {
-      handleProjectClick(project);
-    }
+    handleProjectClick(project);
     if (taskId) {
       updateProjectView(project.id, { selectedTaskId: taskId, isNewTask: false });
     }
@@ -1857,13 +1760,8 @@ function App() {
       <div style={s.appProjectLayer}>
         {mountedProjects.map((project) => {
           const view = getProjectView(project.id);
-          const isHubActive = hubMode && project.id === hubProjectId;
-          const railProjectsFiltered = isHubActive
-            ? [project]
-            : railProjects.filter((p) => p.id !== hubProjectId);
-          const otherProjectsFiltered = isHubActive
-            ? []
-            : sortedProjects.filter((p) => p.id !== project.id && p.id !== hubProjectId);
+          const railProjectsFiltered = railProjects;
+          const otherProjectsFiltered = sortedProjects.filter((p) => p.id !== project.id);
           return (
             <ProjectPage
               key={project.id}
@@ -1871,8 +1769,6 @@ function App() {
               visible={activeProject?.id === project.id}
               allProjects={railProjectsFiltered}
               otherProjects={otherProjectsFiltered}
-              hubMode={isHubActive}
-              onExitSkillHub={handleExitSkillHub}
               tasks={tasks}
               getTaskRestoreState={tm.getTaskRestoreState}
               taskRunCounts={taskRunCounts}
@@ -1972,8 +1868,6 @@ function App() {
             onToggleProjectHidden={handleToggleProjectHidden}
             onRenameProject={handleRenameProject}
             onUpdateProjectAvatar={handleUpdateProjectAvatar}
-            skillHubConfig={skillHubConfig}
-            onEnterSkillHub={handleEnterSkillHub}
             themeVariant={themeVariant}
             themeMode={themeMode}
             systemPrefersDark={systemPrefersDark}
