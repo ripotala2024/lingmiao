@@ -38,6 +38,7 @@ import s from "../styles";
 
 export function ProjectPage({
   project,
+  onAssociateCloudCliProject,
   visible = true,
   allProjects = [],
   otherProjects = [],
@@ -103,6 +104,7 @@ export function ProjectPage({
   onExitSkillHub,
 }: {
   project: Project;
+  onAssociateCloudCliProject: (projectId: string, cloudCliProjectId: string) => void;
   visible?: boolean;
   allProjects?: Project[];
   otherProjects?: Project[];
@@ -493,7 +495,13 @@ export function ProjectPage({
                 background: "var(--bg-primary)",
               }}
             >
-              <CloudCliWorkspacePanel projectPath={project.path} />
+              <CloudCliWorkspacePanel
+                projectPath={project.path}
+                associatedProjectId={project.cloudCliProjectId}
+                onAssociate={(cloudCliProjectId) =>
+                  onAssociateCloudCliProject(project.id, cloudCliProjectId)
+                }
+              />
             </div>
           )}
           {/* Foreground: file viewer, diff, or new-task composer */}
