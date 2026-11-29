@@ -35,41 +35,6 @@ function wire(
   opts: {
     service?: unknown;
     auth?: unknown;
-    env?: unknown;
-    plan?: unknown;
-    latest?: string;
-    failService?: boolean;
-    failAuth?: boolean;
-    failEnv?: boolean;
-    failPlan?: boolean;
-    failLatest?: boolean;
-  } = {},
-) {
-  invokeMock.mockImplementation((cmd: string) => {
-    switch (cmd) {
-      case "cloudcli_service_status":
-        return opts.failService
-          ? Promise.reject("service boom")
-          : Promise.resolve(opts.service ?? SERVICE_EXTERNAL);
-      case "cloudcli_auth_status":
-        return opts.failAuth
-          ? Promise.reject("auth boom")
-          : Promise.resolve(opts.auth ?? AUTH_CONNECTED);
-      // 环境与计划是同一个命令（一次刷新只探一遍环境）。`failEnv` 与 `failPlan`
-      // 分开保留：前者模拟整路 IPC 失败，后者模拟「探到了环境但算不出命令」。
-      case "cloudcli_env_and_plan":
-        if (opts.failEnv) return Promise.reject("env boom");
-        return Promise.resolve([
-          opts.env ?? ENV_OK,
-          opts.failPlan ? PLAN_EMPTY : (opts.plan ?? PLAN),
-        ]);
-      case "fetch_latest_agent_version":
-        return opts.failLatest
-          ? Promise.reject("offline")
-          : Promise.resolve(opts.latest ?? "1.37.5"function wire(
-  opts: {
-    service?: unknown;
-    auth?: unknown;
     failService?: boolean;
     failAuth?: boolean;
   } = {},
