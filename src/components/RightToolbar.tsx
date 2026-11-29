@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { IconButton } from "./IconButton";
-import { Folder, Search, GitBranch, History, Settings, Terminal } from "lucide-react";
+import { Folder, Search, GitBranch, History, Settings, Terminal, Cloud } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { RightPanel } from "../hooks/useProjectPanels";
 import { CLOUDCLI_ENABLED } from "../featureFlags";
@@ -34,6 +34,7 @@ export function RightToolbar({
     icon: ReactNode;
     title: string;
   }> = [
+    { key: "cloudcli", icon: <Cloud size={17} />, title: t("toolbar.cloudcliWorkspace") },
     { key: "files", icon: <Folder size={17} />, title: t("toolbar.fileExplorer") },
     { key: "git-changes", icon: <GitBranch size={17} />, title: t("toolbar.gitChanges") },
     { key: "git-history", icon: <History size={17} />, title: t("toolbar.gitHistory") },
