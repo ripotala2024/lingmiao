@@ -25,6 +25,17 @@
 
 本阶段只读取项目和会话，不能替代 CloudCLI 的 Chat、Shell、文件、Git 和 Worktree 操作。
 
+### 当前权责状态
+
+| 能力 | 当前接入状态 | 下一阶段 |
+| --- | --- | --- |
+| 项目 | APP 项目栏关联 CloudCLI 项目 ID，并通过 API 读取项目快照 | 实例、账号、项目三元关联 |
+| 任务 / Agent 会话 | APP 主区显示 CloudCLI 会话摘要，APP 本地任务仍保留 | CloudCLI 新建、运行、恢复与审批 |
+| 终端 | APP 现有 Agent PTY 仍在使用，普通终端继续保留 | CloudCLI Agent Shell，APP 只保留本机维护终端 |
+| 文件 | APP 本地文件树、查看和搜索仍在使用 | CloudCLI 文件树、编辑和搜索页面/API |
+| Git / Worktree | APP 本地 Git Changes、History、Diff 和 Worktree 仍在使用 | CloudCLI Git 与 Worktree 页面/API |
+| 移动端 | 已确定共享 CloudCLI 契约，当前切片未改移动端 | API 优先，按需受控页面嵌入 |
+
 ## Phase 2：实例和项目关联
 
 已开始：本机工作区可显式保存 CloudCLI 项目 ID，并优先使用该关联读取会话。
