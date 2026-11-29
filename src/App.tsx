@@ -1544,6 +1544,16 @@ function App() {
     });
   }
 
+  function handleAssociateCloudCliProject(projectId: string, cloudCliProjectId: string) {
+    setProjects((prev) => {
+      const next = prev.map((project) =>
+        project.id === projectId ? { ...project, cloudCliProjectId } : project,
+      );
+      persistProjects(next, showToast, formatSaveProjectsError);
+      return next;
+    });
+  }
+
   async function handleRenameProject(
     projectId: string,
     rawName: string,
@@ -1766,6 +1776,7 @@ function App() {
             <ProjectPage
               key={project.id}
               project={project}
+              onAssociateCloudCliProject={handleAssociateCloudCliProject}
               visible={activeProject?.id === project.id}
               allProjects={railProjectsFiltered}
               otherProjects={otherProjectsFiltered}
