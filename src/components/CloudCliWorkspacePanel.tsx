@@ -22,6 +22,7 @@ type CloudCliWorkspaceProject = {
   fullPath: string;
   path?: string | null;
   sessions: CloudCliWorkspaceSession[];
+  sessionMeta?: { total?: number | null; hasMore?: boolean | null };
 };
 
 type CloudCliWorkspaceSnapshot = {
@@ -75,8 +76,13 @@ export function CloudCliWorkspacePanel({
   }, [refresh]);
 
   const matchedProject = useMemo(() => {
-    const projectId = associatedProjectId || snapshot?.matchedProjectId;
-    return snapshot?.projects.find((project) => project.projectId === projectId) ?? null;
+    if (!snapshot) return null;
+    const associated = associatedProjectId
+      ? snapshot.projects.find((project) => project.projectId === associatedProjectId)
+      : null;
+    return associated ?? snapshot.projects.find(
+      (project) => project.projectId === snapshot.matchedProjectId,
+    ) ?? null;
   }, [associatedProjectId, snapshot]);
 
   const openCloudCli = async () => {
@@ -181,7 +187,8 @@ export function CloudCliWorkspacePanel({
                 <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 10 }}>
                   <h3 style={{ margin: 0, fontSize: 15 }}>{matchedProject.displayName}</h3>
                   <span style={{ fontSize: 11, color: "var(--text-hint)" }}>
-                    {matchedProject.sessions.length} {t("cloudcli.workspace.sessions")}
+                    {matchedProject.sessionMeta?.total ?? matchedProject.sessions.length}{" "}
+                    {t("cloudcli.workspace.sessions")}
                   </span>
                 </div>
                 {matchedProject.sessions.length === 0 ? (
