@@ -22,6 +22,8 @@ pub mod install;
 pub mod names;
 /// 同理：远程条目命令须以 `cloudcli::remotes::*` 完整路径注册。
 pub mod remotes;
+/// Read-only project/session snapshot used by the APP workbench adapter.
+pub mod workspace;
 /// `#[tauri::command]` 会连带生成 `__cmd__*` 宏，而 `pub use` 带不走宏——
 /// 服务相关命令必须以 `cloudcli::service::*` 的完整路径注册到 `invoke_handler!`。
 pub mod service;
