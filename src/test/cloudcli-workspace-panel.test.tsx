@@ -39,7 +39,7 @@ describe("CloudCliWorkspacePanel", () => {
       ],
     });
 
-    render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" />);
+    render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" onAssociate={vi.fn()} />);
 
     await waitFor(() => expect(screen.getByText("Agent OS")).toBeTruthy());
     expect(screen.getByText("Connect the desktop workspace")).toBeTruthy();
