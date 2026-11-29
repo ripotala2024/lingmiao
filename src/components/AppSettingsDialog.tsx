@@ -6,7 +6,6 @@ import {
   Info,
   Settings as SettingsIcon,
   Type,
-  KeyRound,
   ExternalLink,
   Cloud,
 } from "lucide-react";
@@ -29,7 +28,6 @@ import { GeneralPanel } from "./app-settings/GeneralPanel";
 import { ShortcutsPanel } from "./app-settings/ShortcutsPanel";
 import { ThemePanel } from "./app-settings/ThemePanel";
 import { FontPanel } from "./app-settings/FontPanel";
-import { LingmiaoSettingsPanel } from "./app-settings/LingmiaoSettingsPanel";
 import { getAgentSettingsFilePath } from "./app-settings/shared";
 import { CloudCliPanel } from "./app-settings/cloudcli/CloudCliPanel";
 import { CLOUDCLI_ENABLED } from "../featureFlags";
@@ -57,7 +55,6 @@ const NAV_ITEMS: AppSettingsNavItem[] = [
     lang: "toml",
   },
   { key: "cloudcli", labelKey: "appSettings.cloudcli", section: "agents", icon: Cloud },
-  { key: "lingmiao-settings", labelKey: "appSettings.lingmiao.settings", section: "lingmiao", icon: KeyRound },
   { key: "about", labelKey: "appSettings.about", section: "about", icon: Info },
 ];
 
@@ -247,8 +244,6 @@ export function AppSettingsDialog({
 
 
 
-          ) : activeNav === "lingmiao-settings" ? (
-            <LingmiaoSettingsPanel key="lingmiao-settings" />
           ) : activeNav === "about" ? (
             <AboutPanel key="about" />
           ) : (
