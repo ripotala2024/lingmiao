@@ -9,6 +9,8 @@ export interface Project {
   /** 用户自定义的头像外观；缺省 / 各字段缺省时走自动缩写 + 自动配色。
    * 与 storage.rs 的 ProjectAvatar 同步，新增字段两边都要改。 */
   avatar?: ProjectAvatarStyle;
+  /** CloudCLI project reference for the connected local instance. */
+  cloudCliProjectId?: string;
 }
 
 /** 项目头像的自定义项，三项全部可选、可组合。 */
