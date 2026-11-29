@@ -39,7 +39,15 @@ function projectPath(project: CloudCliWorkspaceProject): string {
   return project.path?.trim() || project.fullPath;
 }
 
-export function CloudCliWorkspacePanel({ projectPath: appProjectPath }: { projectPath: string }) {
+export function CloudCliWorkspacePanel({
+  projectPath: appProjectPath,
+  associatedProjectId,
+  onAssociate,
+}: {
+  projectPath: string;
+  associatedProjectId?: string;
+  onAssociate: (projectId: string) => void;
+}) {
   const { t } = useI18n();
   const [snapshot, setSnapshot] = useState<CloudCliWorkspaceSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -66,11 +74,10 @@ export function CloudCliWorkspacePanel({ projectPath: appProjectPath }: { projec
     void refresh();
   }, [refresh]);
 
-  const matchedProject = useMemo(
-    () =>
-      snapshot?.projects.find((project) => project.projectId === snapshot.matchedProjectId) ?? null,
-    [snapshot],
-  );
+  const matchedProject = useMemo(() => {
+    const projectId = associatedProjectId || snapshot?.matchedProjectId;
+    return snapshot?.projects.find((project) => project.projectId === projectId) ?? null;
+  }, [associatedProjectId, snapshot]);
 
   const openCloudCli = async () => {
     setOpening(true);
@@ -225,7 +232,16 @@ export function CloudCliWorkspacePanel({ projectPath: appProjectPath }: { projec
                         borderRadius: 8,
                       }}
                     >
-                      <div style={{ fontSize: 13, fontWeight: 600 }}>{project.displayName}</div>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{project.displayName}</div>
+                        <button
+                          type="button"
+                          style={s.modalCancelBtn}
+                          onClick={() => onAssociate(project.projectId)}
+                        >
+                          {t("cloudcli.workspace.associate")}
+                        </button>
+                      </div>
                       <div style={{ marginTop: 4, fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--text-hint)" }}>
                         {projectPath(project)}
                       </div>
