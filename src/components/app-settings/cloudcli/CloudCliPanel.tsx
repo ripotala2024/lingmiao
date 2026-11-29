@@ -39,16 +39,10 @@ const API_KEY_NAME = "lingmiao";
 /**
  * CloudCLI 设置面板（服务、账号、会话与远程连接）。
  *
- * **卡片顺序即依赖顺序**：没 node 装不了 cloudcli，没 cloudcli 起不了服务，服务不跑
- * 配不了账号。顺序错了用户会从最下面开始试，一路撞禁用按钮。
+ * 环境安装和更新由外部 provisioning / Harness Doctor 流程负责。APP 只观察本机
+ * 服务、维护账号连接，并提供 CloudCLI 的访问入口。
  *
- * 探测用 `Promise.allSettled` 而非 `Promise.all`：服务没跑时 auth 探测照样该出结果
- * （`credentialsSaved` 只看本地文件），一个失败就整个面板空白是不能接受的。
- *
- * npm latest 直接走 `fetch_latest_agent_version`，不经 `useAgentLatestVersion`——
- * 那个 hook 的 `UpgradeAgent` 是 `"claude" | "codex" | "happy"` 的联合类型，且
- * `triggerUpgrade` 里有 claude 专属分支，改它会牵动 `HappyPanel` 与
- * `agent-upgrade.test.tsx`。走底层命令照样继承它的 15 分钟缓存与 8s 超时。
+ * 探测用 `Promise.allSettled`，服务没跑时仍能独立读取本地账号状态。
  */
 export function CloudCliPanel() {
   const { t } = useI18n();
