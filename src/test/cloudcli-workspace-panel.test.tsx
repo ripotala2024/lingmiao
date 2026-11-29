@@ -63,9 +63,35 @@ describe("CloudCliWorkspacePanel", () => {
       ],
     });
 
-    render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" />);
+    render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" onAssociate={vi.fn()} />);
 
     await waitFor(() => expect(screen.getByText("CloudCLI project")).toBeTruthy());
     expect(screen.getByText("cloudcli.workspace.unmatched")).toBeTruthy();
+  });
+
+  it("falls back to the path match when a saved CloudCLI id is stale", async () => {
+    invokeMock.mockResolvedValue({
+      baseUrl: "http://127.0.0.1:3001",
+      matchedProjectId: "p1",
+      fetchedAt: "2026-11-29T00:00:00Z",
+      projects: [
+        {
+          projectId: "p1",
+          displayName: "Recovered project",
+          fullPath: "/workspace/agent-os",
+          sessions: [],
+        },
+      ],
+    });
+
+    render(
+      <CloudCliWorkspacePanel
+        projectPath="/workspace/agent-os"
+        associatedProjectId="deleted-project"
+        onAssociate={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText("Recovered project")).toBeTruthy());
   });
 });
