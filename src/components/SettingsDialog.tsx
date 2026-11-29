@@ -6,6 +6,12 @@ import { permissionModeLabel, type PermissionMode, type AgentType } from "../typ
 import { useI18n } from "../i18n";
 import s from "../styles";
 
+interface ScriptConfig {
+  name: string;
+  mac_command: string;
+  win_command: string;
+}
+
 interface ProjectConfig {
   agent: {
     default: string;
@@ -166,6 +172,7 @@ function ProjectSettings({ projectPath, onClose }: { projectPath: string; onClos
             commit_prompt: commitPrompt,
             commit_message_timeout_secs: timeoutSecs,
           },
+          scripts: config?.scripts ?? [],
         },
       });
       onClose();
