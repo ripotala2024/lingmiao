@@ -60,6 +60,7 @@ describe("happy 下线开关", () => {
     expect(screen.queryByTitle("toolbar.runScripts")).toBeNull();
     expect(screen.queryByTitle("toolbar.skillStore")).toBeNull();
     expect(screen.getByTitle("toolbar.gitChanges")).toBeTruthy();
+    expect(screen.getByTitle("toolbar.cloudcliWorkspace")).toBeTruthy();
     expect(screen.getByTitle("terminal.title")).toBeTruthy();
   });
 });
