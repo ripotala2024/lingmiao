@@ -8,10 +8,7 @@ import { NameSyncCard } from "./NameSyncCard";
 import { OpenModeCard } from "./OpenModeCard";
 import { RemoteCard } from "./RemoteCard";
 import { ServiceCard } from "./ServiceCard";
-import type {
-  CloudCliAuthStatus,
-  CloudCliServiceStatus,
-} from "./types";
+import type { CloudCliAuthStatus, CloudCliServiceStatus } from "./types";
 
 /** 探测失败时的降级值。服务没跑是常态（Review Focus 1），不是错误态。 */
 const SERVICE_UNKNOWN: CloudCliServiceStatus = {
