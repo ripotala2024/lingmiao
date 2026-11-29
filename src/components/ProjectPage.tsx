@@ -98,8 +98,6 @@ export function ProjectPage({
   onUiFontFamilyChange,
   monoFontFamily,
   onMonoFontFamilyChange,
-  hubMode = false,
-  onExitSkillHub,
 }: {
   project: Project;
   visible?: boolean;
@@ -183,8 +181,6 @@ export function ProjectPage({
   onUiFontFamilyChange: (family: FontFamily) => void;
   monoFontFamily: FontFamily;
   onMonoFontFamilyChange: (family: FontFamily) => void;
-  hubMode?: boolean;
-  onExitSkillHub?: () => void;
 }) {
   const { t } = useI18n();
   const { showToast } = useToast();
@@ -438,7 +434,6 @@ export function ProjectPage({
         onImportGit={onImportGit}
         onToggleProjectHidden={onToggleProjectHidden}
         onUpdateProjectAvatar={onUpdateProjectAvatar}
-        singleProjectMode={hubMode}
       />
       <TaskPanel
         project={project}
@@ -456,8 +451,7 @@ export function ProjectPage({
         onDeleteAllTasks={onDeleteAllTasks}
         onToggleTaskStar={onToggleTaskStar}
         onRunTodo={onRunTodoTask}
-        onBack={hubMode ? (onExitSkillHub ?? onBack) : onBack}
-        backTitle={hubMode ? t("skill.taskView.back") : undefined}
+        onBack={onBack}
         themeVariant={themeVariant}
         themeMode={themeMode}
         systemPrefersDark={systemPrefersDark}
