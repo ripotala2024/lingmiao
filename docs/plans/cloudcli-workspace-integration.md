@@ -1,6 +1,6 @@
 # APP–CloudCLI 工作区集成计划
 
-- 状态：Phase 1 已实施，后续阶段待继续
+- 状态：Phase 1 已实施，Phase 2 的本机项目关联已开始，后续阶段待继续
 - 依据：ADR-0002 的 D10.1–D10.5、D12.2–D12.4
 - 原则：APP 保留桌面工作区组织和操作习惯，CloudCLI 负责真实项目、Agent 会话和研发工具
 
@@ -12,14 +12,18 @@
 - 按本机 APP 项目路径尝试关联 CloudCLI 项目
 - 在 APP 主显示区提供 CloudCLI 工作区入口
 - 继续保留 CloudCLI 独立窗口入口
-- 无关联时显示可用 CloudCLI 项目，允许后续补充明确关联流程
+- 无关联时显示可用 CloudCLI 项目，可明确选择并把 CloudCLI 项目 ID 保存在 APP 工作区记录中
 - 不读取 CloudCLI 数据库，不复制远程文件、凭据或会话数据
 
 本阶段只读取项目和会话，不能替代 CloudCLI 的 Chat、Shell、文件、Git 和 Worktree 操作。
 
 ## Phase 2：实例和项目关联
 
-- 持久化 APP 工作区到 CloudCLI 实例、账号、项目 ID 的关联
+已开始：本机工作区可显式保存 CloudCLI 项目 ID，并优先使用该关联读取会话。
+
+待继续：
+
+- 持久化 APP 工作区到 CloudCLI 实例、账号、项目 ID 的完整关联
 - 区分本机和远程实例，禁止同名项目或相同路径误关联
 - 显示当前实例、账号、连接状态和关联失效原因
 - 关联失效时允许用户重新选择 CloudCLI 项目
