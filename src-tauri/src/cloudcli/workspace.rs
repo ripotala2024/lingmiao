@@ -59,7 +59,7 @@ pub struct WorkspaceSnapshot {
 }
 
 fn normalize_path(value: &str) -> String {
-    value.trim().trim_end_matches(['/', '\\']).to_string()
+    value.trim().trim_end_matches(|character| character == '/' || character == '\\').to_string()
 }
 
 fn project_matches_path(project: &WorkspaceProject, requested_path: &str) -> bool {
