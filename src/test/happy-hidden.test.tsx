@@ -38,6 +38,7 @@ describe("happy 下线开关", () => {
     expect(keys).not.toContain("skills");
     expect(keys).not.toContain("lingmiao-init");
     expect(keys).not.toContain("lingmiao-market");
+    expect(keys).not.toContain("lingmiao-settings");
     expect(keys).toContain("cloudcli");
     expect(keys).toContain("claude");
     expect(keys).toContain("codex");
