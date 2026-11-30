@@ -87,12 +87,13 @@ export function CloudCliOverview({ projects, onProjectClick }: {
   }, [groups]);
 
   useEffect(() => {
+    const epochRef = epoch;
     void refresh();
     const changed = () => void refresh();
     window.addEventListener(APP_SETTINGS_CHANGED_EVENT, changed);
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => {
-      epoch.current++;
+      epochRef.current++;
       window.removeEventListener(APP_SETTINGS_CHANGED_EVENT, changed);
       window.clearInterval(timer);
     };
