@@ -9,7 +9,8 @@ use chrono::Utc;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
-use super::{launch_token_for, load_config, resolve_base_url, REQUEST_TIMEOUT};
+use super::{cached_or_fresh_token, invalidate_token, launch_token_for, load_config, resolve_base_url, validate_session_id, REQUEST_TIMEOUT};
+use crate::storage::CloudCliProjectAssociation;
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
@@ -154,9 +155,227 @@ pub async fn cloudcli_workspace_snapshot(
     })
 }
 
+#[derive(Deserialize)]
+struct ApiEnvelope<T> {
+    success: bool,
+    data: T,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionDetails {
+    session_id: String,
+    project: Option<SessionProject>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionProject {
+    project_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HistoryPage {
+    messages: Vec<HistoryMessage>,
+    total: u64,
+    has_more: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HistoryMessage {
+    id: String,
+    session_id: String,
+    role: Option<String>,
+    kind: String,
+    content: Option<String>,
+    display_text: Option<String>,
+    text: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionPreviewRow {
+    id: String,
+    role: String,
+    content: String,
+    truncated: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionPreview {
+    session_id: String,
+    rows: Vec<SessionPreviewRow>,
+    total: u64,
+    has_more: bool,
+    omitted: usize,
+    native_url: String,
+}
+
+fn scope_matches(scope: &CloudCliProjectAssociation, base: &str, username: &str) -> bool {
+    scope.target == "local" && scope.base_url == base
+        && scope.account_username == username && !scope.project_id.is_empty()
+}
+
+fn details_match(details: &SessionDetails, scope: &CloudCliProjectAssociation, session_id: &str) -> bool {
+    details.session_id == session_id
+        && details.project.as_ref().is_some_and(|project| project.project_id == scope.project_id)
+}
+
+// Preserve a configured reverse-proxy prefix; never accept a user-supplied route.
+fn session_url(base: &str, session_id: &str, api: bool, messages: bool) -> Result<reqwest::Url, String> {
+    validate_session_id(session_id).map_err(|_| "cloudcli.workspace.invalidSession".to_string())?;
+    let mut url = reqwest::Url::parse(base).map_err(|_| "cloudcli.launch.badAddress".to_string())?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none()
+        || !url.username().is_empty() || url.password().is_some()
+        || url.query().is_some() || url.fragment().is_some()
+    {
+        return Err("cloudcli.launch.badAddress".into());
+    }
+    {
+        let mut segments = url.path_segments_mut().map_err(|_| "cloudcli.launch.badAddress".to_string())?;
+        segments.pop_if_empty();
+        if api { segments.extend(["api", "providers", "sessions"]); }
+        else { segments.push("session"); }
+        segments.push(session_id);
+        if messages { segments.push("messages"); }
+    }
+    Ok(url)
+}
+
+async fn read_envelope<T: serde::de::DeserializeOwned>(
+    client: &Client, url: reqwest::Url, token: &str, scope: &CloudCliProjectAssociation,
+) -> Result<T, String> {
+    let response = client.get(url).bearer_auth(token).send().await
+        .map_err(|_| "cloudcli.workspace.unreachable".to_string())?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        invalidate_token(&scope.base_url, &scope.account_username);
+        return Err("cloudcli.workspace.unauthorized".into());
+    }
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err("cloudcli.workspace.sessionUnavailable".into());
+    }
+    if !response.status().is_success() { return Err("cloudcli.workspace.failed".into()); }
+    let envelope = response.json::<ApiEnvelope<T>>().await
+        .map_err(|_| "cloudcli.workspace.invalidResponse".to_string())?;
+    if !envelope.success { return Err("cloudcli.workspace.failed".into()); }
+    Ok(envelope.data)
+}
+
+fn preview_rows(page: HistoryPage, session_id: &str, native_url: String) -> Result<SessionPreview, String> {
+    if page.messages.iter().any(|row| row.session_id != session_id) || page.messages.len() > 20 {
+        return Err("cloudcli.workspace.invalidResponse".into());
+    }
+    let row_count = page.messages.len();
+    let rows: Vec<_> = page.messages.into_iter().filter_map(|row| {
+        let role = row.role.as_deref()?;
+        // Preview only user/assistant text, not internal reasoning or raw tool payloads.
+        if !matches!(role, "user" | "assistant") || row.kind != "text" { return None; }
+        let content = row.display_text.or(row.content).or(row.text)?;
+        if content.trim().is_empty() { return None; }
+        let mut chars = content.chars();
+        let content: String = chars.by_ref().take(4000).collect();
+        Some(SessionPreviewRow {
+            id: row.id, role: role.to_string(), content, truncated: chars.next().is_some(),
+        })
+    }).collect();
+    let omitted = row_count - rows.len();
+    Ok(SessionPreview {
+        session_id: session_id.to_string(), rows, total: page.total,
+        has_more: page.has_more, omitted, native_url,
+    })
+}
+
+/// Read a bounded, non-persistent preview only after checking both scope and
+/// authoritative session ownership. The browser link contains no credentials.
+#[tauri::command]
+pub async fn cloudcli_workspace_session_history(
+    association: CloudCliProjectAssociation,
+    session_id: String,
+) -> Result<SessionPreview, String> {
+    let mut config = load_config().ok_or_else(|| "cloudcli.credentials.missing".to_string())?;
+    let base = resolve_base_url(Some(&config)).trim_end_matches('/').to_string();
+    if !scope_matches(&association, &base, config.local_username()) {
+        return Err("cloudcli.workspace.reassociationRequired".into());
+    }
+    let details_url = session_url(&base, &session_id, true, false)?;
+    let mut history_url = session_url(&base, &session_id, true, true)?;
+    history_url.query_pairs_mut().append_pair("limit", "20").append_pair("offset", "0");
+    let native_url = session_url(&base, &session_id, false, false)?.to_string();
+    let client = Client::builder().timeout(REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none()).build()
+        .map_err(|_| "cloudcli.workspace.failed".to_string())?;
+    config.base_url = base;
+    let token = cached_or_fresh_token(&client, &config).await?;
+    let details: SessionDetails = read_envelope(&client, details_url, &token, &association).await?;
+    if !details_match(&details, &association, &session_id) {
+        return Err("cloudcli.workspace.sessionUnavailable".into());
+    }
+    let page: HistoryPage = read_envelope(&client, history_url, &token, &association).await?;
+    let current = load_config().ok_or_else(|| "cloudcli.workspace.reassociationRequired".to_string())?;
+    if !scope_matches(&association, resolve_base_url(Some(&current)).trim_end_matches('/'), current.local_username())
+        || current.local_password() != config.local_password()
+    {
+        return Err("cloudcli.workspace.reassociationRequired".into());
+    }
+    preview_rows(page, &session_id, native_url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_links_preserve_prefix_and_reject_untrusted_paths() {
+        assert_eq!(session_url("https://box.example/ai/", "s_1", false, false).unwrap().as_str(),
+            "https://box.example/ai/session/s_1");
+        assert_eq!(session_url("http://localhost:3001", "s1", true, true).unwrap().as_str(),
+            "http://localhost:3001/api/providers/sessions/s1/messages");
+        for bad in ["../s1", "s/1", "s?token=x", "%2f"] {
+            assert!(session_url("http://localhost:3001", bad, false, false).is_err());
+        }
+        for bad in ["file:///tmp", "https://user:pass@box.example", "https://box.example/?token=x", "https://box.example/#x"] {
+            assert!(session_url(bad, "s1", false, false).is_err());
+        }
+    }
+
+    #[test]
+    fn scope_and_authoritative_session_owner_must_both_match() {
+        let scope = CloudCliProjectAssociation {
+            target: "local".into(), base_url: "http://localhost:3001".into(),
+            account_username: "alice".into(), project_id: "p1".into(),
+        };
+        assert!(scope_matches(&scope, &scope.base_url, "alice"));
+        assert!(!scope_matches(&scope, &scope.base_url, "Alice"));
+        assert!(!scope_matches(&scope, "http://localhost:3002", "alice"));
+        let details = SessionDetails { session_id: "s1".into(), project: Some(SessionProject { project_id: "p2".into() }) };
+        assert!(!details_match(&details, &scope, "s1"));
+        let details = SessionDetails { session_id: "s1".into(), project: Some(SessionProject { project_id: "p1".into() }) };
+        assert!(details_match(&details, &scope, "s1"));
+        assert!(!details_match(&details, &scope, "s2"));
+    }
+
+    #[test]
+    fn preview_excludes_tools_and_rejects_cross_session_rows() {
+        let json = serde_json::json!({
+            "messages": [
+                {"id":"m1","sessionId":"s1","role":"user","kind":"text","content":"hello"},
+                {"id":"m2","sessionId":"s1","role":"assistant","kind":"text","content":"你".repeat(4001)},
+                {"id":"m3","sessionId":"s1","role":"assistant","kind":"tool_result","content":"secret"}
+            ],
+            "total": 30, "hasMore": true
+        });
+        let page: HistoryPage = serde_json::from_value(json.clone()).unwrap();
+        let preview = preview_rows(page, "s1", "http://localhost/session/s1".into()).unwrap();
+        assert_eq!(preview.rows.len(), 2);
+        assert_eq!(preview.omitted, 1);
+        assert_eq!(preview.rows[1].content.chars().count(), 4000);
+        assert!(preview.rows[1].truncated);
+        assert!(preview.has_more);
+        assert!(preview_rows(serde_json::from_value(json).unwrap(), "s2", String::new()).is_err());
+    }
 
     #[test]
     fn matches_full_path_and_trims_separators() {

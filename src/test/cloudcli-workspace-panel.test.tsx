@@ -5,6 +5,10 @@ import { APP_SETTINGS_CHANGED_EVENT } from "../components/app-settings/types";
 import type { CloudCliProjectAssociation } from "../types";
 
 const invokeMock = vi.fn();
+const openUrlMock = vi.fn();
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  openUrl: (...args: unknown[]) => openUrlMock(...args),
+}));
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invokeMock(...args),
@@ -37,7 +41,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
 }
 
 describe("CloudCliWorkspacePanel", () => {
-  beforeEach(() => { invokeMock.mockReset(); });
+  beforeEach(() => { invokeMock.mockReset(); openUrlMock.mockReset(); });
 
   it("reads the path-matched project and persists an explicit scoped association", async () => {
     invokeMock.mockResolvedValue(snapshot());
@@ -90,6 +94,38 @@ describe("CloudCliWorkspacePanel", () => {
     await act(async () => { resolveOld(snapshot()); });
     expect(screen.queryByText("Connect the desktop workspace")).toBeNull();
     expect(screen.getByText("cloudcli.workspace.reassociationRequired")).toBeTruthy();
+  });
+
+  it("opens a selected session preview and its exact native browser route", async () => {
+    invokeMock.mockResolvedValueOnce(snapshot()).mockResolvedValueOnce({
+      sessionId: "s1", rows: [{ id: "m1", role: "user", content: "Actual CloudCLI message", truncated: false }],
+      total: 1, hasMore: false, omitted: 0, nativeUrl: "http://127.0.0.1:3001/session/s1",
+    });
+    openUrlMock.mockResolvedValue(undefined);
+    render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association} onAssociate={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "cloudcli.workspace.previewSession" }));
+    await screen.findByText("Actual CloudCLI message");
+    expect(invokeMock).toHaveBeenCalledWith("cloudcli_workspace_session_history", { association, sessionId: "s1" });
+    fireEvent.click(screen.getByRole("button", { name: "cloudcli.workspace.openSessionBrowser" }));
+    await waitFor(() => expect(openUrlMock).toHaveBeenCalledWith("http://127.0.0.1:3001/session/s1"));
+  });
+
+  it("discards a preview response when account settings change", async () => {
+    let resolvePreview!: (value: unknown) => void;
+    invokeMock.mockResolvedValueOnce(snapshot())
+      .mockImplementationOnce(() => new Promise((resolve) => { resolvePreview = resolve; }))
+      .mockResolvedValueOnce(snapshot({ accountUsername: "bob" }));
+    render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association} onAssociate={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "cloudcli.workspace.previewSession" }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(2));
+    act(() => { window.dispatchEvent(new Event(APP_SETTINGS_CHANGED_EVENT)); });
+    await screen.findByText("cloudcli.workspace.reassociationRequired");
+    await act(async () => { resolvePreview({
+      sessionId: "s1", rows: [{ id: "m1", role: "user", content: "Old account message", truncated: false }],
+      total: 1, hasMore: false, omitted: 0, nativeUrl: "http://127.0.0.1:3001/session/s1",
+    }); });
+    expect(screen.queryByText("Old account message")).toBeNull();
+    expect(screen.queryByRole("button", { name: "cloudcli.workspace.openSessionBrowser" })).toBeNull();
   });
 
   it("opens the independent CloudCLI fallback from its visible button", async () => {

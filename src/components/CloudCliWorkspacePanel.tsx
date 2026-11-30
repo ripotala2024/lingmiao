@@ -5,6 +5,7 @@ import { useI18n } from "../i18n";
 import s from "../styles";
 import type { CloudCliProjectAssociation } from "../types";
 import { APP_SETTINGS_CHANGED_EVENT } from "./app-settings/types";
+import { CloudCliSessionPreview } from "./cloudcli-entry/CloudCliSessionPreview";
 
 type CloudCliWorkspaceSession = {
   id: string;
@@ -60,12 +61,14 @@ export function CloudCliWorkspacePanel({
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [choosingProject, setChoosingProject] = useState(false);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const requestSequence = useRef(0);
 
   const refresh = useCallback(async () => {
     const sequence = ++requestSequence.current;
     setLoading(true);
     setSnapshot(null);
+    setSelectedSessionId(null);
     setError(null);
     try {
       const next = await invoke<CloudCliWorkspaceSnapshot>("cloudcli_workspace_snapshot", {
@@ -122,6 +125,7 @@ export function CloudCliWorkspacePanel({
       projectId,
     });
     setChoosingProject(false);
+    setSelectedSessionId(null);
   };
 
   const openCloudCli = async () => {
@@ -264,6 +268,13 @@ export function CloudCliWorkspacePanel({
                         }}
                       >
                         <div style={{ fontSize: 13, fontWeight: 600 }}>{sessionTitle(session)}</div>
+                        {association && (
+                          <button type="button" style={{ ...s.modalCancelBtn, marginTop: 8 }}
+                            aria-pressed={selectedSessionId === session.id}
+                            onClick={() => setSelectedSessionId(session.id)}>
+                            {t("cloudcli.workspace.previewSession")}
+                          </button>
+                        )}
                         <div style={{ display: "flex", gap: 10, marginTop: 6, fontSize: 11, color: "var(--text-hint)" }}>
                           <span>{session.provider ?? "agent"}</span>
                           {session.handedOffAt ? (
@@ -273,6 +284,14 @@ export function CloudCliWorkspacePanel({
                             <span>{session.lastActivity || session.updatedAt}</span>
                           ) : null}
                         </div>
+                        {association && selectedSessionId === session.id && (
+                          <CloudCliSessionPreview
+                            key={JSON.stringify([association, session.id])}
+                            association={association}
+                            sessionId={session.id}
+                            onClose={() => setSelectedSessionId(null)}
+                          />
+                        )}
                       </div>
                     ))}
                   </div>
