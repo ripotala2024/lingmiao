@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { createPortal } from "react-dom";
 import { ExternalLink, RefreshCw, Cloud, CircleAlert } from "lucide-react";
 import { useI18n } from "../i18n";
 import s from "../styles";
@@ -50,11 +51,13 @@ export function CloudCliWorkspacePanel({
   projectPath: appProjectPath,
   legacyProjectId,
   association,
+  sidebarHost,
   onAssociate,
 }: {
   projectPath: string;
   legacyProjectId?: string;
   association?: CloudCliProjectAssociation;
+  sidebarHost?: HTMLDivElement | null;
   onAssociate: (association: CloudCliProjectAssociation) => void;
 }) {
   const { t } = useI18n();
@@ -66,6 +69,12 @@ export function CloudCliWorkspacePanel({
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [embeddedSessionId, setEmbeddedSessionId] = useState<string | null>(null);
   const requestSequence = useRef(0);
+  const createPending = useRef(false);
+  const [creating, setCreating] = useState(false);
+  const [provider, setProvider] = useState<"claude" | "codex">("claude");
+  const [query, setQuery] = useState("");
+  const [createdSessionId, setCreatedSessionId] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     const sequence = ++requestSequence.current;
@@ -73,6 +82,8 @@ export function CloudCliWorkspacePanel({
     setSnapshot(null);
     setSelectedSessionId(null);
     setEmbeddedSessionId(null);
+    setCreatedSessionId(null);
+    setCreateError(null);
     setError(null);
     try {
       const next = await invoke<CloudCliWorkspaceSnapshot>("cloudcli_workspace_snapshot", {
@@ -121,7 +132,7 @@ export function CloudCliWorkspacePanel({
   }, [association, legacyProjectId, snapshot]);
 
   const associate = (projectId: string) => {
-    if (!snapshot || loading) return;
+    if (!snapshot || loading || createPending.current) return;
     onAssociate({
       target: "local",
       baseUrl: snapshot.baseUrl,
@@ -131,6 +142,9 @@ export function CloudCliWorkspacePanel({
     setChoosingProject(false);
     setSelectedSessionId(null);
     setEmbeddedSessionId(null);
+    setCreatedSessionId(null);
+    setCreateError(null);
+    requestSequence.current++;
   };
 
   const openCloudCli = async () => {
@@ -145,18 +159,93 @@ export function CloudCliWorkspacePanel({
     }
   };
 
+  const selectCloudSession = (id: string) => {
+    setSelectedSessionId(id);
+    setEmbeddedSessionId(snapshot?.embeddedAvailable ? id : null);
+  };
+
+  const createCloudSession = async () => {
+    if (!association || !matchedProject || loading || createPending.current || createError || createdSessionId) return;
+    createPending.current = true;
+    setCreating(true);
+    setCreateError(null);
+    const sequence = requestSequence.current;
+    try {
+      const result = await invoke<{ sessionId: string }>("cloudcli_workspace_create_session", {
+        association, provider,
+      });
+      if (requestSequence.current !== sequence) return;
+      if (!result?.sessionId) throw new Error("cloudcli.workspace.createUncertain");
+      // Use the returned server ID, not a locally fabricated task. The new
+      // session can be opened even before a project snapshot indexes it.
+      setCreatedSessionId(result.sessionId);
+      selectCloudSession(result.sessionId);
+    } catch (cause) {
+      if (requestSequence.current === sequence) setCreateError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      createPending.current = false;
+      setCreating(false);
+    }
+  };
+
+  const sessions = matchedProject?.sessions ?? [];
+  const selectedSession = sessions.find((session) => session.id === selectedSessionId);
+  const canOpenSelected = !!selectedSession || (!!createdSessionId && createdSessionId === selectedSessionId);
+  const sidebar = sidebarHost && createPortal(
+    <div style={{ padding: 8, display: "grid", gap: 8 }}>
+      <strong>{t("cloudcli.workspace.cloudTasks")}</strong>
+      {loading && <span>{t("cloudcli.workspace.loading")}</span>}
+      {!loading && (!association || !matchedProject) && <span>{t("cloudcli.workspace.associationHint")}</span>}
+      {association && matchedProject && <>
+        <select aria-label={t("cloudcli.workspace.newProvider")} value={provider}
+          disabled={creating} onChange={(event) => setProvider(event.target.value === "codex" ? "codex" : "claude")}>
+          <option value="claude">Claude Code</option>
+          <option value="codex">Codex</option>
+        </select>
+        <button type="button" style={s.modalSaveBtn} disabled={creating || loading || !!createError || !!createdSessionId}
+          onClick={() => void createCloudSession()}>{t("cloudcli.workspace.newCloudSession")}</button>
+        {createError && <div role="alert">{t(createError)}</div>}
+        {createdSessionId && <span style={s.hooksPanelHint}>{t("cloudcli.workspace.refreshBeforeCreate")}</span>}
+        <input aria-label={t("task.searchTasks")} placeholder={t("task.searchTasks")}
+          value={query} onChange={(event) => setQuery(event.target.value)} />
+        <button type="button" style={s.modalCancelBtn} disabled={loading || creating}
+          onClick={() => void refresh()}>{t("cloudcli.workspace.refresh")}</button>
+        {createdSessionId && !sessions.some((session) => session.id === createdSessionId) && (
+          <button type="button" style={s.modalCancelBtn} aria-pressed={selectedSessionId === createdSessionId}
+            onClick={() => selectCloudSession(createdSessionId)}>{t("cloudcli.workspace.createdSession")}</button>
+        )}
+        {sessions.filter((session) => [sessionTitle(session), session.provider ?? "", session.id]
+          .some((value) => value.toLowerCase().includes(query.trim().toLowerCase())))
+          .map((session) => (
+            <button key={session.id} type="button"
+              style={selectedSessionId === session.id ? s.newTaskRowActive : s.newTaskRowInactive}
+              aria-pressed={selectedSessionId === session.id} onClick={() => selectCloudSession(session.id)}>
+              <span style={{ overflowWrap: "anywhere", textAlign: "left" }}>{sessionTitle(session)}</span>
+            </button>
+          ))}
+        {matchedProject.sessionMeta?.hasMore && <span style={s.hooksPanelHint}>{t("cloudcli.workspace.moreSessions")}</span>}
+      </>}
+    </div>, sidebarHost);
+
   if (association && snapshot?.embeddedAvailable && embeddedSessionId &&
-    matchedProject?.sessions.some((session) => session.id === embeddedSessionId)) {
-    return <CloudCliEmbeddedSession
+    matchedProject && (sessions.some((session) => session.id === embeddedSessionId) || createdSessionId === embeddedSessionId)) {
+    return <>{sidebar}<CloudCliEmbeddedSession
       key={JSON.stringify([association, embeddedSessionId])}
       association={association}
       sessionId={embeddedSessionId}
-      onBack={() => setEmbeddedSessionId(null)}
-    />;
+      onBack={() => { setEmbeddedSessionId(null); setSelectedSessionId(null); }}
+    /></>;
+  }
+  if (sidebarHost !== undefined && association && matchedProject && selectedSessionId && canOpenSelected) {
+    return <>{sidebar}<div style={{ height: "100%", overflow: "auto", padding: 18 }}>
+      <h3>{selectedSession ? sessionTitle(selectedSession) : t("cloudcli.workspace.newCloudSession")}</h3>
+      <CloudCliSessionPreview key={JSON.stringify([association, selectedSessionId])}
+        association={association} sessionId={selectedSessionId} onClose={() => setSelectedSessionId(null)} />
+    </div></>;
   }
 
   return (
-    <div
+    <>{sidebar}<div
       style={{
         height: "100%",
         overflow: "auto",
@@ -187,7 +276,7 @@ export function CloudCliWorkspacePanel({
           <button
             type="button"
             onClick={() => void refresh()}
-            disabled={loading}
+            disabled={loading || creating}
             style={s.modalCancelBtn}
           >
             <RefreshCw size={14} />
@@ -252,7 +341,7 @@ export function CloudCliWorkspacePanel({
                     </button>
                   )}
                   <button type="button" style={s.modalCancelBtn}
-                    onClick={() => setChoosingProject((previous) => !previous)}>
+                    disabled={creating} onClick={() => setChoosingProject((previous) => !previous)}>
                     {t("cloudcli.workspace.chooseAnother")}
                   </button>
                 </div>
@@ -270,6 +359,8 @@ export function CloudCliWorkspacePanel({
                 </div>
                 {matchedProject.sessions.length === 0 ? (
                   <div style={s.hooksPanelHint}>{t("cloudcli.workspace.noSessions")}</div>
+                ) : sidebarHost && association ? (
+                  <p style={s.hooksPanelHint}>{t("cloudcli.workspace.selectCloudTask")}</p>
                 ) : (
                   <div style={{ display: "grid", gap: 8 }}>
                     {matchedProject.sessions.map((session) => (
@@ -358,6 +449,6 @@ export function CloudCliWorkspacePanel({
           </>
         )}
       </div>
-    </div>
+    </div></>
   );
 }

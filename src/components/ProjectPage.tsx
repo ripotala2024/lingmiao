@@ -222,6 +222,7 @@ export function ProjectPage({
   const [showSettings, setShowSettings] = useState(false);
   const [showFileSearch, setShowFileSearch] = useState(false);
   const [taskPanelCollapsed, setTaskPanelCollapsed] = useState(false);
+  const [cloudTaskHost, setCloudTaskHost] = useState<HTMLDivElement | null>(null);
   const [mountedTaskIds, setMountedTaskIds] = useState<Set<string>>(() => new Set());
   const shellRef = useRef<ShellTerminalPanelHandle>(null);
   const pendingCmdRef = useRef<string | null>(null);
@@ -270,7 +271,8 @@ export function ProjectPage({
   );
 
   // 右侧工具栏只承载文件和 Git 视图。技能商店等维护能力由 Harness Doctor 管理。
-  const effectiveRightPanel = rightPanel === "cloudcli" ? null : rightPanel;
+  const cloudTaskMode = rightPanel === "cloudcli";
+  const effectiveRightPanel = cloudTaskMode ? null : rightPanel;
 
   // 只挂载当前选中的任务的 xterm 实例，其他任务通过 snapshot 序列化后卸载。
   // 这样同时只有 1 个 WebGL context 存活，避免长时间运行后 GPU 内存累积。
@@ -452,6 +454,12 @@ export function ProjectPage({
         gitRoots={gitRoots}
         onSelectRoot={setSelectedRoot}
         tasks={projectTasks}
+        cloudTaskMode={cloudTaskMode}
+        cloudTaskHostRef={setCloudTaskHost}
+        onToggleCloudTaskMode={() => {
+          clearFileAndDiff();
+          handleTogglePanel("cloudcli");
+        }}
         selectedId={selectedTaskId}
         isNewTask={isNewTask}
         onNewTask={handleNewTask}
@@ -497,10 +505,11 @@ export function ProjectPage({
               }}
             >
               <CloudCliWorkspacePanel
-                key={project.path}
+                key={JSON.stringify([project.path, project.cloudCliAssociation])}
                 projectPath={project.path}
                 legacyProjectId={project.cloudCliProjectId}
                 association={project.cloudCliAssociation}
+                sidebarHost={cloudTaskHost}
                 onAssociate={(association) =>
                   onAssociateCloudCliProject(project.id, association)
                 }
@@ -616,7 +625,7 @@ export function ProjectPage({
                   task={task}
                   projectPath={project.path}
                   runCount={taskRunCounts[task.id] ?? 0}
-                  visible={visible && isVisible}
+                  visible={visible && isVisible && !cloudTaskMode}
                   projectActive={visible}
                   onCancel={() => onCancelTask(task.id)}
                   onResume={() => onResumeTask(task.id)}

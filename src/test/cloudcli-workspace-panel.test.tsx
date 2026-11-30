@@ -195,6 +195,43 @@ describe("CloudCliWorkspacePanel", () => {
     expect(invokeMock.mock.calls.filter(([name]) => name === "cloudcli_embedded_layout")).toHaveLength(0);
   });
 
+  it("uses the real task sidebar to select a server session without creating a local task", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    try {
+      invokeMock.mockResolvedValueOnce(snapshot()).mockResolvedValueOnce({
+        sessionId: "s1", rows: [], total: 0, hasMore: false, omitted: 0,
+        nativeUrl: "http://127.0.0.1:3001/session/s1",
+      });
+      render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association}
+        sidebarHost={host} onAssociate={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Connect the desktop workspace" }));
+      await screen.findByText("cloudcli.workspace.previewEmpty");
+      expect(invokeMock).toHaveBeenCalledWith("cloudcli_workspace_session_history", { association, sessionId: "s1" });
+    } finally { host.remove(); }
+  });
+
+  it("creates a CloudCLI-owned Codex session once from the task sidebar", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    try {
+      invokeMock.mockResolvedValueOnce(snapshot()).mockResolvedValueOnce({ sessionId: "new-s1" })
+        .mockResolvedValueOnce({ sessionId: "new-s1", rows: [], total: 0, hasMore: false,
+          omitted: 0, nativeUrl: "http://127.0.0.1:3001/session/new-s1" });
+      render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association}
+        sidebarHost={host} onAssociate={vi.fn()} />);
+      fireEvent.change(await screen.findByRole("combobox", { name: "cloudcli.workspace.newProvider" }), { target: { value: "codex" } });
+      const button = screen.getByRole("button", { name: "cloudcli.workspace.newCloudSession" });
+      fireEvent.click(button);
+      fireEvent.click(button);
+      await screen.findByText("cloudcli.workspace.previewEmpty");
+      expect(invokeMock.mock.calls.filter(([command]) => command === "cloudcli_workspace_create_session")).toEqual([
+        ["cloudcli_workspace_create_session", { association, provider: "codex" }],
+      ]);
+      expect(invokeMock).toHaveBeenCalledWith("cloudcli_workspace_session_history", { association, sessionId: "new-s1" });
+    } finally { host.remove(); }
+  });
+
   it("opens the independent CloudCLI fallback from its visible button", async () => {
     invokeMock.mockResolvedValue(snapshot());
     render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association} onAssociate={vi.fn()} />);

@@ -1,9 +1,8 @@
 //! Read-only CloudCLI workspace adapter used by the desktop workbench.
 //!
 //! The APP keeps its project rail and desktop preferences, while CloudCLI remains
-//! authoritative for real projects and sessions. This adapter only reads the
-//! authenticated CloudCLI API. It never reads CloudCLI's database directly and
-//! never starts an agent process.
+//! authoritative for real projects and sessions. This adapter uses the
+//! authenticated CloudCLI API, never its database or a local agent process.
 
 use chrono::Utc;
 use reqwest::Client;
@@ -321,6 +320,71 @@ pub(super) async fn verify_native_session(
     Ok((native_url, token))
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedWorkspaceSession {
+    session_id: String,
+}
+
+fn create_project_path(projects: &[WorkspaceProject], id: &str) -> Result<String, String> {
+    let mut matches = projects.iter().filter(|project| project.project_id == id);
+    let project = matches.next().ok_or_else(|| "cloudcli.workspace.reassociationRequired".to_string())?;
+    if matches.next().is_some() {
+        return Err("cloudcli.workspace.reassociationRequired".into());
+    }
+    let path = project.path.as_deref().filter(|path| !path.trim().is_empty()).unwrap_or(&project.full_path);
+    if path.trim().is_empty() || unique_path_match(projects, path).as_deref() != Some(id) {
+        return Err("cloudcli.workspace.reassociationRequired".into());
+    }
+    Ok(path.to_string())
+}
+
+/// Create a server-owned empty session only; the native CloudCLI composer
+/// sends the first message. No APP task, PTY, local path or automatic POST retry.
+#[tauri::command]
+pub async fn cloudcli_workspace_create_session(
+    association: CloudCliProjectAssociation, provider: String,
+) -> Result<CreatedWorkspaceSession, String> {
+    if !matches!(provider.as_str(), "claude" | "codex") {
+        return Err("cloudcli.workspace.invalidProvider".into());
+    }
+    let _guard = super::webview::LOCAL_WINDOW_GATE.lock().await;
+    let mut config = load_config().ok_or_else(|| "cloudcli.credentials.missing".to_string())?;
+    let base = resolve_base_url(Some(&config)).trim_end_matches('/').to_string();
+    if !scope_matches(&association, &base, config.local_username()) {
+        return Err("cloudcli.workspace.reassociationRequired".into());
+    }
+    // Validate the configured base with the existing route builder.
+    let mut url = session_url(&base, "placeholder", true, false)?;
+    url.path_segments_mut().map_err(|_| "cloudcli.launch.badAddress".to_string())?.pop();
+    let client = Client::builder().timeout(REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none()).build()
+        .map_err(|_| "cloudcli.workspace.failed".to_string())?;
+    config.base_url = base.clone();
+    let token = super::fetch_token(&client, &config).await?;
+    let projects = read_projects(&client, &base, &token).await?;
+    let path = create_project_path(&projects, &association.project_id)?;
+    const current = load_config().ok_or_else(|| "cloudcli.workspace.reassociationRequired".to_string())?;
+    if !scope_matches(&association, resolve_base_url(Some(&current)).trim_end_matches('/'), current.local_username())
+        || current.local_password() != config.local_password()
+    {
+        return Err("cloudcli.workspace.reassociationRequired".into());
+    }
+    // The POST is not idempotent. A lost response may mean success; do not retry.
+    let response = client.post(url).bearer_auth(&token).json(&serde_json::json!({
+        "provider": provider, "projectPath": path, "initialMessage": "", "autoName": false
+    })).send().await.map_err(|_| "cloudcli.workspace.createUncertain".to_string())?;
+    if !response.status().is_success() {
+        return Err("cloudcli.workspace.createUncertain".into());
+    }
+    let envelope = response.json::<ApiEnvelope<CreatedWorkspaceSession>>().await
+        .map_err(|_| "cloudcli.workspace.createUncertain".to_string())?;
+    if !envelope.success || validate_session_id(&envelope.data.session_id).is_err() {
+        return Err("cloudcli.workspace.createUncertain".into());
+    }
+    Ok(envelope.data)
+}
+
 /// Read a bounded, non-persistent preview only after checking both scope and
 /// authoritative session ownership. The browser link contains no credentials.
 #[tauri::command]
@@ -359,6 +423,16 @@ pub async fn cloudcli_workspace_session_history(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn create_uses_only_unique_server_owned_project_path() {
+        let projects = vec![WorkspaceProject { project_id: "p1".into(), full_path: "/server/project".into(), ..WorkspaceProject::default() }];
+        assert_eq!(create_project_path(&projects, "p1").unwrap(), "/server/project");
+        assert!(create_project_path(&projects, "missing").is_err());
+        let mut duplicate = projects.clone();
+        duplicate.push(WorkspaceProject { project_id: "p2".into(), full_path: "/server/project".into(), ..WorkspaceProject::default() });
+        assert!(create_project_path(&duplicate, "p1").is_err());
+    }
 
     #[test]
     fn session_links_preserve_prefix_and_reject_untrusted_paths() {

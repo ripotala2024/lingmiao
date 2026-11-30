@@ -478,6 +478,7 @@ pub fn run() {
                 cloudcli::names::cloudcli_sync_session_names,
                 cloudcli::workspace::cloudcli_workspace_snapshot,
                 cloudcli::workspace::cloudcli_workspace_session_history,
+                cloudcli::workspace::cloudcli_workspace_create_session,
                 cloudcli::discover::cloudcli_discover_sessions,
                 analytics::read_session_metrics,
                 session::read_session_messages,

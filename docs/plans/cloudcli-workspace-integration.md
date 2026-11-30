@@ -102,3 +102,12 @@
 - 主 WebView capability 从 window label 缩小到 webview label，所有 APP 自定义 IPC 另做主视图 label 守卫。实验视图只允许同源顶层导航，拒绝弹新窗口，incognito，不传 token 到 APP 前端。与原生独立窗口共用本机账号变更门禁；关闭失败阻止凭据修改。
 - 主显示区保留 APP 原导航和退出栏，子视图按主区实际 DOM 矩形同步尺寸；先以 1px 创建并隐藏，收到有效布局后显示。前端将生命周期操作串行，切换项目/刷新/退出时回收；遮挡/不可见/尺寸异常时隐藏，正常 resize 不重建。已调整 Dock 唤回对 multiwebview 的主窗口获取。独立窗口仍是降级路径。原生子视图会覆盖 DOM，遮挡检测和 macOS 坐标换算必须实机验收，不能宣称生产可用。
 - 验证构建：macOS 上执行 `LINGMIAO_EXPERIMENTAL_EMBED=1 pnpm tauri dev --features embedded-cloudcli`；同时执行 `cargo check --manifest-path src-tauri/Cargo.toml --features embedded-cloudcli`、默认构建与前端测试。通过项目栏→CloudCLI→会话→主区打开，验收点击、发送消息、文件/Git、缩放、窗口隐藏/唤回、设置弹窗、切项目、快速反复打开关闭、账号变更与恶意页面 IPC 拒绝。未完成真实验收前不默认启用、不清退旧功能。Windows/Linux 内嵌待独立验证。
+
+## Phase 4 增量：原任务侧栏复用 CloudCLI 会话
+
+- 原 TaskPanel 增加明确的 CloudCLI 任务 / 本地任务历史切换。CloudCLI 模式中以同一个工作区快照驱动侧栏，不再复制为 APP Task 记录，隐藏本地新建、批量删除、分支切换等操作入口；本地历史模式仍保留。侧栏选择会话直接进入现有主区原生嵌入（实验）或预览/独立窗口入口。
+- 新建 Claude Code / Codex 会话使用 CloudCLI 已有 POST /api/providers/sessions：后端重新验证账号与项目，使用服务端项目路径，仅创建空会话，实际发送消息仍由 CloudCLI 原生 composer 执行。请求失败或结果不明时不自动重试；先刷新核对。APP 不新建 PTY 或本地任务镜像。新建响应的服务端 ID 可直接打开，无需等待下次项目列表刷新。
+- 当前侧栏使用现有最近 20 条快照，完整历史仍走原生 CloudCLI，后续需接入已存在的项目 sessions 分页 API。没有替换本地历史任务的执行、Shell、文件/Git 或跨项目总览；需真实验收后再切流。默认依旧保留本地历史入口，CloudCLI 模式显式切换。
+- 新增 Rust 服务端路径归属测试、实际侧栏选择及创建按钮回归；未执行真实编译或实机验收。
+
+- 创建后或结果不明时，当前工作区先刷新才能再次创建；这不是服务端幂等保证。旧版 APP 的自动会话发现/导入尚未清退，可能仍为历史兼容生成旧记录；需后续关闭该路径并验收。
