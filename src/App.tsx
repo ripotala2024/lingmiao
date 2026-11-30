@@ -660,7 +660,6 @@ function App() {
       return next;
     });
     setActiveProject(updated);
-    setHubMode(false);
     mountProject(updated.id);
     invoke("init_project_config", { projectPath: project.path }).catch((e: unknown) => {
       showToast(t("toast.initProjectConfigFailed", { error: String(e) }), "warning");
@@ -671,7 +670,6 @@ function App() {
 
   function handleBack() {
     setActiveProject(null);
-    setHubMode(false);
   }
 
   function rejectManagedLocalExecution(projectId: string): boolean {
