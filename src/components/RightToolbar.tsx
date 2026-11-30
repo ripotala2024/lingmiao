@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { IconButton } from "./IconButton";
 import { Folder, Search, GitBranch, History, Settings, Terminal, Cloud } from "lucide-react";
+import type { CloudCliWorkspaceTool } from "../types";
 import { useI18n } from "../i18n";
 import type { RightPanel } from "../hooks/useProjectPanels";
 import { CLOUDCLI_ENABLED } from "../featureFlags";
@@ -12,6 +13,7 @@ export function RightToolbar({
   onToggle,
   terminalActive,
   onToggleTerminal,
+  onOpenCloudTool,
   onOpenSearch,
   onOpenSettings,
   visible,
@@ -20,6 +22,7 @@ export function RightToolbar({
   onToggle: (panel: Exclude<RightPanel, null>) => void;
   terminalActive: boolean;
   onToggleTerminal: () => void;
+  onOpenCloudTool?: (tool: CloudCliWorkspaceTool) => void;
   onOpenSearch: () => void;
   onOpenSettings: () => void;
   /**
@@ -29,6 +32,7 @@ export function RightToolbar({
   visible: boolean;
 }) {
   const { t } = useI18n();
+  const cloudMode = activePanel === "cloudcli";
   const buttons: Array<{
     key: Exclude<RightPanel, null>;
     icon: ReactNode;
@@ -46,19 +50,32 @@ export function RightToolbar({
 
   return (
     <div style={s.rightToolbar}>
-      {buttons.filter((btn) => btn.key !== "cloudcli" || CLOUDCLI_ENABLED).map((btn) => (
+      {buttons.filter((btn) => (btn.key !== "cloudcli" || CLOUDCLI_ENABLED)
+        && (!cloudMode || btn.key !== "git-history")).map((btn) => (
         <IconButton
           key={btn.key}
           icon={btn.icon}
-          title={btn.title}
+          title={cloudMode && btn.key === "files" ? t("cloudcli.workspace.filesTool")
+            : cloudMode && btn.key === "git-changes" ? t("cloudcli.workspace.gitTool") : btn.title}
           active={activePanel === btn.key}
-          onClick={() => onToggle(btn.key)}
+          onClick={() => {
+            if (cloudMode && btn.key !== "cloudcli") {
+              onOpenCloudTool?.(btn.key === "files" ? "files" : "git");
+              return;
+            }
+            onToggle(btn.key);
+          }}
         />
       ))}
 
+      {cloudMode && <IconButton
+        icon={<Terminal size={17} />}
+        title={t("cloudcli.workspace.shellTool")}
+        onClick={() => onOpenCloudTool?.("shell")}
+      />}
       <IconButton
         icon={<Terminal size={17} />}
-        title={t("terminal.title")}
+        title={t(cloudMode ? "cloudcli.workspace.localTerminal" : "terminal.title")}
         active={terminalActive}
         onClick={onToggleTerminal}
       />
@@ -74,7 +91,9 @@ export function RightToolbar({
         </>
       )}
 
-      <IconButton icon={<Search size={17} />} title={t("toolbar.search")} onClick={onOpenSearch} />
+      <IconButton icon={<Search size={17} />}
+        title={t(cloudMode ? "cloudcli.workspace.filesSearchTool" : "toolbar.search")}
+        onClick={cloudMode ? () => onOpenCloudTool?.("files") : onOpenSearch} />
 
       <div style={s.rightToolbarSpacer} />
 

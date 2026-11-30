@@ -2,6 +2,8 @@ import { useMemo, useState, useCallback, useEffect, useRef } from "react";
 import type {
   Project,
   CloudCliProjectAssociation,
+  CloudCliToolHandler,
+  CloudCliWorkspaceTool,
   ProjectAvatarStyle,
   Task,
   AgentType,
@@ -223,6 +225,7 @@ export function ProjectPage({
   const [showFileSearch, setShowFileSearch] = useState(false);
   const [taskPanelCollapsed, setTaskPanelCollapsed] = useState(false);
   const [cloudTaskHost, setCloudTaskHost] = useState<HTMLDivElement | null>(null);
+  const cloudToolHandler = useRef<CloudCliToolHandler | null>(null);
   const [mountedTaskIds, setMountedTaskIds] = useState<Set<string>>(() => new Set());
   const shellRef = useRef<ShellTerminalPanelHandle>(null);
   const pendingCmdRef = useRef<string | null>(null);
@@ -273,6 +276,17 @@ export function ProjectPage({
   // 右侧工具栏只承载文件和 Git 视图。技能商店等维护能力由 Harness Doctor 管理。
   const cloudTaskMode = rightPanel === "cloudcli";
   const effectiveRightPanel = cloudTaskMode ? null : rightPanel;
+  const openCloudTool = useCallback((tool: CloudCliWorkspaceTool) => {
+    if (!visible || !cloudTaskMode) return;
+    const handler = cloudToolHandler.current;
+    if (!handler) {
+      showToast(t("cloudcli.workspace.selectSessionForTool"), "warning");
+      return;
+    }
+    void handler(tool).catch((cause: unknown) => {
+      showToast(t(cause instanceof Error ? cause.message : String(cause)), "warning");
+    });
+  }, [visible, cloudTaskMode, showToast, t]);
 
   // 只挂载当前选中的任务的 xterm 实例，其他任务通过 snapshot 序列化后卸载。
   // 这样同时只有 1 个 WebGL context 存活，避免长时间运行后 GPU 内存累积。
@@ -387,11 +401,15 @@ export function ProjectPage({
   // line 暂由 FileViewer 忽略（后续可扩展跳转到指定行）。
   const handleOpenFileFromTerminal = useCallback(
     (path: string, _line?: number) => {
+      if (cloudTaskMode) {
+        showToast(t("cloudcli.workspace.localFileLink"), "warning");
+        return;
+      }
       const name = path.split(/[\\/]/).pop() || path;
       handleFileSelect(path, name);
       openRightPanel("files");
     },
-    [handleFileSelect, openRightPanel],
+    [handleFileSelect, openRightPanel, cloudTaskMode, showToast, t],
   );
 
   const handleNewTask = useCallback(() => {
@@ -510,6 +528,7 @@ export function ProjectPage({
                 legacyProjectId={project.cloudCliProjectId}
                 association={project.cloudCliAssociation}
                 sidebarHost={cloudTaskHost}
+                toolHandlerRef={cloudToolHandler}
                 onAssociate={(association) =>
                   onAssociateCloudCliProject(project.id, association)
                 }
@@ -722,12 +741,13 @@ export function ProjectPage({
         onToggle={handleTogglePanel}
         terminalActive={showShellTerminal}
         onToggleTerminal={handleToggleShellTerminal}
+        onOpenCloudTool={cloudTaskMode ? openCloudTool : undefined}
         onOpenSearch={() => setShowFileSearch(true)}
         onOpenSettings={() => setShowSettings(true)}
         visible={visible}
       />
 
-      {showFileSearch && (
+      {showFileSearch && !cloudTaskMode && (
         <FileSearchDialog
           projectPath={project.path}
           onFileSelect={handleSearchFileSelect}

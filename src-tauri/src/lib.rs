@@ -470,6 +470,7 @@ pub fn run() {
                 cloudcli::install::cloudcli_env_and_plan,
                 cloudcli::webview::cloudcli_open_window,
                 cloudcli::webview::cloudcli_open_workspace_session,
+                cloudcli::webview::cloudcli_open_workspace_tool,
                 cloudcli::webview::cloudcli_close_window,
                 cloudcli::remotes::cloudcli_list_remotes,
                 cloudcli::remotes::cloudcli_save_remote,

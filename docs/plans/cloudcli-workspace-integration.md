@@ -111,3 +111,10 @@
 - 新增 Rust 服务端路径归属测试、实际侧栏选择及创建按钮回归；未执行真实编译或实机验收。
 
 - 创建后或结果不明时，当前工作区先刷新才能再次创建；这不是服务端幂等保证。旧版 APP 的自动会话发现/导入尚未清退，可能仍为历史兼容生成旧记录；需后续关闭该路径并验收。
+
+## Phase 4/5 增量：原工具栏复用 CloudCLI 文件、Git、Shell
+
+- 核对 CloudCLI 的 WorkspaceMain、WorkspaceTabs、useProjectsState、FileTree、GitPanel、StandaloneShell：现有 /session/:id 页面包含 files/git/shell；启动时读取本地 UI 偏好 activeTab。Git History/Worktree 仅为 Git 内部 React 状态，不存在外部子路由。采用 origin 守卫、allowlist、每视图一次的 activeTab 初始化兼容适配，不构造虚假 URL、不模拟 DOM 点击、不修改 CloudCLI。
+- CloudCLI 任务模式的右侧文件/搜索、Git、Agent Shell 按钮路由到已明确选中的服务端会话，后端复用实例、账号、项目归属校验；缺少会话时明确提示，不自动新建或退回本机。Git 合并为一个入口，History/Worktree 由 CloudCLI 内部选择。APP 本机维护终端仍独立保留；CloudCLI 模式阻止本机终端路径链接误切本地文件工作区。
+- 默认独立原生窗口；可用且尚无子视图时采用实验内嵌初始标签。已有子视图时另开对应工具窗口，不销毁当前原生会话，避免丢草稿、编辑状态或 Shell 连接。原生工具窗口具有与现有会话窗口相同的认证和回收门禁。activeTab 是版本敏感 UI 偏好，不是官方外部切换 API；不保证跨版本兼容，需验证真实同源存储和平台行为。
+- 新增 Rust 标签 allowlist/一次初始化脚本测试、实际右工具栏和会话联动回归测试。未运行真实编译、桌面/移动端操作验收；旧本地模式不清退。

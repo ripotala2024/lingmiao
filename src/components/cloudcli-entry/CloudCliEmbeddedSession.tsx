@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "../../i18n";
-import type { CloudCliProjectAssociation } from "../../types";
+import type { CloudCliProjectAssociation, CloudCliWorkspaceTool } from "../../types";
 import s from "../../styles";
 
 type Bounds = { x: number; y: number; width: number; height: number };
@@ -32,9 +32,10 @@ function measure(host: HTMLElement): Bounds | null {
   return { x, y, width, height };
 }
 
-export function CloudCliEmbeddedSession({ association, sessionId, onBack }: {
+export function CloudCliEmbeddedSession({ association, sessionId, tool, onBack }: {
   association: CloudCliProjectAssociation;
   sessionId: string;
+  tool?: CloudCliWorkspaceTool;
   onBack: () => void;
 }) {
   const { t } = useI18n();
@@ -78,7 +79,7 @@ export function CloudCliEmbeddedSession({ association, sessionId, onBack }: {
     };
     void serial(async () => {
       if (!active) return;
-      await invoke("cloudcli_embedded_open", { association, sessionId, owner });
+      await invoke("cloudcli_embedded_open", { association, sessionId, owner, ...(tool ? { tool } : {}) });
       if (!active) return;
       setReady(true);
       sync();
@@ -98,11 +99,14 @@ export function CloudCliEmbeddedSession({ association, sessionId, onBack }: {
       cancelAnimationFrame(frame);
       close();
     };
-  }, [association, sessionId]);
+  }, [association, sessionId, tool]);
 
   const openSeparate = async () => {
     setOpening(true);
-    try { await invoke("cloudcli_open_workspace_session", { association, sessionId }); }
+    try {
+      if (tool) await invoke("cloudcli_open_workspace_tool", { association, sessionId, tool });
+      else await invoke("cloudcli_open_workspace_session", { association, sessionId });
+    }
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setOpening(false); }
   };

@@ -22,6 +22,10 @@ export interface CloudCliProjectAssociation {
   projectId: string;
 }
 
+/** Native CloudCLI workspace tabs supported by the current compatibility adapter. */
+export type CloudCliWorkspaceTool = "files" | "git" | "shell";
+export type CloudCliToolHandler = (tool: CloudCliWorkspaceTool) => Promise<void>;
+
 /** 项目头像的自定义项，三项全部可选、可组合。 */
 export interface ProjectAvatarStyle {
   /** 预设色板 key；缺省自动分配 */

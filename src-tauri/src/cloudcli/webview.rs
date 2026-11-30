@@ -138,6 +138,39 @@ pub(super) fn injection_script(origin: &str, token: &str) -> String {
     )
 }
 
+/// Allowlisted native tabs. CloudCLI's current workspace hook reads activeTab
+/// from localStorage at startup. This is a version-sensitive UI preference,
+/// not a public deep-link API; do not simulate DOM clicks or invent URL routes.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkspaceTool {
+    Files,
+    Git,
+    Shell,
+}
+
+impl WorkspaceTool {
+    fn tab(self) -> &'static str {
+        match self { Self::Files => "files", Self::Git => "git", Self::Shell => "shell" }
+    }
+}
+
+pub(super) fn workspace_tool_script(origin: &str, token: &str, tool: Option<WorkspaceTool>) -> String {
+    let mut script = injection_script(origin, token);
+    if let Some(tool) = tool {
+        let origin = serde_json::to_string(origin).unwrap_or_else(|_| "null".into());
+        let tab = serde_json::to_string(tool.tab()).unwrap_or_else(|_| "null".into());
+        // One-time initialization per native view. Reloads and navigation must
+        // not force a tab after the user has switched it.
+        let marker = format!("lingmiao-workspace-tool-{}", uuid::Uuid::new_v4());
+        let marker = serde_json::to_string(&marker).unwrap_or_else(|_| "null".into());
+        script.push_str(&format!(
+            "(function () {{ if (window.location.origin !== {origin}) return; try {{ if (!window.sessionStorage.getItem({marker})) {{ window.localStorage.setItem('activeTab', {tab}); window.sessionStorage.setItem({marker}, '1'); }} }} catch (e) {{}} }})();"
+        ));
+    }
+    script
+}
+
 /// 一个 target 的「地址 + 凭据 + 显示名」。
 struct TargetCredentials {
     base: String,
@@ -254,14 +287,38 @@ pub async fn cloudcli_open_workspace_session(
     association: crate::storage::CloudCliProjectAssociation,
     session_id: String,
 ) -> Result<(), String> {
+    open_scoped_native_window(app, association, session_id, None).await
+}
+
+#[tauri::command]
+pub async fn cloudcli_open_workspace_tool(
+    app: tauri::AppHandle,
+    association: crate::storage::CloudCliProjectAssociation,
+    session_id: String,
+    tool: WorkspaceTool,
+) -> Result<(), String> {
+    open_scoped_native_window(app, association, session_id, Some(tool)).await
+}
+
+async fn open_scoped_native_window(
+    app: tauri::AppHandle,
+    association: crate::storage::CloudCliProjectAssociation,
+    session_id: String,
+    tool: Option<WorkspaceTool>,
+) -> Result<(), String> {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
     let _guard = LOCAL_WINDOW_GATE.lock().await;
     let (url, token) = super::workspace::verify_native_session(&association, &session_id).await?;
     let origin = url.origin().ascii_serialization();
-    let script = injection_script(&origin, &token);
+    let script = workspace_tool_script(&origin, &token, tool);
     let label = format!("{SESSION_LABEL_PREFIX}{}", uuid::Uuid::new_v4());
     WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url))
-        .title("CloudCLI · Session")
+        .title(match tool {
+            Some(WorkspaceTool::Files) => "CloudCLI · Files",
+            Some(WorkspaceTool::Git) => "CloudCLI · Git",
+            Some(WorkspaceTool::Shell) => "CloudCLI · Shell",
+            None => "CloudCLI · Session",
+        })
         .inner_size(1200.0, 800.0)
         .incognito(true)
         .on_navigation(move |next| next.origin().ascii_serialization() == origin)
@@ -296,6 +353,20 @@ pub async fn cloudcli_close_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_tools_use_only_allowlisted_tabs_and_one_time_origin_guard() {
+        for (input, tab) in [("files", "files"), ("git", "git"), ("shell", "shell")] {
+            let tool: WorkspaceTool = serde_json::from_value(serde_json::json!(input)).unwrap();
+            let script = workspace_tool_script("https://example.test", "fake-token", Some(tool));
+            assert!(script.contains(&format!("setItem('activeTab', \"{tab}\")")));
+            assert!(script.contains("sessionStorage.getItem"));
+            assert!(script.contains("window.location.origin !== \"https://example.test\""));
+        }
+        assert!(serde_json::from_value::<WorkspaceTool>(serde_json::json!("history")).is_err());
+        assert!(serde_json::from_value::<WorkspaceTool>(serde_json::json!("javascript:bad")).is_err());
+        assert!(!workspace_tool_script("https://example.test", "fake-token", None).contains("activeTab"));
+    }
 
     #[test]
     fn local_revocation_covers_native_sessions_without_touching_main_or_remotes() {

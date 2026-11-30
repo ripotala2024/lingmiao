@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { CloudCliWorkspacePanel } from "../components/CloudCliWorkspacePanel";
 import { APP_SETTINGS_CHANGED_EVENT } from "../components/app-settings/types";
-import type { CloudCliProjectAssociation } from "../types";
+import type { CloudCliProjectAssociation, CloudCliToolHandler } from "../types";
 
 const invokeMock = vi.fn();
 const openUrlMock = vi.fn();
@@ -230,6 +230,58 @@ describe("CloudCliWorkspacePanel", () => {
       ]);
       expect(invokeMock).toHaveBeenCalledWith("cloudcli_workspace_session_history", { association, sessionId: "new-s1" });
     } finally { host.remove(); }
+  });
+
+  it("routes a selected sidebar session to native file/Git/Shell tools without local calls", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const handler: { current: CloudCliToolHandler | null } = { current: null };
+    try {
+      invokeMock.mockImplementation((command: string) => Promise.resolve(
+        command === "cloudcli_workspace_snapshot" ? snapshot() :
+        command === "cloudcli_workspace_session_history" ? {
+          sessionId: "s1", rows: [], total: 0, hasMore: false, omitted: 0,
+          nativeUrl: "http://127.0.0.1:3001/session/s1",
+        } : undefined,
+      ));
+      render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association}
+        sidebarHost={host} toolHandlerRef={handler} onAssociate={vi.fn()} />);
+      const row = await screen.findByRole("button", { name: "Connect the desktop workspace" });
+      await expect(handler.current?.("files")).rejects.toThrow("cloudcli.workspace.selectSessionForTool");
+      fireEvent.click(row);
+      await screen.findByText("cloudcli.workspace.previewEmpty");
+      for (const tool of ["files", "git", "shell"] as const) {
+        await act(async () => { await handler.current?.(tool); });
+        expect(invokeMock).toHaveBeenCalledWith("cloudcli_open_workspace_tool", { association, sessionId: "s1", tool });
+      }
+      expect(invokeMock.mock.calls.map(([name]) => name).every((name) => [
+        "cloudcli_workspace_snapshot", "cloudcli_workspace_session_history", "cloudcli_open_workspace_tool",
+      ].includes(name))).toBe(true);
+    } finally { host.remove(); }
+  });
+
+  it("keeps an active native child alive when opening a tool window", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const handler: { current: CloudCliToolHandler | null } = { current: null };
+    invokeMock.mockImplementation((command: string) => Promise.resolve(
+      command === "cloudcli_workspace_snapshot" ? snapshot({ embeddedAvailable: true }) : undefined,
+    ));
+    const view = render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association}
+      sidebarHost={host} toolHandlerRef={handler} onAssociate={vi.fn()} />);
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "Connect the desktop workspace" }));
+      await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("cloudcli_embedded_open", {
+        association, sessionId: "s1", owner: expect.any(String),
+      }));
+      await act(async () => { await handler.current?.("git"); });
+      expect(invokeMock).toHaveBeenCalledWith("cloudcli_open_workspace_tool", { association, sessionId: "s1", tool: "git" });
+      expect(invokeMock.mock.calls.filter(([name]) => name === "cloudcli_embedded_open")).toHaveLength(1);
+      expect(invokeMock.mock.calls.filter(([name]) => name === "cloudcli_embedded_close")).toHaveLength(0);
+    } finally {
+      view.unmount();
+      host.remove();
+    }
   });
 
   it("opens the independent CloudCLI fallback from its visible button", async () => {

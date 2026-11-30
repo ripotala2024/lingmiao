@@ -51,6 +51,7 @@ pub(super) fn revoke_all(app: &tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn cloudcli_embedded_open(
     app: tauri::AppHandle, association: CloudCliProjectAssociation, session_id: String, owner: String,
+    tool: Option<super::webview::WorkspaceTool>,
 ) -> Result<(), String> {
     if !available() { return Err("cloudcli.workspace.embedUnavailable".into()); }
     #[cfg(all(feature = "embedded-cloudcli", target_os = "macos"))]
@@ -62,7 +63,7 @@ pub async fn cloudcli_embedded_open(
         let main = app.get_window("main").ok_or_else(|| "cloudcli.workspace.embedFailed".to_string())?;
         revoke_all(&app)?;
         let origin = url.origin().ascii_serialization();
-        let script = super::webview::injection_script(&origin, &token);
+        let script = super::webview::workspace_tool_script(&origin, &token, tool);
         let builder = WebviewBuilder::new(name, WebviewUrl::External(url))
             .incognito(true)
             .focused(false)
@@ -81,7 +82,7 @@ pub async fn cloudcli_embedded_open(
     }
     #[cfg(not(all(feature = "embedded-cloudcli", target_os = "macos")))]
     {
-        let _ = (app, association, session_id, owner);
+        let _ = (app, association, session_id, owner, tool);
         Err("cloudcli.workspace.embedUnavailable".into())
     }
 }
