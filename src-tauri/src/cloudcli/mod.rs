@@ -295,13 +295,31 @@ fn validate_session_id(id: &str) -> Result<(), String> {
 }
 
 /// 接管三端点的 URL。**前缀是 `/api/providers`**——设计文档省略了它，漏掉直接 404。
-fn build_handoff_url(base: &str, session_id: &str, suffix: &str) -> String {
-    format!(
-        "{}/api/providers/sessions/{}/{}",
-        base.trim_end_matches('/'),
-        session_id,
-        suffix
-    )
+///
+/// 用 URL 的 path segments 追加路由，保留反向代理的既有 path 前缀并拒绝
+/// userinfo/query/fragment。旧的字符串拼接会把 `https://host/cloudcli` 误写成
+/// `https://host/api/...\`，在带前缀部署上静默 404。
+fn build_handoff_url(base: &str, session_id: &str, suffix: &str) -> Result<String, String> {
+    validate_session_id(session_id)?;
+    if !matches!(suffix, "handoff-eligibility" | "handoff" | "handback") {
+        return Err("cloudcli.launch.badAddress".into());
+    }
+    let mut url = reqwest::Url::parse(base.trim())
+        .map_err(|_| "cloudcli.launch.badAddress".to_string())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("cloudcli.launch.badAddress".into());
+    }
+    url.path_segments_mut()
+        .map_err(|_| "cloudcli.launch.badAddress".to_string())?
+        .pop_if_empty()
+        .extend(["api", "providers", "sessions", session_id, suffix]);
+    Ok(url.to_string())
 }
 
 // ── 响应结构 ─────────────────────────────────────────────────────────────────
@@ -607,7 +625,7 @@ pub async fn cloudcli_handoff_eligibility(
         &resolve_base_url(Some(&cfg)),
         &session_id,
         "handoff-eligibility",
-    );
+    )?;
     let (status, body) = authed_request(reqwest::Method::GET, &url, &cfg).await?;
     match classify_eligibility_status(status) {
         EligibilityOutcome::NoVerdict => Ok(None),
@@ -634,7 +652,7 @@ pub async fn cloudcli_hand_off_session(session_id: String) -> Result<(), String>
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "未配置 CloudCLI 凭据".to_string())?;
-    let url = build_handoff_url(&resolve_base_url(Some(&cfg)), &session_id, "handoff");
+    let url = build_handoff_url(&resolve_base_url(Some(&cfg)), &session_id, "handoff")?;
     let (status, body) = authed_request(reqwest::Method::POST, &url, &cfg).await?;
     match status {
         Some(s) if (200..300).contains(&s) => Ok(()),
@@ -653,7 +671,7 @@ pub async fn cloudcli_hand_back_session(session_id: String) -> Result<HandbackRe
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "未配置 CloudCLI 凭据".to_string())?;
-    let url = build_handoff_url(&resolve_base_url(Some(&cfg)), &session_id, "handback");
+    let url = build_handoff_url(&resolve_base_url(Some(&cfg)), &session_id, "handback")?;
     let (status, body) = authed_request(reqwest::Method::POST, &url, &cfg).await?;
     match status {
         Some(s) if (200..300).contains(&s) => {
