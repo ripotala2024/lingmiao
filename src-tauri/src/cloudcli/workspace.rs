@@ -593,13 +593,19 @@ fn snapshot_owner(projects: &[WorkspaceProject], session_id: &str) -> Option<(St
     Some(owner)
 }
 
-fn record_run(projects: &mut [ObservedProject], run: RunningSession, owner: String, summary: Option<String>) {
+fn record_run(projects: &mut [ObservedProject], run: RunningSession, owner: String, summary: Option<String>) -> bool {
     if let Some(project) = projects.iter_mut().find(|p| p.available && p.project_id == owner) {
         project.running.push(ObservedRun {
             session_id: run.session_id, provider: run.provider, started_at: run.started_at,
             background: run.background, can_interrupt: run.can_interrupt,
             status_text: run.status_text, summary,
         });
+        true
+    } else {
+        // The session details may resolve to a project that is not linked in
+        // this APP. Keep it unresolved instead of making the overview look
+        // complete for an activity it intentionally excludes.
+        false
     }
 }
 
@@ -661,8 +667,9 @@ pub async fn cloudcli_workspace_overview(
             let Ok(details) = read_envelope::<OverviewSessionDetails>(&client, url, &token).await else { continue; };
             if details.session_id != run.session_id { continue; }
             let Some(project) = details.project else { continue; };
-            record_run(&mut result, run, project.project_id, details.summary);
-            unresolved -= 1;
+            if record_run(&mut result, run, project.project_id, details.summary) {
+                unresolved -= 1;
+            }
         }
     }).await;
     require_current(&scope.target, &config)?;
@@ -697,6 +704,20 @@ mod tests {
         record_run(&mut result, RunningSession { session_id: "s1".into(), provider: "claude".into(),
             started_at: 1, background: true, can_interrupt: Some(false), status_text: None }, owner, summary);
         assert!(result[0].running[0].background);
+        assert!(!record_run(
+            &mut result,
+            RunningSession {
+                session_id: "s3".into(),
+                provider: "claude".into(),
+                started_at: 1,
+                background: false,
+                can_interrupt: None,
+                status_text: None,
+            },
+            "unlinked".into(),
+            None,
+        ));
+        assert!(result.iter().all(|project| project.running.iter().all(|run| run.session_id != "s3")));
         assert_eq!(running_url("https://box.example/ai/").unwrap().as_str(), "https://box.example/ai/api/providers/sessions/running");
     }
 
