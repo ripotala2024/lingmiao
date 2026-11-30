@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ExternalLink, RefreshCw, Cloud, CircleAlert } from "lucide-react";
 import { useI18n } from "../i18n";
 import s from "../styles";
+import type { CloudCliProjectAssociation } from "../types";
+import { APP_SETTINGS_CHANGED_EVENT } from "./app-settings/types";
 
 type CloudCliWorkspaceSession = {
   id: string;
@@ -27,6 +29,7 @@ type CloudCliWorkspaceProject = {
 
 type CloudCliWorkspaceSnapshot = {
   baseUrl: string;
+  accountUsername: string;
   projects: CloudCliWorkspaceProject[];
   matchedProjectId?: string | null;
   fetchedAt: string;
@@ -42,48 +45,84 @@ function projectPath(project: CloudCliWorkspaceProject): string {
 
 export function CloudCliWorkspacePanel({
   projectPath: appProjectPath,
-  associatedProjectId,
+  legacyProjectId,
+  association,
   onAssociate,
 }: {
   projectPath: string;
-  associatedProjectId?: string;
-  onAssociate: (projectId: string) => void;
+  legacyProjectId?: string;
+  association?: CloudCliProjectAssociation;
+  onAssociate: (association: CloudCliProjectAssociation) => void;
 }) {
   const { t } = useI18n();
   const [snapshot, setSnapshot] = useState<CloudCliWorkspaceSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [choosingProject, setChoosingProject] = useState(false);
+  const requestSequence = useRef(0);
 
   const refresh = useCallback(async () => {
+    const sequence = ++requestSequence.current;
     setLoading(true);
+    setSnapshot(null);
     setError(null);
     try {
       const next = await invoke<CloudCliWorkspaceSnapshot>("cloudcli_workspace_snapshot", {
         projectPath: appProjectPath,
       });
+      if (requestSequence.current !== sequence) return;
+      if (!next || !Array.isArray(next.projects) || !next.baseUrl || !next.accountUsername) {
+        throw new Error("cloudcli.workspace.invalidResponse");
+      }
       setSnapshot(next);
     } catch (cause) {
+      if (requestSequence.current !== sequence) return;
       setSnapshot(null);
-      setError(String(cause));
+      setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setLoading(false);
+      if (requestSequence.current === sequence) setLoading(false);
     }
   }, [appProjectPath]);
 
   useEffect(() => {
     void refresh();
+    const onChanged = () => void refresh();
+    window.addEventListener(APP_SETTINGS_CHANGED_EVENT, onChanged);
+    return () => {
+      window.removeEventListener(APP_SETTINGS_CHANGED_EVENT, onChanged);
+      // A slow response from an old project or account must never win.
+      requestSequence.current++;
+    };
   }, [refresh]);
 
   const matchedProject = useMemo(() => {
     if (!snapshot) return null;
-    const associated = associatedProjectId
-      ? snapshot.projects.find((project) => project.projectId === associatedProjectId)
-      : null;
-    return associated ?? snapshot.projects.find(
+    if (association) {
+      if (
+        association.target !== "local" ||
+        association.baseUrl !== snapshot.baseUrl ||
+        association.accountUsername !== snapshot.accountUsername
+      ) return null;
+      return snapshot.projects.find((project) => project.projectId === association.projectId) ?? null;
+    }
+    // Legacy IDs have no instance/account scope. Never silently reuse or fall back.
+    if (legacyProjectId) return null;
+    return snapshot.projects.find(
       (project) => project.projectId === snapshot.matchedProjectId,
     ) ?? null;
-  }, [associatedProjectId, snapshot]);
+  }, [association, legacyProjectId, snapshot]);
+
+  const associate = (projectId: string) => {
+    if (!snapshot || loading) return;
+    onAssociate({
+      target: "local",
+      baseUrl: snapshot.baseUrl,
+      accountUsername: snapshot.accountUsername,
+      projectId,
+    });
+    setChoosingProject(false);
+  };
 
   const openCloudCli = async () => {
     setOpening(true);
@@ -175,11 +214,30 @@ export function CloudCliWorkspacePanel({
               <div style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}>
                 {matchedProject ? projectPath(matchedProject) : appProjectPath}
               </div>
+              <div style={{ marginTop: 8, fontSize: 12, overflowWrap: "anywhere" }}>
+                {snapshot.baseUrl} · {snapshot.accountUsername}
+              </div>
               <div style={{ marginTop: 8, fontSize: 12, color: "var(--text-secondary)" }}>
                 {matchedProject
                   ? t("cloudcli.workspace.matched", { name: matchedProject.displayName })
-                  : t("cloudcli.workspace.unmatched")}
+                  : t(association || legacyProjectId
+                      ? "cloudcli.workspace.reassociationRequired"
+                      : "cloudcli.workspace.unmatched")}
               </div>
+              {matchedProject && (
+                <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                  {!association && (
+                    <button type="button" style={s.modalCancelBtn}
+                      onClick={() => associate(matchedProject.projectId)}>
+                      {t("cloudcli.workspace.associate")}
+                    </button>
+                  )}
+                  <button type="button" style={s.modalCancelBtn}
+                    onClick={() => setChoosingProject((previous) => !previous)}>
+                    {t("cloudcli.workspace.chooseAnother")}
+                  </button>
+                </div>
+              )}
             </div>
 
             {matchedProject ? (
@@ -224,13 +282,13 @@ export function CloudCliWorkspacePanel({
               <div style={s.hooksPanelHint}>{t("cloudcli.workspace.associationHint")}</div>
             )}
 
-            {snapshot.projects.length > 0 && !matchedProject && (
+            {snapshot.projects.length > 0 && (!matchedProject || choosingProject) && (
               <section style={{ marginTop: 18 }}>
                 <h3 style={{ margin: "0 0 10px", fontSize: 15 }}>
                   {t("cloudcli.workspace.availableProjects")}
                 </h3>
                 <div style={{ display: "grid", gap: 8 }}>
-                  {snapshot.projects.slice(0, 20).map((project) => (
+                  {snapshot.projects.map((project) => (
                     <div
                       key={project.projectId}
                       style={{
@@ -244,7 +302,7 @@ export function CloudCliWorkspacePanel({
                         <button
                           type="button"
                           style={s.modalCancelBtn}
-                          onClick={() => onAssociate(project.projectId)}
+                          onClick={() => associate(project.projectId)}
                         >
                           {t("cloudcli.workspace.associate")}
                         </button>

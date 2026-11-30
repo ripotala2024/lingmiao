@@ -9,7 +9,7 @@ use chrono::Utc;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
-use super::{cached_or_fresh_token, load_config, resolve_base_url, REQUEST_TIMEOUT};
+use super::{launch_token_for, load_config, resolve_base_url, REQUEST_TIMEOUT};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
@@ -53,6 +53,7 @@ pub struct WorkspaceProject {
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceSnapshot {
     pub base_url: String,
+    pub account_username: String,
     pub projects: Vec<WorkspaceProject>,
     pub matched_project_id: Option<String>,
     pub fetched_at: String,
@@ -73,6 +74,21 @@ fn project_matches_path(project: &WorkspaceProject, requested_path: &str) -> boo
         .flatten()
         .map(normalize_path)
         .any(|candidate| !candidate.is_empty() && candidate == requested)
+}
+
+fn unique_path_match(projects: &[WorkspaceProject], requested_path: &str) -> Option<String> {
+    let mut matches = projects.iter().filter(|project| project_matches_path(project, requested_path));
+    let first = matches.next()?;
+    if matches.next().is_some() || first.project_id.is_empty() {
+        return None;
+    }
+    Some(first.project_id.clone())
+}
+
+fn allows_local_path_match(base_url: &str) -> bool {
+    reqwest::Url::parse(base_url).ok().is_some_and(|url| {
+        matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+    })
 }
 
 async fn read_projects(
@@ -118,18 +134,20 @@ pub async fn cloudcli_workspace_snapshot(
         .timeout(REQUEST_TIMEOUT)
         .build()
         .map_err(|_| "cloudcli.workspace.failed".to_string())?;
-    let token = cached_or_fresh_token(&client, &config).await?;
-    let base_url = resolve_base_url(Some(&config));
+    // Capture the address once: the token and snapshot must refer to the same target.
+    let base_url = resolve_base_url(Some(&config)).trim_end_matches('/').to_string();
+    let account_username = config.local_username().to_string();
+    let token = launch_token_for(&base_url, &account_username, config.local_password()).await?;
     let projects = read_projects(&client, &base_url, &token).await?;
-    let matched_project_id = project_path.as_deref().and_then(|path| {
-        projects
-            .iter()
-            .find(|project| project_matches_path(project, path))
-            .map(|project| project.project_id.clone())
-    });
+    let matched_project_id = if allows_local_path_match(&base_url) {
+        project_path.as_deref().and_then(|path| unique_path_match(&projects, path))
+    } else {
+        None
+    };
 
     Ok(WorkspaceSnapshot {
         base_url,
+        account_username,
         projects,
         matched_project_id,
         fetched_at: Utc::now().to_rfc3339(),
@@ -149,6 +167,32 @@ mod tests {
         };
         assert!(project_matches_path(&project, "/work/app"));
         assert!(!project_matches_path(&project, "/work/other"));
+    }
+
+    #[test]
+    fn ambiguous_path_does_not_auto_associate() {
+        let projects = [
+            WorkspaceProject {
+                project_id: "p1".into(),
+                full_path: "/work/app".into(),
+                ..WorkspaceProject::default()
+            },
+            WorkspaceProject {
+                project_id: "p2".into(),
+                full_path: "/work/app/".into(),
+                ..WorkspaceProject::default()
+            },
+        ];
+        assert_eq!(unique_path_match(&projects, "/work/app"), None);
+        assert_eq!(unique_path_match(&projects[..1], "/work/app"), Some("p1".into()));
+    }
+
+    #[test]
+    fn only_loopback_addresses_allow_automatic_path_matching() {
+        assert!(allows_local_path_match("http://127.0.0.1:3001"));
+        assert!(allows_local_path_match("http://localhost:3001"));
+        assert!(!allows_local_path_match("https://remote.example"));
+        assert!(!allows_local_path_match("http://localhost.example"));
     }
 
     #[test]

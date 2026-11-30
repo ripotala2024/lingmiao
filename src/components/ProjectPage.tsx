@@ -1,6 +1,7 @@
 import { useMemo, useState, useCallback, useEffect, useRef } from "react";
 import type {
   Project,
+  CloudCliProjectAssociation,
   ProjectAvatarStyle,
   Task,
   AgentType,
@@ -104,7 +105,7 @@ export function ProjectPage({
   onExitSkillHub,
 }: {
   project: Project;
-  onAssociateCloudCliProject: (projectId: string, cloudCliProjectId: string) => void;
+  onAssociateCloudCliProject: (projectId: string, association: CloudCliProjectAssociation) => void;
   visible?: boolean;
   allProjects?: Project[];
   otherProjects?: Project[];
@@ -486,7 +487,7 @@ export function ProjectPage({
       />
       <div style={s.mainContent}>
         <div style={s.projectMainStage}>
-          {rightPanel === "cloudcli" && (
+          {visible && rightPanel === "cloudcli" && (
             <div
               style={{
                 position: "absolute",
@@ -496,10 +497,12 @@ export function ProjectPage({
               }}
             >
               <CloudCliWorkspacePanel
+                key={project.path}
                 projectPath={project.path}
-                associatedProjectId={project.cloudCliProjectId}
-                onAssociate={(cloudCliProjectId) =>
-                  onAssociateCloudCliProject(project.id, cloudCliProjectId)
+                legacyProjectId={project.cloudCliProjectId}
+                association={project.cloudCliAssociation}
+                onAssociate={(association) =>
+                  onAssociateCloudCliProject(project.id, association)
                 }
               />
             </div>

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { visibleAgents } from "../components/new-task/AgentPermSelector";
 import { visibleNavItems } from "../components/AppSettingsDialog";
 import { RightToolbar } from "../components/RightToolbar";
@@ -45,10 +45,11 @@ describe("happy 下线开关", () => {
   });
 
   it("右栏只保留项目文件、Git、终端和 CloudCLI 入口", () => {
+    const onToggle = vi.fn();
     render(
       <RightToolbar
         activePanel={null}
-        onToggle={() => {}}
+        onToggle={onToggle}
         terminalActive={false}
         onToggleTerminal={() => {}}
         onOpenSearch={() => {}}
@@ -60,7 +61,8 @@ describe("happy 下线开关", () => {
     expect(screen.queryByTitle("toolbar.runScripts")).toBeNull();
     expect(screen.queryByTitle("toolbar.skillStore")).toBeNull();
     expect(screen.getByTitle("toolbar.gitChanges")).toBeTruthy();
-    expect(screen.getByTitle("toolbar.cloudcliWorkspace")).toBeTruthy();
+    fireEvent.click(screen.getByTitle("toolbar.cloudcliWorkspace"));
+    expect(onToggle).toHaveBeenCalledWith("cloudcli");
     expect(screen.getByTitle("terminal.title")).toBeTruthy();
   });
 });

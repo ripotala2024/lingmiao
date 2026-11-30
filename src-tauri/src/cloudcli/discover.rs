@@ -432,6 +432,8 @@ mod tests {
             last_opened_at: 0,
             hidden_from_rail: false,
             avatar: None,
+            cloudcli_project_id: None,
+            cloudcli_association: None,
         }
     }
 

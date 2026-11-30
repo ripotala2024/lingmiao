@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   Project,
+  CloudCliProjectAssociation,
   Task,
   TaskStatus,
   AgentType,
@@ -1544,10 +1545,10 @@ function App() {
     });
   }
 
-  function handleAssociateCloudCliProject(projectId: string, cloudCliProjectId: string) {
+  function handleAssociateCloudCliProject(projectId: string, cloudCliAssociation: CloudCliProjectAssociation) {
     setProjects((prev) => {
       const next = prev.map((project) =>
-        project.id === projectId ? { ...project, cloudCliProjectId } : project,
+        project.id === projectId ? { ...project, cloudCliAssociation, cloudCliProjectId: undefined } : project,
       );
       persistProjects(next, showToast, formatSaveProjectsError);
       return next;

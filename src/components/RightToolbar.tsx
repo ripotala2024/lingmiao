@@ -46,7 +46,7 @@ export function RightToolbar({
 
   return (
     <div style={s.rightToolbar}>
-      {buttons.map((btn) => (
+      {buttons.filter((btn) => btn.key !== "cloudcli" || CLOUDCLI_ENABLED).map((btn) => (
         <IconButton
           key={btn.key}
           icon={btn.icon}

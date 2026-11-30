@@ -26,9 +26,21 @@ pub struct Project {
     // 缺省 None，序列化时省略，旧数据无需迁移。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<ProjectAvatar>,
-    /// Stable CloudCLI project association. The APP stores only the reference.
+    /// Legacy unscoped reference, retained for old project records and rollback.
     #[serde(rename = "cloudCliProjectId", default, skip_serializing_if = "Option::is_none")]
     pub cloudcli_project_id: Option<String>,
+    /// Non-secret association; never persist session data or authentication tokens here.
+    #[serde(rename = "cloudCliAssociation", default, skip_serializing_if = "Option::is_none")]
+    pub cloudcli_association: Option<CloudCliProjectAssociation>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudCliProjectAssociation {
+    pub target: String,
+    pub base_url: String,
+    pub account_username: String,
+    pub project_id: String,
 }
 
 /// 项目头像自定义项（颜色 key / emoji / 缩写），三项全部可选。
