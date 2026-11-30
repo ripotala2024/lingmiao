@@ -131,7 +131,8 @@ fn unique_path_match(projects: &[WorkspaceProject], requested_path: &str) -> Opt
 
 fn allows_local_path_match(base_url: &str) -> bool {
     reqwest::Url::parse(base_url).ok().is_some_and(|url| {
-        matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+        // url::Url::host_str() returns "::1" for a bracketed IPv6 host.
+        matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1" | "[::1]"))
     })
 }
 
@@ -819,6 +820,7 @@ mod tests {
     fn only_loopback_addresses_allow_automatic_path_matching() {
         assert!(allows_local_path_match("http://127.0.0.1:3001"));
         assert!(allows_local_path_match("http://localhost:3001"));
+        assert!(allows_local_path_match("http://[::1]:3001"));
         assert!(!allows_local_path_match("https://remote.example"));
         assert!(!allows_local_path_match("http://localhost.example"));
     }
