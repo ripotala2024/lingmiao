@@ -1,5 +1,7 @@
 import { useState, useMemo } from "react";
-import { Search, FolderOpen, GitBranch, Layers, Plus, Clock } from "lucide-react";
+import { Search, FolderOpen, GitBranch, Layers, Plus, Clock, Activity } from "lucide-react";
+import { CloudCliOverview } from "./welcome/CloudCliOverview";
+import { CLOUDCLI_ENABLED } from "../featureFlags";
 import type {
   Project,
   Task,
@@ -146,7 +148,7 @@ export function WelcomePage({
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
-  const [view, setView] = useState<"projects" | "timeline">("projects");
+  const [view, setView] = useState<"projects" | "timeline" | "cloudcli">("projects");
 
   const filtered = useMemo(() => {
     if (!query.trim()) return projects;
@@ -188,6 +190,12 @@ export function WelcomePage({
               active={view === "timeline"}
               onClick={() => setView("timeline")}
             />
+            {CLOUDCLI_ENABLED && <SidebarItem
+              icon={<Activity size={15} />}
+              label={t("cloudcli.overview.title")}
+              active={view === "cloudcli"}
+              onClick={() => setView("cloudcli")}
+            />}
           </nav>
 
           <div style={s.sidebarFooter}>
@@ -215,7 +223,9 @@ export function WelcomePage({
           </div>
         </div>
 
-        {view === "timeline" ? (
+        {view === "cloudcli" ? (
+          <CloudCliOverview projects={allProjects} onProjectClick={onProjectClick} />
+        ) : view === "timeline" ? (
           <TimelineView
             projects={allProjects}
             tasks={tasks}

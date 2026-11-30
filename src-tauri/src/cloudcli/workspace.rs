@@ -515,9 +515,189 @@ pub async fn cloudcli_workspace_session_history(
     preview_rows(page, &session_id, native_url)
 }
 
+// Running is an observation, not a task lifecycle. Missing rows never mean
+// "completed"; failed owner lookups make the observation incomplete.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunningSession {
+    session_id: String,
+    provider: String,
+    started_at: i64,
+    #[serde(default)]
+    background: bool,
+    #[serde(default)]
+    can_interrupt: Option<bool>,
+    #[serde(default)]
+    status_text: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RunningSessions {
+    sessions: Vec<RunningSession>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OverviewSessionDetails {
+    session_id: String,
+    project: Option<SessionProject>,
+    #[serde(default)]
+    summary: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservedRun {
+    session_id: String,
+    provider: String,
+    started_at: i64,
+    background: bool,
+    can_interrupt: Option<bool>,
+    status_text: Option<String>,
+    summary: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservedProject {
+    project_id: String,
+    available: bool,
+    running: Vec<ObservedRun>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceOverview {
+    target: String,
+    observed_at: String,
+    unresolved: usize,
+    projects: Vec<ObservedProject>,
+}
+
+fn overview_projects(projects: &[WorkspaceProject], requested: &[String]) -> Vec<ObservedProject> {
+    let mut unique = std::collections::HashSet::new();
+    requested.iter().filter(|id| unique.insert((*id).clone())).map(|id| ObservedProject {
+        project_id: id.clone(),
+        available: projects.iter().filter(|p| &p.project_id == id).count() == 1,
+        running: Vec::new(),
+    }).collect()
+}
+
+fn snapshot_owner(projects: &[WorkspaceProject], session_id: &str) -> Option<(String, Option<String>)> {
+    let mut found = projects.iter().filter_map(|p| {
+        p.sessions.iter().find(|s| s.id == session_id).map(|s| (p.project_id.clone(), s.summary.clone()))
+    });
+    let owner = found.next()?;
+    if found.next().is_some() { return None; }
+    Some(owner)
+}
+
+fn record_run(projects: &mut [ObservedProject], run: RunningSession, owner: String, summary: Option<String>) {
+    if let Some(project) = projects.iter_mut().find(|p| p.available && p.project_id == owner) {
+        project.running.push(ObservedRun {
+            session_id: run.session_id, provider: run.provider, started_at: run.started_at,
+            background: run.background, can_interrupt: run.can_interrupt,
+            status_text: run.status_text, summary,
+        });
+    }
+}
+
+fn running_url(base: &str) -> Result<reqwest::Url, String> {
+    let mut url = validated_base_url(base)?;
+    url.path_segments_mut().map_err(|_| "cloudcli.launch.badAddress".to_string())?
+        .pop_if_empty().extend(["api", "providers", "sessions", "running"]);
+    Ok(url)
+}
+
+/// One read-only observation per exact instance/account group. No mutation,
+/// local DB access or WebSocket control. Only linked project rows are returned.
+#[tauri::command]
+pub async fn cloudcli_workspace_overview(
+    associations: Vec<CloudCliProjectAssociation>,
+) -> Result<WorkspaceOverview, String> {
+    let scope = associations.first().ok_or_else(|| "cloudcli.workspace.reassociationRequired".to_string())?;
+    if associations.len() > 500 || associations.iter().any(|a|
+        a.target != scope.target || a.base_url != scope.base_url ||
+        a.account_username != scope.account_username || validate_session_id(&a.project_id).is_err()
+    ) {
+        return Err("cloudcli.workspace.reassociationRequired".into());
+    }
+    let config = target_config(&scope.target)?;
+    if !scope_matches(scope, &config.base_url, config.local_username()) {
+        return Err("cloudcli.workspace.reassociationRequired".into());
+    }
+    let url = running_url(&config.base_url)?;
+    let client = Client::builder().timeout(REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none()).build()
+        .map_err(|_| "cloudcli.workspace.failed".to_string())?;
+    let token = super::fetch_token_uncached(&client, &config).await?;
+    let projects = read_projects(&client, &config.base_url, &token).await?;
+    let active: RunningSessions = read_envelope(&client, url, &token).await?;
+    let observed_at = Utc::now().to_rfc3339();
+    let requested: Vec<String> = associations.iter().map(|a| a.project_id.clone()).collect();
+    let mut result = overview_projects(&projects, &requested);
+    let mut seen = std::collections::HashSet::new();
+    let mut pending = Vec::new();
+    let mut unresolved: usize = 0;
+    for run in active.sessions {
+        if validate_session_id(&run.session_id).is_err() {
+            unresolved += 1;
+            continue;
+        }
+        if !seen.insert(run.session_id.clone()) { continue; }
+        if let Some((owner, summary)) = snapshot_owner(&projects, &run.session_id) {
+            record_run(&mut result, run, owner, summary);
+        } else {
+            pending.push(run);
+        }
+    }
+    // Recent snapshots are only an optimization, not a limit on active
+    // sessions. Bound fallback work and keep partial results on timeout.
+    unresolved += pending.len();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(12), async {
+        for run in pending.into_iter().take(40) {
+            let Ok(url) = session_url(&config.base_url, &run.session_id, true, false) else { continue; };
+            let Ok(details) = read_envelope::<OverviewSessionDetails>(&client, url, &token).await else { continue; };
+            if details.session_id != run.session_id { continue; }
+            let Some(project) = details.project else { continue; };
+            record_run(&mut result, run, project.project_id, details.summary);
+            unresolved -= 1;
+        }
+    }).await;
+    require_current(&scope.target, &config)?;
+    Ok(WorkspaceOverview { target: scope.target.clone(), observed_at, unresolved, projects: result })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overview_groups_only_linked_projects_and_does_not_guess_missing_owners() {
+        let projects = vec![WorkspaceProject {
+            project_id: "p1".into(),
+            sessions: vec![WorkspaceSession { id: "s1".into(), summary: Some("hello".into()), ..WorkspaceSession::default() }],
+            ..WorkspaceProject::default()
+        }, WorkspaceProject {
+            project_id: "p2".into(),
+            sessions: vec![WorkspaceSession { id: "s2".into(), ..WorkspaceSession::default() }],
+            ..WorkspaceProject::default()
+        }];
+        let mut result = overview_projects(&projects, &["p1".into(), "p1".into(), "missing".into()]);
+        assert_eq!(result.len(), 2);
+        assert!(result[0].available);
+        assert!(!result[1].available);
+        assert!(snapshot_owner(&projects, "older").is_none());
+        let (owner, summary) = snapshot_owner(&projects, "s2").unwrap();
+        record_run(&mut result, RunningSession { session_id: "s2".into(), provider: "codex".into(),
+            started_at: 1, background: false, can_interrupt: None, status_text: None }, owner, summary);
+        assert!(result[0].running.is_empty());
+        let (owner, summary) = snapshot_owner(&projects, "s1").unwrap();
+        record_run(&mut result, RunningSession { session_id: "s1".into(), provider: "claude".into(),
+            started_at: 1, background: true, can_interrupt: Some(false), status_text: None }, owner, summary);
+        assert!(result[0].running[0].background);
+        assert_eq!(running_url("https://box.example/ai/").unwrap().as_str(), "https://box.example/ai/api/providers/sessions/running");
+    }
 
     #[test]
     fn project_paging_uses_fixed_path_and_keeps_deployment_prefix() {
