@@ -537,6 +537,17 @@ pub async fn cloudcli_config_status() -> Result<CloudCliConfigStatus, String> {
 
 #[tauri::command]
 pub async fn cloudcli_save_config(
+    app: tauri::AppHandle,
+    base_url: String,
+    username: String,
+    password: String,
+) -> Result<(), String> {
+    let _guard = webview::LOCAL_WINDOW_GATE.lock().await;
+    webview::revoke_local_windows(&app)?;
+    cloudcli_save_config_impl(base_url, username, password).await
+}
+
+async fn cloudcli_save_config_impl(
     base_url: String,
     username: String,
     password: String,
@@ -740,6 +751,17 @@ pub async fn cloudcli_auth_status() -> Result<CloudCliAuthStatus, String> {
 /// 经 `classify_register_error` 翻成「改用手填或清空重置」的 i18n key。
 #[tauri::command]
 pub async fn cloudcli_register(
+    app: tauri::AppHandle,
+    base_url: String,
+    username: String,
+    password: String,
+) -> Result<(), String> {
+    let _guard = webview::LOCAL_WINDOW_GATE.lock().await;
+    webview::revoke_local_windows(&app)?;
+    cloudcli_register_impl(base_url, username, password).await
+}
+
+async fn cloudcli_register_impl(
     base_url: String,
     username: String,
     password: String,
@@ -782,6 +804,17 @@ pub async fn cloudcli_register(
 /// 清空重置（毁掉已有账号与会话索引）。
 #[tauri::command]
 pub async fn cloudcli_verify_and_save_credentials(
+    app: tauri::AppHandle,
+    base_url: String,
+    username: String,
+    password: String,
+) -> Result<(), String> {
+    let _guard = webview::LOCAL_WINDOW_GATE.lock().await;
+    webview::revoke_local_windows(&app)?;
+    cloudcli_verify_and_save_credentials_impl(base_url, username, password).await
+}
+
+async fn cloudcli_verify_and_save_credentials_impl(
     base_url: String,
     username: String,
     password: String,
@@ -897,7 +930,13 @@ fn reset_auth_db(db: &std::path::Path, now_ms: i64) -> Result<String, String> {
 /// api keys、偏好与 vapid keys，所以备份是强制的，返回备份路径给前端展示。
 /// `~/.claude/projects/` 下的 transcript 本体不受影响。
 #[tauri::command]
-pub async fn cloudcli_reset() -> Result<String, String> {
+pub async fn cloudcli_reset(app: tauri::AppHandle) -> Result<String, String> {
+    let _guard = webview::LOCAL_WINDOW_GATE.lock().await;
+    webview::revoke_local_windows(&app)?;
+    cloudcli_reset_impl().await
+}
+
+async fn cloudcli_reset_impl() -> Result<String, String> {
     // 服务在跑且不是我们的 → 拒绝。我们停不了别人的进程，带着占用去删库等于埋坑。
     let status = service::cloudcli_service_status().await?;
     if status.running {
@@ -1097,7 +1136,7 @@ mod tests {
         let snapshot = std::fs::read_to_string(config_path().expect("路径可取")).expect("可读");
 
         // 1. 错密码 → 必须报 badCredentials，且磁盘内容一字不变
-        let err = cloudcli_verify_and_save_credentials(
+        let err = cloudcli_verify_and_save_credentials_impl(
             String::new(),
             original.username.clone(),
             "definitely-not-the-password".to_string(),
@@ -1109,7 +1148,7 @@ mod tests {
         assert_eq!(after_bad, snapshot, "校验失败绝不能写盘");
 
         // 2. 对密码 → 落盘，且权限收紧到 0600（文件含明文密码）
-        cloudcli_verify_and_save_credentials(
+        cloudcli_verify_and_save_credentials_impl(
             String::new(),
             original.username.clone(),
             original.password.clone(),

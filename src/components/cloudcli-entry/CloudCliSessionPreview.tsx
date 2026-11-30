@@ -43,6 +43,14 @@ export function CloudCliSessionPreview({ association, sessionId, onClose }: {
     return () => { active = false; };
   }, [association, sessionId, attempt]);
 
+  const openNativeSession = async () => {
+    setOpening(true);
+    setError(null);
+    try { await invoke("cloudcli_open_workspace_session", { association, sessionId }); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setOpening(false); }
+  };
+
   const openSession = async () => {
     if (!preview) return;
     setOpening(true);
@@ -61,6 +69,10 @@ export function CloudCliSessionPreview({ association, sessionId, onClose }: {
         <button type="button" style={s.modalCancelBtn} onClick={onClose}>{t("cloudcli.workspace.previewClose")}</button>
       </div>
       <p style={s.hooksPanelHint}>{t("cloudcli.workspace.previewHint")}</p>
+      <button type="button" disabled={opening} style={s.modalSaveBtn} onClick={() => void openNativeSession()}>
+        {t("cloudcli.workspace.openSessionNative")}
+      </button>
+      <p style={s.hooksPanelHint}>{t("cloudcli.workspace.nativeSessionHint")}</p>
       {!preview && !error && <p style={s.hooksPanelHint}>{t("cloudcli.workspace.loading")}</p>}
       {error && <div role="alert">{t(error)}</div>}
       {error && !preview && (

@@ -110,6 +110,32 @@ describe("CloudCliWorkspacePanel", () => {
     await waitFor(() => expect(openUrlMock).toHaveBeenCalledWith("http://127.0.0.1:3001/session/s1"));
   });
 
+  it("opens the exact authenticated native session without sending a URL or token", async () => {
+    invokeMock.mockResolvedValueOnce(snapshot()).mockResolvedValueOnce({
+      sessionId: "s1", rows: [], total: 0, hasMore: false, omitted: 0,
+      nativeUrl: "http://127.0.0.1:3001/session/s1",
+    }).mockResolvedValueOnce(undefined);
+    render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association} onAssociate={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "cloudcli.workspace.previewSession" }));
+    await screen.findByText("cloudcli.workspace.previewEmpty");
+    fireEvent.click(screen.getByRole("button", { name: "cloudcli.workspace.openSessionNative" }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("cloudcli_open_workspace_session", { association, sessionId: "s1" }));
+    expect(openUrlMock).not.toHaveBeenCalled();
+  });
+
+  it("shows a native launch failure without opening the browser automatically", async () => {
+    invokeMock.mockResolvedValueOnce(snapshot()).mockResolvedValueOnce({
+      sessionId: "s1", rows: [], total: 0, hasMore: false, omitted: 0,
+      nativeUrl: "http://127.0.0.1:3001/session/s1",
+    }).mockRejectedValueOnce("cloudcli.workspace.sessionUnavailable");
+    render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association} onAssociate={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "cloudcli.workspace.previewSession" }));
+    await screen.findByText("cloudcli.workspace.previewEmpty");
+    fireEvent.click(screen.getByRole("button", { name: "cloudcli.workspace.openSessionNative" }));
+    await screen.findByText("cloudcli.workspace.sessionUnavailable");
+    expect(openUrlMock).not.toHaveBeenCalled();
+  });
+
   it("discards a preview response when account settings change", async () => {
     let resolvePreview!: (value: unknown) => void;
     invokeMock.mockResolvedValueOnce(snapshot())

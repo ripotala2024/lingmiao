@@ -17,6 +17,27 @@ pub(super) const WINDOW_LABEL: &str = "cloudcli-local";
 /// 远程窗口 label 的固定前缀。**有前缀使「永不产出 `main`」由构造成立**
 /// （`lib.rs` 的 hide-on-close 分支按 `label == "main"` 守卫）。
 const REMOTE_LABEL_PREFIX: &str = "cloudcli-remote-";
+const SESSION_LABEL_PREFIX: &str = "cloudcli-session-";
+
+// Credential mutations and native launches are serialized. Otherwise a slow
+// login could create a window using the old account after settings were saved.
+pub(super) static LOCAL_WINDOW_GATE: once_cell::sync::Lazy<tokio::sync::Mutex<()>> =
+    once_cell::sync::Lazy::new(|| tokio::sync::Mutex::new(()));
+
+fn is_local_cloudcli_window(label: &str) -> bool {
+    label == WINDOW_LABEL || label.starts_with(SESSION_LABEL_PREFIX)
+}
+
+/// Called under LOCAL_WINDOW_GATE before local credential mutations.
+pub(super) fn revoke_local_windows(app: &tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    for (label, window) in app.webview_windows() {
+        if is_local_cloudcli_window(&label) {
+            window.destroy().map_err(|_| "cloudcli.workspace.closeBeforeAccountChangeFailed".to_string())?;
+        }
+    }
+    Ok(())
+}
 
 /// 窗口标题的字符上限。名字由用户填，一个几百字的名字会把标题栏撑爆。
 const TITLE_NAME_LIMIT: usize = 40;
@@ -173,6 +194,9 @@ pub async fn cloudcli_open_window(
     use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
     let target = parse_target(target);
+    let _local_guard = if target == LaunchTarget::Local {
+        Some(LOCAL_WINDOW_GATE.lock().await)
+    } else { None };
     let label = window_label(&target);
 
     // 已存在则聚焦不重建：`build()` 对重复 label 返回 Err，不先查就建，第二次点
@@ -219,6 +243,33 @@ pub async fn cloudcli_open_window(
     Ok(())
 }
 
+/// Open the exact native session in an isolated desktop window. Each explicit
+/// launch has a fresh view and fresh login; no old window is silently reused
+/// for a different route/account. Existing sessions are not destroyed by a
+/// normal launch, so drafts and active UI operations remain intact.
+#[tauri::command]
+pub async fn cloudcli_open_workspace_session(
+    app: tauri::AppHandle,
+    association: crate::storage::CloudCliProjectAssociation,
+    session_id: String,
+) -> Result<(), String> {
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
+    let _guard = LOCAL_WINDOW_GATE.lock().await;
+    let (url, token) = super::workspace::verify_native_session(&association, &session_id).await?;
+    let origin = url.origin().ascii_serialization();
+    let script = injection_script(&origin, &token);
+    let label = format!("{SESSION_LABEL_PREFIX}{}", uuid::Uuid::new_v4());
+    WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url))
+        .title("CloudCLI · Session")
+        .inner_size(1200.0, 800.0)
+        .incognito(true)
+        .on_navigation(move |next| next.origin().ascii_serialization() == origin)
+        .initialization_script(script)
+        .build()
+        .map_err(|_| "cloudcli.launch.windowFailed".to_string())?;
+    Ok(())
+}
+
 /// 关掉一台的窗口。**幂等**——删除一个从没打开过的条目不该报错。
 ///
 /// 删除远程条目时必须连带调它：窗口里是一个持有 token 的 webview，而它对应的凭据
@@ -230,7 +281,12 @@ pub async fn cloudcli_close_window(
 ) -> Result<(), String> {
     use tauri::Manager;
 
-    if let Some(w) = app.get_webview_window(&window_label(&parse_target(target))) {
+    let target = parse_target(target);
+    if target == LaunchTarget::Local {
+        let _guard = LOCAL_WINDOW_GATE.lock().await;
+        return revoke_local_windows(&app);
+    }
+    if let Some(w) = app.get_webview_window(&window_label(&target)) {
         let _ = w.close();
     }
     Ok(())
@@ -239,6 +295,14 @@ pub async fn cloudcli_close_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_revocation_covers_native_sessions_without_touching_main_or_remotes() {
+        assert!(is_local_cloudcli_window("cloudcli-local"));
+        assert!(is_local_cloudcli_window("cloudcli-session-test"));
+        assert!(!is_local_cloudcli_window("main"));
+        assert!(!is_local_cloudcli_window("cloudcli-remote-r1"));
+    }
 
     /// 对本机真实 marker 联调：**打开的 URL 与注入的 origin 必须同源**。
     ///

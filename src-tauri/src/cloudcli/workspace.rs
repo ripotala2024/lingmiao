@@ -214,7 +214,7 @@ pub struct SessionPreview {
     native_url: String,
 }
 
-fn scope_matches(scope: &CloudCliProjectAssociation, base: &str, username: &str) -> bool {
+pub(super) fn scope_matches(scope: &CloudCliProjectAssociation, base: &str, username: &str) -> bool {
     scope.target == "local" && scope.base_url == base
         && scope.account_username == username && !scope.project_id.is_empty()
 }
@@ -225,7 +225,7 @@ fn details_match(details: &SessionDetails, scope: &CloudCliProjectAssociation, s
 }
 
 // Preserve a configured reverse-proxy prefix; never accept a user-supplied route.
-fn session_url(base: &str, session_id: &str, api: bool, messages: bool) -> Result<reqwest::Url, String> {
+pub(super) fn session_url(base: &str, session_id: &str, api: bool, messages: bool) -> Result<reqwest::Url, String> {
     validate_session_id(session_id).map_err(|_| "cloudcli.workspace.invalidSession".to_string())?;
     let mut url = reqwest::Url::parse(base).map_err(|_| "cloudcli.launch.badAddress".to_string())?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none()
@@ -286,6 +286,37 @@ fn preview_rows(page: HistoryPage, session_id: &str, native_url: String) -> Resu
         session_id: session_id.to_string(), rows, total: page.total,
         has_more: page.has_more, omitted, native_url,
     })
+}
+
+/// Fresh login and authoritative owner check for native-window launch.
+pub(super) async fn verify_native_session(
+    association: &CloudCliProjectAssociation,
+    session_id: &str,
+) -> Result<(tauri::Url, String), String> {
+    let mut config = load_config().ok_or_else(|| "cloudcli.credentials.missing".to_string())?;
+    let base = resolve_base_url(Some(&config)).trim_end_matches('/').to_string();
+    if !scope_matches(association, &base, config.local_username()) {
+        return Err("cloudcli.workspace.reassociationRequired".into());
+    }
+    let details_url = session_url(&base, session_id, true, false)?;
+    let native_url = session_url(&base, session_id, false, false)?;
+    let client = Client::builder().timeout(REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none()).build()
+        .map_err(|_| "cloudcli.workspace.failed".to_string())?;
+    config.base_url = base;
+    // Do not reuse a token issued before a password change.
+    let token = super::fetch_token(&client, &config).await?;
+    let details: SessionDetails = read_envelope(&client, details_url, &token, association).await?;
+    if !details_match(&details, association, session_id) {
+        return Err("cloudcli.workspace.sessionUnavailable".into());
+    }
+    let current = load_config().ok_or_else(|| "cloudcli.workspace.reassociationRequired".to_string())?;
+    if !scope_matches(association, resolve_base_url(Some(&current)).trim_end_matches('/'), current.local_username())
+        || current.local_password() != config.local_password()
+    {
+        return Err("cloudcli.workspace.reassociationRequired".into());
+    }
+    Ok((native_url, token))
 }
 
 /// Read a bounded, non-persistent preview only after checking both scope and
