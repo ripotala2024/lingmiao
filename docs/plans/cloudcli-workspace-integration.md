@@ -171,3 +171,11 @@
 - 测试源码覆盖路径拒绝、生产方格式最小归档准备、候选入口与 ABI 显示，Cargo.lock 按 registry 元数据补齐，仍需实际 cargo --locked 检查及测试。按用户集中人工验收安排，本轮未编译/运行。
 
 - 链接仅支持指向真实普通文件的相对内部链接（npm .bin 常见形态）；拒绝目录链接、链式链接以及先下钻再 `..` 的歧义目标。固定入口及清单路径禁止符号链接父目录。新增 Unix 实际内部链接及越界负例源码。此保守范围可能拒绝带目录链接的实际制品，需人工验收；非同账号恶意并发写入的系统级隔离不是该提取器的保证。
+
+## D07/R1 增量：显式 opt-in 候选 smoke（macOS 实验）
+
+- 复用 CloudCLI d15733e3 的 smoke-server-bundle.mjs、server/load-env.ts、server/index.ts：原生模块 require、独立 HOME/USERPROFILE/DATABASE_PATH、回环 HOST/SERVER_PORT/VITE_PORT、health schema/version/runtime/ABI/platform/arch 和未认证 running API 的 401。发现 Linux 启动会全 PID namespace 扫描并回收遗留 OpenCode turn servers，不能仅靠 HOME 隔离；Linux 需独立 PID namespace/容器或生产方明确禁用开关。Windows 完整进程治理待验证。故本轮仅 macOS 且 LINGMIAO_EXPERIMENTAL_SMOKE=1 时提供按钮，逐候选明确授权。默认不执行候选代码。
+- 每次测试从原归档重新哈希并解包到独立 .smoke-*，不使用可变 prepared 树；拒绝候选根 .env/.git，清空继承环境、使用独立空 HOME、XDG、TMP、数据库，固定 PATH、回环端口，不传真实凭据。重新检测本机 Node ABI；运行固定原生模块加载，再启动固定服务入口，检查新 HOME 中 marker 的 PID/host/port/appRoot 与持有子进程一致，检查精确 health 与 401。限制加载、启动、响应大小和结束等待；先 TERM 后必要时 kill 直属子进程，并检查端口释放。失败/清理异常不报告通过；遗留 .smoke-* 阻止重试，APP 关闭后人工检查。测试不做登录、Agent 执行、真实 DB 迁移、正式服务切换。
+- 收据 smoke.json 绑定候选 UUID、归档摘要、source SHA、观测时间和各检查结果；PASS 仅代表该次 smoke 观察，不等同签名、OS sandbox、完整子进程树清理或发布授权。候选代码以当前用户身份运行，环境隔离不能防恶意制品；只允许已独立确认可信的候选。暂不执行正式激活/回退。修复 list_staged 的 root 移动后借用问题。新增 health/marker/收据及 UI 授权测试源码；没有实际运行，集中人工验收时验证真实制品与进程边界。
+
+- 发现遗留 .smoke-* 目录时即使旧收据存在也降级为 BLOCKED，先失效旧收据再创建临时目录；新增对应测试源码，并同步环境页测试的 capability 查询。

@@ -8,10 +8,17 @@ type Prepared = {
   state: "prepared-only"; unpackedBytes: number; entries: number; preparedAt: string;
   node: { status: string; version?: string | null; abi?: string | null; executable?: string | null };
 };
+type Smoke = {
+  result: "PASS" | "FAIL" | "BLOCKED"; observedAt: string;
+  nativeModules: string; health: string; protectedApi: string; cleanup: string;
+  node: { status: string; version?: string | null; abi?: string | null };
+  reason?: string | null;
+};
 type Staged = {
   id: string; state: string; channel: string; version: string; platform: string; arch: string;
   nodeVersion: string; nodeAbi: string; sourceCommit: string; sha256: string; bytes: number; stagedAt: string;
   prepared?: Prepared | null;
+  smoke?: Smoke | null;
 };
 
 export function RuntimeStagingPanel() {
@@ -26,6 +33,9 @@ export function RuntimeStagingPanel() {
   const [rows, setRows] = useState<Staged[]>([]);
   const [busy, setBusy] = useState(false);
   const [preparing, setPreparing] = useState<string | null>(null);
+  const [smokeAvailable, setSmokeAvailable] = useState(false);
+  const [smokeApproval, setSmokeApproval] = useState<string | null>(null);
+  const [smoking, setSmoking] = useState<string | null>(null);
   const [error, setError] = useState("");
   const pending = useRef(false);
   const sequence = useRef(0);
@@ -45,7 +55,11 @@ export function RuntimeStagingPanel() {
   }, []);
   useEffect(() => {
     void refresh();
-    return () => { sequence.current++; };
+    let active = true;
+    void invoke<boolean>("cloudcli_candidate_smoke_available")
+      .then((available) => { if (active) setSmokeAvailable(available === true); })
+      .catch(() => { if (active) setSmokeAvailable(false); });
+    return () => { active = false; sequence.current++; };
   }, [refresh]);
   const choose = async () => {
     try {
@@ -79,6 +93,17 @@ export function RuntimeStagingPanel() {
       const message = String(cause);
       setError(message.startsWith("runtime.staging.") ? message : "runtime.staging.prepareFailed");
     } finally { pending.current = false; setBusy(false); setPreparing(null); }
+  };
+  const smoke = async (row: Staged) => {
+    if (pending.current || !smokeAvailable || !row.prepared || smokeApproval !== row.id) return;
+    pending.current = true; setSmoking(row.id); setBusy(true); setError(""); setSmokeApproval(null);
+    try {
+      await invoke<Smoke>("smoke_cloudcli_bundle", { id: row.id, expectedSha256: row.sha256, approved: true });
+      await refresh();
+    } catch (cause) {
+      const message = String(cause);
+      setError(message.startsWith("runtime.smoke.") || message.startsWith("runtime.staging.") ? message : "runtime.smoke.failed");
+    } finally { pending.current = false; setBusy(false); setSmoking(null); }
   };
   return <section style={{ display: "grid", gap: 8, borderTop: "1px solid var(--border-dim)", paddingTop: 12 }}>
     <h3 style={{ margin: 0 }}>{k("title")}</h3>
@@ -114,6 +139,22 @@ export function RuntimeStagingPanel() {
         <div>{r.prepared.node.version || "—"} / ABI {r.prepared.node.abi || "—"}</div>
         <div style={s.hooksPanelHint}>{r.prepared.node.executable || "—"}</div>
         <div>{k("observed")}: {r.prepared.preparedAt}</div>
+        <p style={s.hooksPanelHint}>{t(smokeAvailable ? "runtime.smoke.warning" : "runtime.smoke.disabled")}</p>
+        {smokeAvailable && <>
+          <label><input type="checkbox" disabled={busy} checked={smokeApproval === r.id}
+            onChange={(e) => setSmokeApproval(e.target.checked ? r.id : null)} /> {t("runtime.smoke.confirm")}</label>
+          <button type="button" style={s.modalCancelBtn} disabled={busy || smokeApproval !== r.id}
+            onClick={() => void smoke(r)}>{t(smoking === r.id ? "runtime.smoke.running" : "runtime.smoke.run")}</button>
+        </>}
+        {r.smoke && <div style={{ display: "grid", gap: 4, borderTop: "1px solid var(--border-dim)", paddingTop: 8 }}>
+          <strong>{t("runtime.smoke.receipt")}: {r.smoke.result}</strong>
+          <div>{t("runtime.smoke.native")}: {r.smoke.nativeModules}</div>
+          <div>{t("runtime.smoke.health")}: {r.smoke.health}</div>
+          <div>{t("runtime.smoke.protected")}: {r.smoke.protectedApi}</div>
+          <div>{t("runtime.smoke.cleanup")}: {r.smoke.cleanup}</div>
+          <div>{k("observed")}: {r.smoke.observedAt}</div>
+          {r.smoke.reason && <p role="status">{t(r.smoke.reason)}</p>}
+        </div>}
       </div> : <>
         <p style={s.hooksPanelHint}>{k("prepareHint")}</p>
         <button type="button" style={s.modalCancelBtn} disabled={busy}

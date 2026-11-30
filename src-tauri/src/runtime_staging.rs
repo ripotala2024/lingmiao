@@ -1,5 +1,7 @@
 //! Local, digest-checked CloudCLI archive staging and isolated preparation.
-//! Never executes candidate contents, modifies an active generation or starts a service.
+//! Staging/preparation never execute candidate contents. An explicit opt-in
+//! smoke action uses a disposable copy and never activates the service.
+mod smoke;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs::{self, File, OpenOptions}, io::{Read, Write}, path::{Path, PathBuf}};
@@ -84,6 +86,8 @@ pub struct StagedBundle {
     staged_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prepared: Option<PreparedBundle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    smoke: Option<smoke::SmokeReceipt>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -316,7 +320,7 @@ async fn stage_at(root: PathBuf, req: StageRequest) -> Result<StagedBundle, Stri
         version: manifest.version, platform: manifest.platform, arch: manifest.arch,
         node_version: manifest.node_version.ok_or(MANIFEST)?, node_abi: manifest.node_abi.ok_or(MANIFEST)?,
         source_commit: req.expected_revision, sha256: req.expected_sha256.to_ascii_lowercase(),
-        bytes, staged_at: chrono::Utc::now().to_rfc3339(), prepared: None,
+        bytes, staged_at: chrono::Utc::now().to_rfc3339(), prepared: None, smoke: None,
     };
     let body = serde_json::to_string_pretty(&receipt).map_err(|_| STORAGE.to_string())?;
     crate::storage::atomic_write(&partial.0.join("receipt.json"), &body).map_err(|_| STORAGE.to_string())?;
@@ -363,6 +367,7 @@ fn read_staged(root: &Path, id: &str) -> Result<StagedBundle, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         _ => return Err(STORAGE.into()),
     }
+    row.smoke = smoke::read_receipt(&dir, &row)?;
     Ok(row)
 }
 
@@ -675,11 +680,24 @@ pub async fn prepare_cloudcli_bundle(id: String, expected_sha256: String) -> Res
 }
 
 #[tauri::command]
+pub fn cloudcli_candidate_smoke_available() -> bool { smoke::available() }
+
+#[tauri::command]
+pub async fn smoke_cloudcli_bundle(id: String, expected_sha256: String, approved: bool) -> Result<smoke::SmokeReceipt, String> {
+    if !approved || !smoke::available() { return Err("runtime.smoke.disabled".into()); }
+    let _guard = STAGE_GATE.lock().await;
+    let root = staging_root()?;
+    let row = read_staged(&root, &id)?;
+    if row.sha256 != expected_sha256 || row.prepared.is_none() { return Err("runtime.smoke.identity".into()); }
+    smoke::run(root, row).await
+}
+
+#[tauri::command]
 pub async fn list_staged_cloudcli_bundles() -> Result<Vec<StagedBundle>, String> {
     let _guard = STAGE_GATE.lock().await;
     let root = staging_root()?;
     let mut rows = Vec::new();
-    for entry in fs::read_dir(root).map_err(|_| STORAGE.to_string())? {
+    for entry in fs::read_dir(&root).map_err(|_| STORAGE.to_string())? {
         let entry = entry.map_err(|_| STORAGE.to_string())?;
         let id = entry.file_name().to_string_lossy().into_owned();
         if uuid::Uuid::parse_str(&id).is_err() { continue; }

@@ -460,6 +460,8 @@ pub fn run() {
                 release_plan::inspect_cloudcli_release_plan,
                 runtime_staging::stage_cloudcli_bundle,
                 runtime_staging::prepare_cloudcli_bundle,
+                runtime_staging::cloudcli_candidate_smoke_available,
+                runtime_staging::smoke_cloudcli_bundle,
                 runtime_staging::list_staged_cloudcli_bundles,
                 cloudcli::cloudcli_config_status,
                 cloudcli::cloudcli_save_config,
