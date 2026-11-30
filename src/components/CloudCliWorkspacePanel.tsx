@@ -136,13 +136,14 @@ export function CloudCliWorkspacePanel({
   }, [appProjectPath, target, resetPages]);
 
   useEffect(() => {
+    const requestSequenceRef = requestSequence;
     void refresh();
     const onChanged = () => void refresh();
     window.addEventListener(APP_SETTINGS_CHANGED_EVENT, onChanged);
     return () => {
       window.removeEventListener(APP_SETTINGS_CHANGED_EVENT, onChanged);
       // A slow response from an old project or account must never win.
-      requestSequence.current++;
+      requestSequenceRef.current++;
     };
   }, [refresh]);
 
