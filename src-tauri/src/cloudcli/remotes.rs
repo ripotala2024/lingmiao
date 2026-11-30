@@ -61,7 +61,12 @@ fn normalize_remote_address(raw: &str) -> Result<String, String> {
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(BAD.into());
     }
-    if parsed.host_str().unwrap_or("").is_empty() {
+    if parsed.host_str().unwrap_or("").is_empty()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
         return Err(BAD.into());
     }
     // opaque origin 序列化成 "null"，那种地址没有可比对的 origin，守卫永不匹配。
@@ -375,6 +380,9 @@ mod tests {
             "javascript:alert(1)",
             "http://",                      // 空 host
             "http://box.example.com：3001", // 全角冒号（中文输入法下极易发生）
+            "https://user:pass@box.example.com", // 不把凭据放进地址
+            "https://box.example.com?redirect=/login", // 不把查询串带进窗口导航
+            "https://box.example.com/#fragment", // 不把片段当成服务地址
         ] {
             assert!(normalize_remote_address(bad).is_err(), "{bad:?} 不该被接受");
         }
