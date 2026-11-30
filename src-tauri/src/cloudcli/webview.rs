@@ -128,7 +128,13 @@ pub(super) fn resolve_launch(base: &str) -> Result<Launch, String> {
         tauri::Url::parse(base.trim()).map_err(|_| "cloudcli.launch.badAddress".to_string())?;
     // 地址来自 `~/.cloudcli/local-server.json` 与用户填的配置，两者都可能是垃圾。
     // `file:` / `javascript:` 等既打不开 CloudCLI，又会把 token 注入到奇怪的上下文里。
-    if !matches!(parsed.scheme(), "http" | "https") {
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
         return Err("cloudcli.launch.badAddress".into());
     }
     let origin = parsed.origin().ascii_serialization();
@@ -472,7 +478,16 @@ mod tests {
     #[test]
     fn only_http_and_https_are_accepted() {
         // 地址来自 ~/.cloudcli/local-server.json 与用户填的配置，两者都可能是垃圾。
-        for bad in ["file:///etc/passwd", "javascript:alert(1)", "", "   ", "not a url"] {
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "",
+            "   ",
+            "not a url",
+            "https://user:pass@cloudcli.example.com",
+            "https://cloudcli.example.com?redirect=/login",
+            "https://cloudcli.example.com/#fragment",
+        ] {
             assert!(resolve_launch(bad).is_err(), "{bad} 不该被接受");
         }
     }
