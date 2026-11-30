@@ -9,7 +9,23 @@ export interface Project {
   /** 用户自定义的头像外观；缺省 / 各字段缺省时走自动缩写 + 自动配色。
    * 与 storage.rs 的 ProjectAvatar 同步，新增字段两边都要改。 */
   avatar?: ProjectAvatarStyle;
+  /** Legacy unscoped reference. It must be confirmed again before reuse. */
+  cloudCliProjectId?: string;
+  cloudCliAssociation?: CloudCliProjectAssociation;
 }
+
+/** Non-secret project reference scoped to an instance and account. */
+export interface CloudCliProjectAssociation {
+  /** "local" or a saved remote instance ID (never a URL). */
+  target: string;
+  baseUrl: string;
+  accountUsername: string;
+  projectId: string;
+}
+
+/** Native CloudCLI workspace tabs supported by the current compatibility adapter. */
+export type CloudCliWorkspaceTool = "files" | "git" | "shell";
+export type CloudCliToolHandler = (tool: CloudCliWorkspaceTool) => Promise<void>;
 
 /** 项目头像的自定义项，三项全部可选、可组合。 */
 export interface ProjectAvatarStyle {

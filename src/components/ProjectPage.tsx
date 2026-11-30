@@ -1,6 +1,9 @@
 import { useMemo, useState, useCallback, useEffect, useRef } from "react";
 import type {
   Project,
+  CloudCliProjectAssociation,
+  CloudCliToolHandler,
+  CloudCliWorkspaceTool,
   ProjectAvatarStyle,
   Task,
   AgentType,
@@ -25,11 +28,13 @@ import { GitDiffViewer } from "./GitDiffViewer";
 import { ProjectRail } from "./ProjectRail";
 import { SettingsDialog } from "./SettingsDialog";
 import { RightToolbar } from "./RightToolbar";
+import { CloudCliWorkspacePanel } from "./CloudCliWorkspacePanel";
 import { TodoTaskView } from "./TodoTaskView";
 import { ShellTerminalPanel, type ShellTerminalPanelHandle } from "./ShellTerminalPanel";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useToast } from "./Toast";
 import { useProjectPanels } from "../hooks/useProjectPanels";
+import { isCloudCliManagedProject } from "../cloudcliOwnership";
 import { resolveProjectGitContext, useGitRoots } from "../hooks/useGitRoots";
 import { useI18n } from "../i18n";
 import { useShellCommandReceiver } from "./app-settings/shellCommandEvent";
@@ -37,6 +42,7 @@ import s from "../styles";
 
 export function ProjectPage({
   project,
+  onAssociateCloudCliProject,
   visible = true,
   allProjects = [],
   otherProjects = [],
@@ -98,8 +104,11 @@ export function ProjectPage({
   onUiFontFamilyChange,
   monoFontFamily,
   onMonoFontFamilyChange,
+  hubMode = false,
+  onExitSkillHub,
 }: {
   project: Project;
+  onAssociateCloudCliProject: (projectId: string, association: CloudCliProjectAssociation) => void;
   visible?: boolean;
   allProjects?: Project[];
   otherProjects?: Project[];
@@ -181,9 +190,12 @@ export function ProjectPage({
   onUiFontFamilyChange: (family: FontFamily) => void;
   monoFontFamily: FontFamily;
   onMonoFontFamilyChange: (family: FontFamily) => void;
+  hubMode?: boolean;
+  onExitSkillHub?: () => void;
 }) {
   const { t } = useI18n();
   const { showToast } = useToast();
+  const cloudManaged = isCloudCliManagedProject(project);
   const {
     rightPanel,
     openFiles,
@@ -207,13 +219,23 @@ export function ProjectPage({
     clearFileAndDiff,
     handleRightResizeStart,
     handleTerminalResizeStart,
-  } = useProjectPanels(openFilePanelOnProjectOpen ? "files" : null);
+  } = useProjectPanels(cloudManaged ? "cloudcli" : openFilePanelOnProjectOpen ? "files" : null);
+  const previousManaged = useRef(cloudManaged);
+  useEffect(() => {
+    if (cloudManaged && !previousManaged.current) {
+      clearFileAndDiff();
+      openRightPanel("cloudcli");
+    }
+    previousManaged.current = cloudManaged;
+  }, [cloudManaged, clearFileAndDiff, openRightPanel]);
 
   const [showShellTerminal, setShowShellTerminal] = useState(false);
   const [shellProjectPath, setShellProjectPath] = useState(project.path);
   const [showSettings, setShowSettings] = useState(false);
   const [showFileSearch, setShowFileSearch] = useState(false);
   const [taskPanelCollapsed, setTaskPanelCollapsed] = useState(false);
+  const [cloudTaskHost, setCloudTaskHost] = useState<HTMLDivElement | null>(null);
+  const cloudToolHandler = useRef<CloudCliToolHandler | null>(null);
   const [mountedTaskIds, setMountedTaskIds] = useState<Set<string>>(() => new Set());
   const shellRef = useRef<ShellTerminalPanelHandle>(null);
   const pendingCmdRef = useRef<string | null>(null);
@@ -262,7 +284,19 @@ export function ProjectPage({
   );
 
   // 右侧工具栏只承载文件和 Git 视图。技能商店等维护能力由 Harness Doctor 管理。
-  const effectiveRightPanel = rightPanel;
+  const cloudTaskMode = rightPanel === "cloudcli";
+  const effectiveRightPanel = cloudTaskMode ? null : rightPanel;
+  const openCloudTool = useCallback((tool: CloudCliWorkspaceTool) => {
+    if (!visible || !cloudTaskMode) return;
+    const handler = cloudToolHandler.current;
+    if (!handler) {
+      showToast(t("cloudcli.workspace.selectSessionForTool"), "warning");
+      return;
+    }
+    void handler(tool).catch((cause: unknown) => {
+      showToast(t(cause instanceof Error ? cause.message : String(cause)), "warning");
+    });
+  }, [visible, cloudTaskMode, showToast, t]);
 
   // 只挂载当前选中的任务的 xterm 实例，其他任务通过 snapshot 序列化后卸载。
   // 这样同时只有 1 个 WebGL context 存活，避免长时间运行后 GPU 内存累积。
@@ -377,11 +411,15 @@ export function ProjectPage({
   // line 暂由 FileViewer 忽略（后续可扩展跳转到指定行）。
   const handleOpenFileFromTerminal = useCallback(
     (path: string, _line?: number) => {
+      if (cloudTaskMode) {
+        showToast(t("cloudcli.workspace.localFileLink"), "warning");
+        return;
+      }
       const name = path.split(/[\\/]/).pop() || path;
       handleFileSelect(path, name);
       openRightPanel("files");
     },
-    [handleFileSelect, openRightPanel],
+    [handleFileSelect, openRightPanel, cloudTaskMode, showToast, t],
   );
 
   const handleNewTask = useCallback(() => {
@@ -434,6 +472,7 @@ export function ProjectPage({
         onImportGit={onImportGit}
         onToggleProjectHidden={onToggleProjectHidden}
         onUpdateProjectAvatar={onUpdateProjectAvatar}
+        singleProjectMode={hubMode}
       />
       <TaskPanel
         project={project}
@@ -443,6 +482,13 @@ export function ProjectPage({
         gitRoots={gitRoots}
         onSelectRoot={setSelectedRoot}
         tasks={projectTasks}
+        cloudTaskMode={cloudTaskMode}
+        localExecutionRetired={cloudManaged}
+        cloudTaskHostRef={setCloudTaskHost}
+        onToggleCloudTaskMode={() => {
+          clearFileAndDiff();
+          handleTogglePanel("cloudcli");
+        }}
         selectedId={selectedTaskId}
         isNewTask={isNewTask}
         onNewTask={handleNewTask}
@@ -451,7 +497,8 @@ export function ProjectPage({
         onDeleteAllTasks={onDeleteAllTasks}
         onToggleTaskStar={onToggleTaskStar}
         onRunTodo={onRunTodoTask}
-        onBack={onBack}
+        onBack={hubMode ? (onExitSkillHub ?? onBack) : onBack}
+        backTitle={hubMode ? t("skill.taskView.back") : undefined}
         themeVariant={themeVariant}
         themeMode={themeMode}
         systemPrefersDark={systemPrefersDark}
@@ -477,6 +524,28 @@ export function ProjectPage({
       />
       <div style={s.mainContent}>
         <div style={s.projectMainStage}>
+          {visible && rightPanel === "cloudcli" && (
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                zIndex: 3,
+                background: "var(--bg-primary)",
+              }}
+            >
+              <CloudCliWorkspacePanel
+                key={JSON.stringify([project.path, project.cloudCliAssociation])}
+                projectPath={project.path}
+                legacyProjectId={project.cloudCliProjectId}
+                association={project.cloudCliAssociation}
+                sidebarHost={cloudTaskHost}
+                toolHandlerRef={cloudToolHandler}
+                onAssociate={(association) =>
+                  onAssociateCloudCliProject(project.id, association)
+                }
+              />
+            </div>
+          )}
           {/* Foreground: file viewer, diff, or new-task composer */}
           <ErrorBoundary
             label="主内容区"
@@ -548,7 +617,12 @@ export function ProjectPage({
                 onRunMakeTarget={handleRunMakeTarget}
               />
             ) : isNewTask || !selectedTask ? (
-              <NewTaskView
+              cloudManaged ? <div style={{ padding: 20 }}>
+                <p>{t("cloudcli.workspace.localExecutionRetired")}</p>
+                <button type="button" style={s.modalSaveBtn} onClick={() => openRightPanel("cloudcli")}>
+                  {t("cloudcli.workspace.cloudTasks")}
+                </button>
+              </div> : <NewTaskView
                 project={project}
                 repoPath={subRepoPath}
                 roots={gitRoots}
@@ -561,7 +635,7 @@ export function ProjectPage({
             ) : selectedTask.status === ("todo" as TaskStatus) ? (
               <TodoTaskView
                 task={selectedTask}
-                onRunTodo={onRunTodoTask}
+                onRunTodo={cloudManaged ? undefined : onRunTodoTask}
                 onUpdateTodo={onUpdateTodo}
               />
             ) : null}
@@ -586,22 +660,22 @@ export function ProjectPage({
                   task={task}
                   projectPath={project.path}
                   runCount={taskRunCounts[task.id] ?? 0}
-                  visible={visible && isVisible}
+                  visible={visible && isVisible && !cloudTaskMode}
                   projectActive={visible}
                   onCancel={() => onCancelTask(task.id)}
-                  onResume={() => onResumeTask(task.id)}
-                  onFork={(name) => onForkTask(task.id, name)}
+                  onResume={cloudManaged ? undefined : () => onResumeTask(task.id)}
+                  onFork={cloudManaged ? undefined : (name) => onForkTask(task.id, name)}
                   onMergeWorktree={() => onMergeWorktree(task.id)}
                   onDiscardWorktree={() => onDiscardWorktree(task.id)}
                   onOpenWorktreeTerminal={
                     worktreePath ? () => handleOpenWorktreeTerminal(worktreePath) : undefined
                   }
-                  onReconnect={() => onReconnectTask(task.id)}
+                  onReconnect={cloudManaged ? undefined : () => onReconnectTask(task.id)}
                   onMarkDone={() => onMarkTaskDone(task.id)}
-                  onHandOff={() => onHandOffTask(task.id)}
-                  onHandBack={() => onHandBackTask(task.id)}
-                  cloudCliBaseUrl={cloudCliBaseUrl}
-                  handBackBlockedReason={handBackBlocked?.[task.id] ?? null}
+                  onHandOff={cloudManaged ? undefined : () => onHandOffTask(task.id)}
+                  onHandBack={cloudManaged ? undefined : () => onHandBackTask(task.id)}
+                  cloudCliBaseUrl={cloudManaged ? undefined : cloudCliBaseUrl}
+                  handBackBlockedReason={cloudManaged ? "cloudcli.workspace.localExecutionRetired" : handBackBlocked?.[task.id] ?? null}
                   onInput={(data) => onInput(task.id, data)}
                   onResize={(cols, rows) => onResize(task.id, cols, rows)}
                   onRegisterTerminal={(fn) => onRegisterTerminal(task.id, fn)}
@@ -679,16 +753,17 @@ export function ProjectPage({
       )}
 
       <RightToolbar
-        activePanel={effectiveRightPanel}
+        activePanel={rightPanel}
         onToggle={handleTogglePanel}
         terminalActive={showShellTerminal}
         onToggleTerminal={handleToggleShellTerminal}
+        onOpenCloudTool={cloudTaskMode ? openCloudTool : undefined}
         onOpenSearch={() => setShowFileSearch(true)}
         onOpenSettings={() => setShowSettings(true)}
         visible={visible}
       />
 
-      {showFileSearch && (
+      {showFileSearch && !cloudTaskMode && (
         <FileSearchDialog
           projectPath={project.path}
           onFileSelect={handleSearchFileSelect}

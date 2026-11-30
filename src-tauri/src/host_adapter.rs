@@ -2,8 +2,8 @@
 //!
 //! This module deliberately does not install, update, reload, or roll back a
 //! host. It validates an observation produced by Harness and exposes the
-//! fields APP may display. Registration in the Tauri command list is deferred
-//! to the integration change that lands alongside the Harness contract.
+//! fields APP may display. The import command is a read-only projection, not
+//! an assertion that a live host has been verified.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -148,7 +148,7 @@ pub struct HostUpdate {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "UPPERCASE")]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum RollbackStatus {
     Available,
     NotRun,
@@ -221,6 +221,8 @@ impl HostAdapterObservation {
         }
 
         validate_non_empty(&self.version.current, "version.current")?;
+        if let Some(version) = &self.version.available { validate_non_empty(version, "version.available")?; }
+        if let Some(id) = &self.version.candidate_id { validate_non_empty(id, "version.candidateId")?; }
         if let Some(digest) = &self.version.package_digest {
             validate_digest(digest, "version.packageDigest")?;
         }
@@ -236,11 +238,18 @@ impl HostAdapterObservation {
         if self.events.supported.is_empty() {
             return Err("events.supported must contain at least one event".into());
         }
+        for (index, event) in self.events.supported.iter().enumerate() {
+            if self.events.supported[..index].contains(event) {
+                return Err("duplicate host event".into());
+            }
+        }
         validate_status(&self.events.status, "events.status")?;
         if !["static", "fixture", "host"].contains(&self.events.observation.as_str()) {
             return Err("events.observation is invalid".into());
         }
-        validate_status(&self.update.status, "update.status")?;
+        if !["CURRENT", "AVAILABLE", "NOT_RUN", "BLOCKED"].contains(&self.update.status.as_str()) {
+            return Err("update.status is invalid".into());
+        }
         validate_non_empty(&self.update.entrypoint, "update.entrypoint")?;
         validate_non_empty(&self.update_owner_name(), "update.owner")?;
 
@@ -296,6 +305,10 @@ fn validate_non_empty(value: &str, field: &str) -> Result<(), String> {
     }
 }
 
+fn is_revision(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
 fn validate_digest(value: &str, field: &str) -> Result<(), String> {
     if value.len() != 64 || !value.chars().all(|character| character.is_ascii_hexdigit()) {
         return Err(format!("{field} must be a 64-character SHA-256 digest"));
@@ -330,7 +343,92 @@ pub fn parse_host_adapter_observation(
     let observation: HostAdapterObservation =
         serde_json::from_str(payload).map_err(|error| format!("invalid host adapter JSON: {error}"))?;
     observation.validate(candidate)?;
+    if let Some(expected) = &observation.contract_digest {
+        use sha2::{Digest, Sha256};
+        let mut raw: serde_json::Value = serde_json::from_str(payload).map_err(|_| "invalid JSON")?;
+        raw.as_object_mut().ok_or("invalid object")?.remove("contractDigest");
+        let canonical = canonical_host_json(&raw)?;
+        let actual = format!("{:x}", Sha256::digest(canonical.as_bytes()));
+        if actual != *expected {
+            return Err("contractDigest does not match".into());
+        }
+    }
     Ok(observation)
+}
+
+// The upstream contract contains strings, booleans, null, arrays and ASCII
+// field names only. Explicit sorting avoids serde_json feature-order drift.
+// Refuse unsupported extensions rather than guessing JS numeric/key ordering.
+fn canonical_host_json(value: &serde_json::Value) -> Result<String, String> {
+    use serde_json::Value;
+    match value {
+        Value::Object(fields) => {
+            let mut keys: Vec<_> = fields.keys().collect();
+            keys.sort_unstable();
+            let mut parts = Vec::new();
+            for key in keys {
+                if !key.is_ascii() || key.is_empty() || key.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err("unsupported host observation field".into());
+                }
+                let encoded = serde_json::to_string(key).map_err(|_| "invalid key")?;
+                parts.push(format!("{encoded}:{}", canonical_host_json(&fields[key])?));
+            }
+            Ok(format!("{{{}}}", parts.join(",")))
+        }
+        Value::Array(items) => {
+            let parts = items.iter().map(canonical_host_json).collect::<Result<Vec<_>, _>>()?;
+            Ok(format!("[{}]", parts.join(",")))
+        }
+        Value::Number(_) => Err("unsupported numeric host observation extension".into()),
+        _ => serde_json::to_string(value).map_err(|_| "invalid observation value".into()),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostObservationView {
+    host: HostName,
+    scope_kind: ScopeKind,
+    scope_id: String,
+    revision: String,
+    observed_at: String,
+    current_version: String,
+    available_version: Option<String>,
+    channel: ReleaseChannel,
+    loaded_state: LoadedState,
+    verification_status: String,
+    event_status: String,
+    event_observation: String,
+    capabilities: HostCapabilities,
+    update_owner: UpdateOwner,
+    update_status: String,
+    restart_required: bool,
+    rollback_status: RollbackStatus,
+    digest_matched: bool,
+    candidate_matched: bool,
+}
+
+/// Explicit import only; no file access, command execution or installation.
+/// Do not return raw errors, paths, arbitrary diagnostic content or credentials.
+#[tauri::command]
+pub fn inspect_harness_observation(payload: String, candidate: Option<String>) -> Result<HostObservationView, String> {
+    if payload.len() > 256 * 1024 {
+        return Err("environment.invalidObservation".into());
+    }
+    let candidate = candidate.as_deref().filter(|s| !s.is_empty());
+    let observation = parse_host_adapter_observation(&payload, candidate)
+        .map_err(|_| "environment.invalidObservation".to_string())?;
+    Ok(HostObservationView {
+        host: observation.host, scope_kind: observation.scope.kind, scope_id: observation.scope.id,
+        revision: observation.source.revision, observed_at: observation.observed_at,
+        current_version: observation.version.current, available_version: observation.version.available,
+        channel: observation.version.channel, loaded_state: observation.loaded_state,
+        verification_status: observation.verification_status, event_status: observation.events.status,
+        event_observation: observation.events.observation, capabilities: observation.capabilities,
+        update_owner: observation.update.owner, update_status: observation.update.status,
+        restart_required: observation.update.restart_required, rollback_status: observation.rollback.status,
+        digest_matched: observation.contract_digest.is_some(), candidate_matched: candidate.is_some(),
+    })
 }
 
 #[cfg(test)]
@@ -364,6 +462,30 @@ mod tests {
         assert_eq!(observation.host, HostName::Claude);
         assert_eq!(observation.update.owner, UpdateOwner::App);
         assert_eq!(observation.loaded_state, LoadedState::Loaded);
+    }
+
+    #[test]
+    fn accepts_upstream_update_and_rollback_statuses() {
+        let payload = VALID.replace("\"status\":\"NOT_RUN\",\"entrypoint\"", "\"status\":\"AVAILABLE\",\"entrypoint\"")
+            .replace("\"status\":\"UNSUPPORTED\",\"receiptRef\"", "\"status\":\"NOT_RUN\",\"receiptRef\"");
+        let view = inspect_harness_observation(payload, None).unwrap();
+        assert_eq!(view.update_status, "AVAILABLE");
+        assert_eq!(view.rollback_status, RollbackStatus::NotRun);
+        assert_eq!(view.event_observation, "fixture");
+        assert!(!view.candidate_matched);
+        assert!(!view.digest_matched);
+    }
+
+    #[test]
+    fn checks_digest_of_raw_observation_and_rejects_tampering() {
+        use sha2::{Digest, Sha256};
+        let mut raw: serde_json::Value = serde_json::from_str(VALID).unwrap();
+        let digest = format!("{:x}", Sha256::digest(canonical_host_json(&raw).unwrap().as_bytes()));
+        raw["contractDigest"] = serde_json::Value::String(digest);
+        let view = inspect_harness_observation(raw.to_string(), None).unwrap();
+        assert!(view.digest_matched);
+        raw["version"]["current"] = serde_json::json!("4.0.0");
+        assert!(inspect_harness_observation(raw.to_string(), None).is_err());
     }
 
     #[test]

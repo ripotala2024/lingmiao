@@ -247,8 +247,14 @@ pub(crate) fn plan_import(
     known_session_ids: &HashSet<String>,
     now_ms: i64,
 ) -> Vec<(String, Task)> {
+    // Scoped projects get sessions directly from CloudCLI; never mirror
+    // their local path into legacy task storage, including path aliases.
+    let managed_paths: HashSet<String> = projects.iter()
+        .filter(|p| p.cloudcli_association.is_some())
+        .map(|p| normalize_path(&p.path)).collect();
     let project_by_path: Vec<(String, &str)> = projects
         .iter()
+        .filter(|p| !managed_paths.contains(&normalize_path(&p.path)))
         .map(|p| (normalize_path(&p.path), p.id.as_str()))
         .collect();
     let mut seen: HashSet<String> = HashSet::new();
@@ -319,6 +325,14 @@ fn collect_known_session_ids() -> HashSet<String> {
 /// 返回实际落盘的任务。失败（含解析失败、写盘失败）返回空——调用方据此不把它们报给
 /// 前端，前端 state 与磁盘才不会分叉。
 fn append_tasks(project_id: &str, new_tasks: Vec<Task>) -> Vec<Task> {
+    // Recheck persisted ownership just before appending. A concurrent link
+    // may have invalidated the earlier import plan. Fail closed on read error.
+    let Ok(projects) = crate::storage::load_projects() else { return Vec::new(); };
+    let Some(project) = projects.iter().find(|p| p.id == project_id) else { return Vec::new(); };
+    if projects.iter().any(|p| p.cloudcli_association.is_some()
+        && normalize_path(&p.path) == normalize_path(&project.path)) {
+        return Vec::new();
+    }
     let mut existing = match crate::storage::read_project_tasks_strict(project_id) {
         Ok(tasks) => tasks,
         Err(_) => return Vec::new(),
@@ -432,11 +446,24 @@ mod tests {
             last_opened_at: 0,
             hidden_from_rail: false,
             avatar: None,
+            cloudcli_project_id: None,
+            cloudcli_association: None,
         }
     }
 
     fn no_known() -> HashSet<String> {
         HashSet::new()
+    }
+
+    #[test]
+    fn linked_projects_and_path_aliases_do_not_import_new_local_tasks() {
+        let mut linked = project("p1", "/tmp");
+        linked.cloudcli_association = Some(crate::storage::CloudCliProjectAssociation {
+            target: "remote".into(), base_url: "https://remote.example".into(),
+            account_username: "user".into(), project_id: "remote-project".into(),
+        });
+        let s = [session(SID, PID, "/tmp")];
+        assert!(plan_import(&s, &[linked, project("alias", "/tmp")], &no_known(), 999).is_empty());
     }
 
     #[test]

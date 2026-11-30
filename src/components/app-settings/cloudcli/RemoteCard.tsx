@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { APP_SETTINGS_CHANGED_EVENT } from "../types";
 import { Info } from "lucide-react";
 import { useI18n } from "../../../i18n";
 import s from "../../../styles";
@@ -108,6 +109,7 @@ export function RemoteCard({ busy }: { busy: boolean }) {
           username: draft.username.trim(),
           password: draft.password,
         });
+        window.dispatchEvent(new Event(APP_SETTINGS_CHANGED_EVENT));
         setEditing(undefined);
         await reload();
         // 保存后立刻探一次并显示结果——这是对「远程保存不做 login 校验」的补偿：
@@ -120,6 +122,7 @@ export function RemoteCard({ busy }: { busy: boolean }) {
         setError(String(e));
       } finally {
         setSaving(false);
+        window.dispatchEvent(new Event(APP_SETTINGS_CHANGED_EVENT));
       }
     },
     [editing, reload, probeOne],
@@ -131,6 +134,7 @@ export function RemoteCard({ busy }: { busy: boolean }) {
       setError("");
       try {
         await invoke("cloudcli_delete_remote", { id });
+        window.dispatchEvent(new Event(APP_SETTINGS_CHANGED_EVENT));
         setConfirmingDelete(null);
         await reload();
       } catch (e) {
@@ -148,6 +152,7 @@ export function RemoteCard({ busy }: { busy: boolean }) {
           // 用户能自己点红灯关掉；删除失败才是他需要知道的。
         }
         setSaving(false);
+        window.dispatchEvent(new Event(APP_SETTINGS_CHANGED_EVENT));
       }
     },
     [reload],

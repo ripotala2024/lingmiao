@@ -18,6 +18,10 @@ categories = ["gui", "development-tools"]
 name = "lingmiao_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# Experimental, explicitly enabled only for real desktop acceptance builds.
+embedded-cloudcli = ["tauri/unstable"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -43,6 +47,7 @@ trash = "=5.2.6"
 font-kit = "=0.14.3"
 aes-gcm = "0.10"
 flate2 = "1"
+tar = { version = "=0.4.46", default-features = false }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha2 = "0.10"
 hmac = "0.12"

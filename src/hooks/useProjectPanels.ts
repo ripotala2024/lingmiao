@@ -4,6 +4,7 @@ type RightPanel =
   | "files"
   | "git-changes"
   | "git-history"
+  | "cloudcli"
   | null;
 type OpenFileTab = { path: string; name: string };
 

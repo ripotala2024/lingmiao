@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { visibleAgents } from "../components/new-task/AgentPermSelector";
 import { visibleNavItems } from "../components/AppSettingsDialog";
 import { RightToolbar } from "../components/RightToolbar";
@@ -39,16 +39,35 @@ describe("happy 下线开关", () => {
     expect(keys).not.toContain("lingmiao-init");
     expect(keys).not.toContain("lingmiao-market");
     expect(keys).not.toContain("lingmiao-settings");
+    expect(keys).toContain("environment");
     expect(keys).toContain("cloudcli");
     expect(keys).toContain("claude");
     expect(keys).toContain("codex");
   });
 
+  it("CloudCLI 模式右栏不调用本机文件、Git 或搜索入口", () => {
+    const onToggle = vi.fn(), onOpenSearch = vi.fn(), onToggleTerminal = vi.fn(), onOpenCloudTool = vi.fn();
+    render(<RightToolbar activePanel="cloudcli" onToggle={onToggle}
+      terminalActive={false} onToggleTerminal={onToggleTerminal} onOpenCloudTool={onOpenCloudTool}
+      onOpenSearch={onOpenSearch} onOpenSettings={() => {}} visible />);
+    fireEvent.click(screen.getByTitle("cloudcli.workspace.filesTool"));
+    fireEvent.click(screen.getByTitle("cloudcli.workspace.gitTool"));
+    fireEvent.click(screen.getByTitle("cloudcli.workspace.filesSearchTool"));
+    fireEvent.click(screen.getByTitle("cloudcli.workspace.shellTool"));
+    expect(onOpenCloudTool.mock.calls).toEqual([["files"], ["git"], ["files"], ["shell"]]);
+    expect(onToggle).not.toHaveBeenCalled();
+    expect(onOpenSearch).not.toHaveBeenCalled();
+    expect(screen.queryByTitle("toolbar.gitHistory")).toBeNull();
+    fireEvent.click(screen.getByTitle("cloudcli.workspace.localTerminal"));
+    expect(onToggleTerminal).toHaveBeenCalledOnce();
+  });
+
   it("右栏只保留项目文件、Git、终端和 CloudCLI 入口", () => {
+    const onToggle = vi.fn();
     render(
       <RightToolbar
         activePanel={null}
-        onToggle={() => {}}
+        onToggle={onToggle}
         terminalActive={false}
         onToggleTerminal={() => {}}
         onOpenSearch={() => {}}
@@ -60,6 +79,8 @@ describe("happy 下线开关", () => {
     expect(screen.queryByTitle("toolbar.runScripts")).toBeNull();
     expect(screen.queryByTitle("toolbar.skillStore")).toBeNull();
     expect(screen.getByTitle("toolbar.gitChanges")).toBeTruthy();
+    fireEvent.click(screen.getByTitle("toolbar.cloudcliWorkspace"));
+    expect(onToggle).toHaveBeenCalledWith("cloudcli");
     expect(screen.getByTitle("terminal.title")).toBeTruthy();
   });
 });

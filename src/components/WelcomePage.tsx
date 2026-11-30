@@ -1,5 +1,8 @@
 import { useState, useMemo } from "react";
-import { Search, FolderOpen, GitBranch, Layers, Plus, Clock } from "lucide-react";
+import { Search, FolderOpen, GitBranch, Layers, Plus, Clock, Activity, Cpu } from "lucide-react";
+import { EnvironmentPanel } from "./app-settings/EnvironmentPanel";
+import { CloudCliOverview } from "./welcome/CloudCliOverview";
+import { CLOUDCLI_ENABLED } from "../featureFlags";
 import type {
   Project,
   Task,
@@ -146,7 +149,7 @@ export function WelcomePage({
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
-  const [view, setView] = useState<"projects" | "timeline">("projects");
+  const [view, setView] = useState<"projects" | "timeline" | "cloudcli" | "environment">(() => allProjects.length === 0 ? "environment" : "projects");
 
   const filtered = useMemo(() => {
     if (!query.trim()) return projects;
@@ -188,6 +191,14 @@ export function WelcomePage({
               active={view === "timeline"}
               onClick={() => setView("timeline")}
             />
+            {CLOUDCLI_ENABLED && <SidebarItem
+              icon={<Activity size={15} />}
+              label={t("cloudcli.overview.title")}
+              active={view === "cloudcli"}
+              onClick={() => setView("cloudcli")}
+            />}
+            <SidebarItem icon={<Cpu size={15} />} label={t("environment.title")}
+              active={view === "environment"} onClick={() => setView("environment")} />
           </nav>
 
           <div style={s.sidebarFooter}>
@@ -215,7 +226,13 @@ export function WelcomePage({
           </div>
         </div>
 
-        {view === "timeline" ? (
+        {view === "environment" ? (
+          <div style={{ ...s.welcomePane, overflow: "auto", padding: 20 }}>
+            <EnvironmentPanel onContinue={() => setView("projects")} />
+          </div>
+        ) : view === "cloudcli" ? (
+          <CloudCliOverview projects={allProjects} onProjectClick={onProjectClick} />
+        ) : view === "timeline" ? (
           <TimelineView
             projects={allProjects}
             tasks={tasks}

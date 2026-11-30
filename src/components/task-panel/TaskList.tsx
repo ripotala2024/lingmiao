@@ -49,7 +49,7 @@ export function TaskList({
   onSelectTask: (id: string) => void;
   onDeleteTask: (id: string) => void;
   onToggleTaskStar: (id: string) => void;
-  onRunTodo: (task: Task) => void;
+  onRunTodo?: (task: Task) => void;
 }) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -222,7 +222,7 @@ export function TaskList({
                   onClick={() => onSelectTask(row.task.id)}
                   onDelete={() => onDeleteTask(row.task.id)}
                   onToggleStar={() => onToggleTaskStar(row.task.id)}
-                  onRunTodo={row.showRunTodo ? () => onRunTodo(row.task) : undefined}
+                  onRunTodo={row.showRunTodo && onRunTodo ? () => onRunTodo(row.task) : undefined}
                 />
               )}
             </div>

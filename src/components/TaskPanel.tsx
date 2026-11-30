@@ -8,6 +8,7 @@ import {
   PanelLeftOpen,
   Moon,
   Sun,
+  Cloud,
 } from "lucide-react";
 import type {
   Project,
@@ -25,6 +26,7 @@ import { SidebarFooterActions } from "./SidebarFooterActions";
 import { BranchBar } from "./task-panel/BranchBar";
 import { RepoSelector } from "./task-panel/RepoSelector";
 import { TaskList } from "./task-panel/TaskList";
+import { CLOUDCLI_ENABLED } from "../featureFlags";
 import { useI18n } from "../i18n";
 import s from "../styles";
 
@@ -36,6 +38,10 @@ export function TaskPanel({
   gitRoots,
   onSelectRoot,
   tasks,
+  cloudTaskMode = false,
+  localExecutionRetired = false,
+  cloudTaskHostRef,
+  onToggleCloudTaskMode,
   selectedId,
   isNewTask,
   onNewTask,
@@ -80,6 +86,10 @@ export function TaskPanel({
   gitRoots: GitRoot[];
   onSelectRoot: (path: string) => void;
   tasks: Task[];
+  cloudTaskMode?: boolean;
+  localExecutionRetired?: boolean;
+  cloudTaskHostRef?: (node: HTMLDivElement | null) => void;
+  onToggleCloudTaskMode?: () => void;
   selectedId: string | null;
   isNewTask: boolean;
   onNewTask: () => void;
@@ -139,7 +149,7 @@ export function TaskPanel({
         </button>
         <div style={s.taskPanelCollapsedBody}>
           <ProjectAvatar project={project} size={24} />
-          <button
+          {!cloudTaskMode && !localExecutionRetired && <button
             type="button"
             style={
               isNewTask ? s.taskPanelCollapsedNewBtnActive : s.taskPanelCollapsedNewBtnInactive
@@ -149,7 +159,7 @@ export function TaskPanel({
             aria-label={t("task.newTask")}
           >
             <Plus size={15} strokeWidth={2.4} />
-          </button>
+          </button>}
         </div>
         <div style={s.taskPanelCollapsedFooter}>
           <button
@@ -185,6 +195,16 @@ export function TaskPanel({
         </button>
       </div>
 
+      {CLOUDCLI_ENABLED && onToggleCloudTaskMode && (
+        <button type="button" style={s.newTaskRowInactive} onClick={onToggleCloudTaskMode}
+          aria-pressed={cloudTaskMode}>
+          <Cloud size={14} />
+          <span style={s.newTaskRowLabel}>{t(cloudTaskMode ? "cloudcli.workspace.localTasks" : "cloudcli.workspace.cloudTasks")}</span>
+        </button>
+      )}
+      {cloudTaskMode ? (
+        <div ref={cloudTaskHostRef} style={{ flex: 1, minHeight: 0, overflow: "auto" }} />
+      ) : <>
       {/* Search */}
       <div style={s.panelSearchWrap}>
         <Search size={13} strokeWidth={2} color="var(--text-muted)" style={s.flexShrinkIcon} />
@@ -210,10 +230,12 @@ export function TaskPanel({
       <BranchBar projectRoot={project.path} repoPath={branchRepoPath} active={active} />
 
       {/* New Task row */}
-      <button style={isNewTask ? s.newTaskRowActive : s.newTaskRowInactive} onClick={onNewTask}>
+      {localExecutionRetired ? (
+        <p style={{ ...s.hooksPanelHint, padding: "4px 12px" }}>{t("cloudcli.workspace.localExecutionRetired")}</p>
+      ) : <button style={isNewTask ? s.newTaskRowActive : s.newTaskRowInactive} onClick={onNewTask}>
         <Plus size={14} strokeWidth={2.5} style={s.flexShrinkIcon} />
         <span style={s.newTaskRowLabel}>{t("task.newTask")}</span>
-      </button>
+      </button>}
 
       <div style={s.taskActionsRow}>
         <div style={s.taskActionsMeta}>
@@ -242,8 +264,9 @@ export function TaskPanel({
         onSelectTask={onSelectTask}
         onDeleteTask={onDeleteTask}
         onToggleTaskStar={onToggleTaskStar}
-        onRunTodo={onRunTodo}
+        onRunTodo={localExecutionRetired ? undefined : onRunTodo}
       />
+      </>}
       <div style={s.taskPanelFooter}>
         <SidebarFooterActions
           projectId={project.id}

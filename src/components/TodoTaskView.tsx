@@ -11,7 +11,7 @@ export function TodoTaskView({
   onUpdateTodo,
 }: {
   task: Task;
-  onRunTodo: (task: Task) => void;
+  onRunTodo?: (task: Task) => void;
   onUpdateTodo: (
     taskId: string,
     updates: { prompt: string; agent: AgentType; permissionMode: PermissionMode },
@@ -148,7 +148,7 @@ export function TodoTaskView({
               >
                 {permissionModeLabel(task.permissionMode, task.agent)}
               </span>
-              <button
+              {onRunTodo && <button
                 style={{
                   marginLeft: "auto",
                   display: "inline-flex",
@@ -167,7 +167,7 @@ export function TodoTaskView({
               >
                 <Play size={11} strokeWidth={2} fill="currentColor" />
                 {t("task.runNow")}
-              </button>
+              </button>}
             </div>
           </>
         )}

@@ -17,6 +17,54 @@ pub(super) const WINDOW_LABEL: &str = "cloudcli-local";
 /// 远程窗口 label 的固定前缀。**有前缀使「永不产出 `main`」由构造成立**
 /// （`lib.rs` 的 hide-on-close 分支按 `label == "main"` 守卫）。
 const REMOTE_LABEL_PREFIX: &str = "cloudcli-remote-";
+const SESSION_LABEL_PREFIX: &str = "cloudcli-session-";
+const REMOTE_SESSION_LABEL_PREFIX: &str = "cloudcli-scoped-remote-";
+
+fn remote_session_prefix(id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{REMOTE_SESSION_LABEL_PREFIX}{:x}-", Sha256::digest(id.as_bytes()))
+}
+
+fn scoped_window_label(target: &str) -> String {
+    let prefix = if target == "local" { SESSION_LABEL_PREFIX.to_string() } else { remote_session_prefix(target) };
+    format!("{prefix}{}", uuid::Uuid::new_v4())
+}
+
+fn is_remote_cloudcli_window(label: &str, id: &str) -> bool {
+    label == window_label(&LaunchTarget::Remote(id.to_string()))
+        || label.starts_with(&remote_session_prefix(id))
+}
+
+pub(super) fn revoke_remote_windows(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
+    use tauri::Manager;
+    for (label, window) in app.webview_windows() {
+        if is_remote_cloudcli_window(&label, id) {
+            window.destroy().map_err(|_| "cloudcli.workspace.closeBeforeAccountChangeFailed".to_string())?;
+        }
+    }
+    Ok(())
+}
+
+// Credential mutations and native launches are serialized. Otherwise a slow
+// login could create a window using the old account after settings were saved.
+pub(super) static LOCAL_WINDOW_GATE: once_cell::sync::Lazy<tokio::sync::Mutex<()>> =
+    once_cell::sync::Lazy::new(|| tokio::sync::Mutex::new(()));
+
+fn is_local_cloudcli_window(label: &str) -> bool {
+    label == WINDOW_LABEL || label.starts_with(SESSION_LABEL_PREFIX)
+}
+
+/// Called under LOCAL_WINDOW_GATE before local credential mutations.
+pub(super) fn revoke_local_windows(app: &tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    super::embedded::revoke_all(app)?;
+    for (label, window) in app.webview_windows() {
+        if is_local_cloudcli_window(&label) {
+            window.destroy().map_err(|_| "cloudcli.workspace.closeBeforeAccountChangeFailed".to_string())?;
+        }
+    }
+    Ok(())
+}
 
 /// 窗口标题的字符上限。名字由用户填，一个几百字的名字会把标题栏撑爆。
 const TITLE_NAME_LIMIT: usize = 40;
@@ -80,7 +128,13 @@ pub(super) fn resolve_launch(base: &str) -> Result<Launch, String> {
         tauri::Url::parse(base.trim()).map_err(|_| "cloudcli.launch.badAddress".to_string())?;
     // 地址来自 `~/.cloudcli/local-server.json` 与用户填的配置，两者都可能是垃圾。
     // `file:` / `javascript:` 等既打不开 CloudCLI，又会把 token 注入到奇怪的上下文里。
-    if !matches!(parsed.scheme(), "http" | "https") {
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
         return Err("cloudcli.launch.badAddress".into());
     }
     let origin = parsed.origin().ascii_serialization();
@@ -114,6 +168,39 @@ pub(super) fn injection_script(origin: &str, token: &str) -> String {
          try {{ window.localStorage.setItem('auth-token', {token_js}); }} catch (e) {{}}\n\
          }})();\n"
     )
+}
+
+/// Allowlisted native tabs. CloudCLI's current workspace hook reads activeTab
+/// from localStorage at startup. This is a version-sensitive UI preference,
+/// not a public deep-link API; do not simulate DOM clicks or invent URL routes.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkspaceTool {
+    Files,
+    Git,
+    Shell,
+}
+
+impl WorkspaceTool {
+    fn tab(self) -> &'static str {
+        match self { Self::Files => "files", Self::Git => "git", Self::Shell => "shell" }
+    }
+}
+
+pub(super) fn workspace_tool_script(origin: &str, token: &str, tool: Option<WorkspaceTool>) -> String {
+    let mut script = injection_script(origin, token);
+    if let Some(tool) = tool {
+        let origin = serde_json::to_string(origin).unwrap_or_else(|_| "null".into());
+        let tab = serde_json::to_string(tool.tab()).unwrap_or_else(|_| "null".into());
+        // One-time initialization per native view. Reloads and navigation must
+        // not force a tab after the user has switched it.
+        let marker = format!("lingmiao-workspace-tool-{}", uuid::Uuid::new_v4());
+        let marker = serde_json::to_string(&marker).unwrap_or_else(|_| "null".into());
+        script.push_str(&format!(
+            "(function () {{ if (window.location.origin !== {origin}) return; try {{ if (!window.sessionStorage.getItem({marker})) {{ window.localStorage.setItem('activeTab', {tab}); window.sessionStorage.setItem({marker}, '1'); }} }} catch (e) {{}} }})();"
+        ));
+    }
+    script
 }
 
 /// 一个 target 的「地址 + 凭据 + 显示名」。
@@ -173,6 +260,7 @@ pub async fn cloudcli_open_window(
     use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
     let target = parse_target(target);
+    let _guard = LOCAL_WINDOW_GATE.lock().await;
     let label = window_label(&target);
 
     // 已存在则聚焦不重建：`build()` 对重复 label 返回 Err，不先查就建，第二次点
@@ -219,6 +307,57 @@ pub async fn cloudcli_open_window(
     Ok(())
 }
 
+/// Open the exact native session in an isolated desktop window. Each explicit
+/// launch has a fresh view and fresh login; no old window is silently reused
+/// for a different route/account. Existing sessions are not destroyed by a
+/// normal launch, so drafts and active UI operations remain intact.
+#[tauri::command]
+pub async fn cloudcli_open_workspace_session(
+    app: tauri::AppHandle,
+    association: crate::storage::CloudCliProjectAssociation,
+    session_id: String,
+) -> Result<(), String> {
+    open_scoped_native_window(app, association, session_id, None).await
+}
+
+#[tauri::command]
+pub async fn cloudcli_open_workspace_tool(
+    app: tauri::AppHandle,
+    association: crate::storage::CloudCliProjectAssociation,
+    session_id: String,
+    tool: WorkspaceTool,
+) -> Result<(), String> {
+    open_scoped_native_window(app, association, session_id, Some(tool)).await
+}
+
+async fn open_scoped_native_window(
+    app: tauri::AppHandle,
+    association: crate::storage::CloudCliProjectAssociation,
+    session_id: String,
+    tool: Option<WorkspaceTool>,
+) -> Result<(), String> {
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
+    let _guard = LOCAL_WINDOW_GATE.lock().await;
+    let (url, token) = super::workspace::verify_native_session(&association, &session_id).await?;
+    let origin = url.origin().ascii_serialization();
+    let script = workspace_tool_script(&origin, &token, tool);
+    let label = scoped_window_label(&association.target);
+    WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url))
+        .title(match tool {
+            Some(WorkspaceTool::Files) => "CloudCLI · Files",
+            Some(WorkspaceTool::Git) => "CloudCLI · Git",
+            Some(WorkspaceTool::Shell) => "CloudCLI · Shell",
+            None => "CloudCLI · Session",
+        })
+        .inner_size(1200.0, 800.0)
+        .incognito(true)
+        .on_navigation(move |next| next.origin().ascii_serialization() == origin)
+        .initialization_script(script)
+        .build()
+        .map_err(|_| "cloudcli.launch.windowFailed".to_string())?;
+    Ok(())
+}
+
 /// 关掉一台的窗口。**幂等**——删除一个从没打开过的条目不该报错。
 ///
 /// 删除远程条目时必须连带调它：窗口里是一个持有 token 的 webview，而它对应的凭据
@@ -228,17 +367,49 @@ pub async fn cloudcli_close_window(
     app: tauri::AppHandle,
     target: Option<String>,
 ) -> Result<(), String> {
-    use tauri::Manager;
-
-    if let Some(w) = app.get_webview_window(&window_label(&parse_target(target))) {
-        let _ = w.close();
+    let _guard = LOCAL_WINDOW_GATE.lock().await;
+    match parse_target(target) {
+        LaunchTarget::Local => revoke_local_windows(&app),
+        LaunchTarget::Remote(id) => revoke_remote_windows(&app, &id),
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_tools_use_only_allowlisted_tabs_and_one_time_origin_guard() {
+        for (input, tab) in [("files", "files"), ("git", "git"), ("shell", "shell")] {
+            let tool: WorkspaceTool = serde_json::from_value(serde_json::json!(input)).unwrap();
+            let script = workspace_tool_script("https://example.test", "fake-token", Some(tool));
+            assert!(script.contains(&format!("setItem('activeTab', \"{tab}\")")));
+            assert!(script.contains("sessionStorage.getItem"));
+            assert!(script.contains("window.location.origin !== \"https://example.test\""));
+        }
+        assert!(serde_json::from_value::<WorkspaceTool>(serde_json::json!("history")).is_err());
+        assert!(serde_json::from_value::<WorkspaceTool>(serde_json::json!("javascript:bad")).is_err());
+        assert!(!workspace_tool_script("https://example.test", "fake-token", None).contains("activeTab"));
+    }
+
+    #[test]
+    fn scoped_remote_labels_are_revoked_only_for_the_exact_target() {
+        let a = scoped_window_label("r1");
+        let b = scoped_window_label("r10");
+        assert!(is_remote_cloudcli_window(&a, "r1"));
+        assert!(!is_remote_cloudcli_window(&a, "r10"));
+        assert!(!is_remote_cloudcli_window(&b, "r1"));
+        assert!(!is_local_cloudcli_window(&a));
+        assert!(is_remote_cloudcli_window("cloudcli-remote-r1", "r1"));
+    }
+
+    #[test]
+    fn local_revocation_covers_native_sessions_without_touching_main_or_remotes() {
+        assert!(is_local_cloudcli_window("cloudcli-local"));
+        assert!(is_local_cloudcli_window("cloudcli-session-test"));
+        assert!(!is_local_cloudcli_window("main"));
+        assert!(!is_local_cloudcli_window("cloudcli-remote-r1"));
+    }
 
     /// 对本机真实 marker 联调：**打开的 URL 与注入的 origin 必须同源**。
     ///
@@ -307,7 +478,16 @@ mod tests {
     #[test]
     fn only_http_and_https_are_accepted() {
         // 地址来自 ~/.cloudcli/local-server.json 与用户填的配置，两者都可能是垃圾。
-        for bad in ["file:///etc/passwd", "javascript:alert(1)", "", "   ", "not a url"] {
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "",
+            "   ",
+            "not a url",
+            "https://user:pass@cloudcli.example.com",
+            "https://cloudcli.example.com?redirect=/login",
+            "https://cloudcli.example.com/#fragment",
+        ] {
             assert!(resolve_launch(bad).is_err(), "{bad} 不该被接受");
         }
     }

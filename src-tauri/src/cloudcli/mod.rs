@@ -22,6 +22,9 @@ pub mod install;
 pub mod names;
 /// 同理：远程条目命令须以 `cloudcli::remotes::*` 完整路径注册。
 pub mod remotes;
+/// Read-only project/session snapshot used by the APP workbench adapter.
+pub mod workspace;
+pub mod embedded;
 /// `#[tauri::command]` 会连带生成 `__cmd__*` 宏，而 `pub use` 带不走宏——
 /// 服务相关命令必须以 `cloudcli::service::*` 的完整路径注册到 `invoke_handler!`。
 pub mod service;
@@ -272,16 +275,19 @@ fn resolve_base_url(cfg: Option<&CloudCliConfig>) -> String {
 // ── URL 构造与入参校验 ───────────────────────────────────────────────────────
 
 /// session_id 直接拼进 URL 路径，必须挡住路径穿越与控制字符。
-/// Claude 的 session id 是 uuid，CloudCLI 的 app id 是 cuid，两者都只含 [A-Za-z0-9-_]。
+/// CloudCLI 服务端允许 `[A-Za-z0-9._-]`（含历史会话中的点号），因此 APP
+/// 适配器必须与服务端契约一致，同时拒绝路径分隔符、查询片段和控制字符。
 ///
 /// `names.rs` 也用它过滤批量入参——那条路径同样把 id 拼进 URL 路径。
 fn validate_session_id(id: &str) -> Result<(), String> {
-    if id.is_empty() || id.len() > 128 {
+    // Keep the APP-side gate aligned with CloudCLI's SESSION_ID_PATTERN:
+    // /^[a-zA-Z0-9._-]{1,120}$/.
+    if id.is_empty() || id.len() > 120 {
         return Err("session id 长度非法".into());
     }
     if !id
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
     {
         return Err("session id 含非法字符".into());
     }
@@ -289,13 +295,31 @@ fn validate_session_id(id: &str) -> Result<(), String> {
 }
 
 /// 接管三端点的 URL。**前缀是 `/api/providers`**——设计文档省略了它，漏掉直接 404。
-fn build_handoff_url(base: &str, session_id: &str, suffix: &str) -> String {
-    format!(
-        "{}/api/providers/sessions/{}/{}",
-        base.trim_end_matches('/'),
-        session_id,
-        suffix
-    )
+///
+/// 用 URL 的 path segments 追加路由，保留反向代理的既有 path 前缀并拒绝
+/// userinfo/query/fragment。旧的字符串拼接会把 `https://host/cloudcli` 误写成
+/// `https://host/api/...`，在带前缀部署上静默 404。
+fn build_handoff_url(base: &str, session_id: &str, suffix: &str) -> Result<String, String> {
+    validate_session_id(session_id)?;
+    if !matches!(suffix, "handoff-eligibility" | "handoff" | "handback") {
+        return Err("cloudcli.launch.badAddress".into());
+    }
+    let mut url = reqwest::Url::parse(base.trim())
+        .map_err(|_| "cloudcli.launch.badAddress".to_string())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("cloudcli.launch.badAddress".into());
+    }
+    url.path_segments_mut()
+        .map_err(|_| "cloudcli.launch.badAddress".to_string())?
+        .pop_if_empty()
+        .extend(["api", "providers", "sessions", session_id, suffix]);
+    Ok(url.to_string())
 }
 
 // ── 响应结构 ─────────────────────────────────────────────────────────────────
@@ -393,7 +417,7 @@ struct LoginResp {
 }
 
 /// `POST /api/auth/login` 换 JWT。登录端点自己不需要认证。
-async fn fetch_token(client: &reqwest::Client, cfg: &CloudCliConfig) -> Result<String, String> {
+async fn fetch_token_uncached(client: &reqwest::Client, cfg: &CloudCliConfig) -> Result<String, String> {
     let url = format!(
         "{}/api/auth/login",
         resolve_base_url(Some(cfg)).trim_end_matches('/')
@@ -418,6 +442,13 @@ async fn fetch_token(client: &reqwest::Client, cfg: &CloudCliConfig) -> Result<S
     let token = body
         .token
         .ok_or_else(|| "cloudcli.login.failed".to_string())?;
+    Ok(token)
+}
+
+// Legacy callers may cache tokens. Scoped workspace reads use the uncached
+// login so a late response cannot repopulate a deleted credential's cache.
+async fn fetch_token(client: &reqwest::Client, cfg: &CloudCliConfig) -> Result<String, String> {
+    let token = fetch_token_uncached(client, cfg).await?;
     // 写缓存的键与读缓存的键必须由同一个 `token_key()` 算出——两处各拼一遍的后果是
     // 缓存永不命中，而那是静默的（只多一次登录往返）。
     //
@@ -535,6 +566,17 @@ pub async fn cloudcli_config_status() -> Result<CloudCliConfigStatus, String> {
 
 #[tauri::command]
 pub async fn cloudcli_save_config(
+    app: tauri::AppHandle,
+    base_url: String,
+    username: String,
+    password: String,
+) -> Result<(), String> {
+    let _guard = webview::LOCAL_WINDOW_GATE.lock().await;
+    webview::revoke_local_windows(&app)?;
+    cloudcli_save_config_impl(base_url, username, password).await
+}
+
+async fn cloudcli_save_config_impl(
     base_url: String,
     username: String,
     password: String,
@@ -583,7 +625,7 @@ pub async fn cloudcli_handoff_eligibility(
         &resolve_base_url(Some(&cfg)),
         &session_id,
         "handoff-eligibility",
-    );
+    )?;
     let (status, body) = authed_request(reqwest::Method::GET, &url, &cfg).await?;
     match classify_eligibility_status(status) {
         EligibilityOutcome::NoVerdict => Ok(None),
@@ -610,7 +652,7 @@ pub async fn cloudcli_hand_off_session(session_id: String) -> Result<(), String>
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "未配置 CloudCLI 凭据".to_string())?;
-    let url = build_handoff_url(&resolve_base_url(Some(&cfg)), &session_id, "handoff");
+    let url = build_handoff_url(&resolve_base_url(Some(&cfg)), &session_id, "handoff")?;
     let (status, body) = authed_request(reqwest::Method::POST, &url, &cfg).await?;
     match status {
         Some(s) if (200..300).contains(&s) => Ok(()),
@@ -629,7 +671,7 @@ pub async fn cloudcli_hand_back_session(session_id: String) -> Result<HandbackRe
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "未配置 CloudCLI 凭据".to_string())?;
-    let url = build_handoff_url(&resolve_base_url(Some(&cfg)), &session_id, "handback");
+    let url = build_handoff_url(&resolve_base_url(Some(&cfg)), &session_id, "handback")?;
     let (status, body) = authed_request(reqwest::Method::POST, &url, &cfg).await?;
     match status {
         Some(s) if (200..300).contains(&s) => {
@@ -738,6 +780,17 @@ pub async fn cloudcli_auth_status() -> Result<CloudCliAuthStatus, String> {
 /// 经 `classify_register_error` 翻成「改用手填或清空重置」的 i18n key。
 #[tauri::command]
 pub async fn cloudcli_register(
+    app: tauri::AppHandle,
+    base_url: String,
+    username: String,
+    password: String,
+) -> Result<(), String> {
+    let _guard = webview::LOCAL_WINDOW_GATE.lock().await;
+    webview::revoke_local_windows(&app)?;
+    cloudcli_register_impl(base_url, username, password).await
+}
+
+async fn cloudcli_register_impl(
     base_url: String,
     username: String,
     password: String,
@@ -780,6 +833,17 @@ pub async fn cloudcli_register(
 /// 清空重置（毁掉已有账号与会话索引）。
 #[tauri::command]
 pub async fn cloudcli_verify_and_save_credentials(
+    app: tauri::AppHandle,
+    base_url: String,
+    username: String,
+    password: String,
+) -> Result<(), String> {
+    let _guard = webview::LOCAL_WINDOW_GATE.lock().await;
+    webview::revoke_local_windows(&app)?;
+    cloudcli_verify_and_save_credentials_impl(base_url, username, password).await
+}
+
+async fn cloudcli_verify_and_save_credentials_impl(
     base_url: String,
     username: String,
     password: String,
@@ -895,7 +959,13 @@ fn reset_auth_db(db: &std::path::Path, now_ms: i64) -> Result<String, String> {
 /// api keys、偏好与 vapid keys，所以备份是强制的，返回备份路径给前端展示。
 /// `~/.claude/projects/` 下的 transcript 本体不受影响。
 #[tauri::command]
-pub async fn cloudcli_reset() -> Result<String, String> {
+pub async fn cloudcli_reset(app: tauri::AppHandle) -> Result<String, String> {
+    let _guard = webview::LOCAL_WINDOW_GATE.lock().await;
+    webview::revoke_local_windows(&app)?;
+    cloudcli_reset_impl().await
+}
+
+async fn cloudcli_reset_impl() -> Result<String, String> {
     // 服务在跑且不是我们的 → 拒绝。我们停不了别人的进程，带着占用去删库等于埋坑。
     let status = service::cloudcli_service_status().await?;
     if status.running {
@@ -1039,12 +1109,18 @@ mod tests {
     }
 
     #[test]
-    fn builds_endpoint_urls_with_api_providers_prefix() {
+    fn builds_endpoint_urls_with_api_providers_prefix_and_preserves_proxy_path() {
         // 设计文档省略了 /api/providers 前缀，漏了会 404
         assert_eq!(
-            build_handoff_url("http://127.0.0.1:3001/", "abc", "handoff-eligibility"),
+            build_handoff_url("http://127.0.0.1:3001/", "abc", "handoff-eligibility").unwrap(),
             "http://127.0.0.1:3001/api/providers/sessions/abc/handoff-eligibility"
         );
+        assert_eq!(
+            build_handoff_url("https://box.example/cloudcli/", "abc", "handoff").unwrap(),
+            "https://box.example/cloudcli/api/providers/sessions/abc/handoff"
+        );
+        assert!(build_handoff_url("https://user:pass@box.example", "abc", "handoff").is_err());
+        assert!(build_handoff_url("https://box.example?next=/login", "abc", "handoff").is_err());
     }
 
     #[test]
@@ -1053,6 +1129,7 @@ mod tests {
         assert!(validate_session_id("ab/cd").is_err());
         assert!(validate_session_id("../secrets").is_err());
         assert!(validate_session_id("").is_err());
+        assert!(validate_session_id("legacy.session.1").is_ok());
         assert!(validate_session_id("6a904af3-21c0-4ad7-b723-06fdc43e8e4e").is_ok());
     }
 
@@ -1095,7 +1172,7 @@ mod tests {
         let snapshot = std::fs::read_to_string(config_path().expect("路径可取")).expect("可读");
 
         // 1. 错密码 → 必须报 badCredentials，且磁盘内容一字不变
-        let err = cloudcli_verify_and_save_credentials(
+        let err = cloudcli_verify_and_save_credentials_impl(
             String::new(),
             original.username.clone(),
             "definitely-not-the-password".to_string(),
@@ -1107,7 +1184,7 @@ mod tests {
         assert_eq!(after_bad, snapshot, "校验失败绝不能写盘");
 
         // 2. 对密码 → 落盘，且权限收紧到 0600（文件含明文密码）
-        cloudcli_verify_and_save_credentials(
+        cloudcli_verify_and_save_credentials_impl(
             String::new(),
             original.username.clone(),
             original.password.clone(),
