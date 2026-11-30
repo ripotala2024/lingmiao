@@ -4,9 +4,14 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../../i18n";
 import s from "../../styles";
 
+type Prepared = {
+  state: "prepared-only"; unpackedBytes: number; entries: number; preparedAt: string;
+  node: { status: string; version?: string | null; abi?: string | null; executable?: string | null };
+};
 type Staged = {
   id: string; state: string; channel: string; version: string; platform: string; arch: string;
   nodeVersion: string; nodeAbi: string; sourceCommit: string; sha256: string; bytes: number; stagedAt: string;
+  prepared?: Prepared | null;
 };
 
 export function RuntimeStagingPanel() {
@@ -20,6 +25,7 @@ export function RuntimeStagingPanel() {
   const [confirmed, setConfirmed] = useState(false);
   const [rows, setRows] = useState<Staged[]>([]);
   const [busy, setBusy] = useState(false);
+  const [preparing, setPreparing] = useState<string | null>(null);
   const [error, setError] = useState("");
   const pending = useRef(false);
   const sequence = useRef(0);
@@ -63,6 +69,17 @@ export function RuntimeStagingPanel() {
       setError(message.startsWith("runtime.staging.") ? message : "runtime.staging.failed");
     } finally { pending.current = false; setBusy(false); }
   };
+  const prepare = async (row: Staged) => {
+    if (pending.current || row.prepared) return;
+    pending.current = true; setPreparing(row.id); setBusy(true); setError("");
+    try {
+      await invoke<Prepared>("prepare_cloudcli_bundle", { id: row.id, expectedSha256: row.sha256 });
+      await refresh();
+    } catch (cause) {
+      const message = String(cause);
+      setError(message.startsWith("runtime.staging.") ? message : "runtime.staging.prepareFailed");
+    } finally { pending.current = false; setBusy(false); setPreparing(null); }
+  };
   return <section style={{ display: "grid", gap: 8, borderTop: "1px solid var(--border-dim)", paddingTop: 12 }}>
     <h3 style={{ margin: 0 }}>{k("title")}</h3>
     <p style={s.hooksPanelHint}>{k("hint")}</p>
@@ -90,6 +107,18 @@ export function RuntimeStagingPanel() {
       <div>{k("sha")}: {r.sha256}</div>
       <div>{k("size")}: {r.bytes.toLocaleString()}</div>
       <div>{k("observed")}: {r.stagedAt}</div>
+      {r.prepared ? <div style={{ display: "grid", gap: 4, marginTop: 8 }}>
+        <strong>{k("prepared")}</strong>
+        <div>{k("unpacked")}: {r.prepared.unpackedBytes.toLocaleString()} bytes / {r.prepared.entries}</div>
+        <div>{k("nodeStatus")}: {k("node." + (["abi-match", "missing", "mismatch", "unknown"].includes(r.prepared.node.status) ? r.prepared.node.status : "unknown"))}</div>
+        <div>{r.prepared.node.version || "—"} / ABI {r.prepared.node.abi || "—"}</div>
+        <div style={s.hooksPanelHint}>{r.prepared.node.executable || "—"}</div>
+        <div>{k("observed")}: {r.prepared.preparedAt}</div>
+      </div> : <>
+        <p style={s.hooksPanelHint}>{k("prepareHint")}</p>
+        <button type="button" style={s.modalCancelBtn} disabled={busy}
+          onClick={() => void prepare(r)}>{k(preparing === r.id ? "preparing" : "prepare")}</button>
+      </>}
     </div>)}
     <p style={s.hooksPanelHint}>{k("notActive")}</p>
   </section>;

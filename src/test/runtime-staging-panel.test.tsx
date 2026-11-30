@@ -7,6 +7,23 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invokeM
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: (...args: unknown[]) => dialogMock(...args) }));
 vi.mock("../i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 describe("runtime staging", () => {
+  it("prepares only the selected staged archive and shows the observed ABI", async () => {
+    const row = { id: "c1", state: "staged-only", channel: "stable", version: "1.37.8.10",
+      platform: "mac", arch: "arm64", nodeVersion: "v22.16.0", nodeAbi: "127", sourceCommit: "a".repeat(40),
+      sha256: "b".repeat(64), bytes: 42, stagedAt: "2026-11-30T00:00:00Z" };
+    let prepared = false;
+    invokeMock.mockReset();
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "prepare_cloudcli_bundle") { prepared = true; return Promise.resolve({}); }
+      return Promise.resolve([prepared ? { ...row, prepared: { state: "prepared-only", unpackedBytes: 100,
+        entries: 5, preparedAt: row.stagedAt, node: { status: "abi-match", version: "v22.16.0", abi: "127" } } } : row]);
+    });
+    render(<RuntimeStagingPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "runtime.staging.prepare" }));
+    await screen.findByText("runtime.staging.node.abi-match");
+    expect(invokeMock).toHaveBeenCalledWith("prepare_cloudcli_bundle", { id: "c1", expectedSha256: row.sha256 });
+    expect(invokeMock.mock.calls.every(([name]) => ["list_staged_cloudcli_bundles", "prepare_cloudcli_bundle"].includes(name))).toBe(true);
+  });
   it("requires independent expected identity and confirmation; never activates a candidate", async () => {
     invokeMock.mockReset();
     invokeMock.mockImplementation((command: string) => Promise.resolve(command === "list_staged_cloudcli_bundles" ? [] : {}));
