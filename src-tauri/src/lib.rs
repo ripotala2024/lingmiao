@@ -478,6 +478,7 @@ pub fn run() {
                 cloudcli::remotes::cloudcli_remote_health,
                 cloudcli::names::cloudcli_sync_session_names,
                 cloudcli::workspace::cloudcli_workspace_snapshot,
+                cloudcli::workspace::cloudcli_workspace_project_sessions,
                 cloudcli::workspace::cloudcli_workspace_session_history,
                 cloudcli::workspace::cloudcli_workspace_create_session,
                 cloudcli::discover::cloudcli_discover_sessions,

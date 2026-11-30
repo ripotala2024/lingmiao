@@ -30,6 +30,12 @@ type CloudCliWorkspaceProject = {
   sessionMeta?: { total?: number | null; hasMore?: boolean | null };
 };
 
+type ProjectSessionsPage = {
+  projectId: string;
+  sessions: CloudCliWorkspaceSession[];
+  sessionMeta: { total: number; hasMore: boolean };
+};
+
 type CloudCliWorkspaceSnapshot = {
   target?: string;
   baseUrl: string;
@@ -83,9 +89,25 @@ export function CloudCliWorkspacePanel({
   const [query, setQuery] = useState("");
   const [createdSessionId, setCreatedSessionId] = useState<string | null>(null);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [extraSessions, setExtraSessions] = useState<CloudCliWorkspaceSession[]>([]);
+  const [pageMeta, setPageMeta] = useState<ProjectSessionsPage["sessionMeta"] | null>(null);
+  const [nextOffset, setNextOffset] = useState<number | null>(null);
+  const [paging, setPaging] = useState(false);
+  const [pageError, setPageError] = useState<string | null>(null);
+  const pagingRef = useRef<number | null>(null);
+
+  const resetPages = useCallback(() => {
+    setExtraSessions([]);
+    setPageMeta(null);
+    setNextOffset(null);
+    setPaging(false);
+    setPageError(null);
+    pagingRef.current = null;
+  }, []);
 
   const refresh = useCallback(async () => {
     const sequence = ++requestSequence.current;
+    resetPages();
     setLoading(true);
     setSnapshot(null);
     setSelectedSessionId(null);
@@ -111,7 +133,7 @@ export function CloudCliWorkspacePanel({
     } finally {
       if (requestSequence.current === sequence) setLoading(false);
     }
-  }, [appProjectPath, target]);
+  }, [appProjectPath, target, resetPages]);
 
   useEffect(() => {
     void refresh();
@@ -149,6 +171,7 @@ export function CloudCliWorkspacePanel({
       accountUsername: snapshot.accountUsername,
       projectId,
     });
+    resetPages();
     setChoosingProject(false);
     setSelectedSessionId(null);
     setEmbeddedSessionId(null);
@@ -183,6 +206,7 @@ export function CloudCliWorkspacePanel({
   const changeTarget = (next: string) => {
     if (next === target || createPending.current) return;
     requestSequence.current++;
+    resetPages();
     setSnapshot(null);
     setSelectedSessionId(null);
     setEmbeddedSessionId(null);
@@ -224,7 +248,49 @@ export function CloudCliWorkspacePanel({
     }
   };
 
-  const sessions = matchedProject?.sessions ?? [];
+  const sessions = Array.from(new Map(
+    [...(matchedProject?.sessions ?? []), ...extraSessions].map((session) => [session.id, session]),
+  ).values());
+  const hasMore = pageMeta?.hasMore ?? matchedProject?.sessionMeta?.hasMore ?? false;
+  const sessionTotal = pageMeta?.total ?? matchedProject?.sessionMeta?.total ?? sessions.length;
+
+  const loadMore = async () => {
+    if (!association || !matchedProject || loading || !hasMore || pagingRef.current !== null) return;
+    const sequence = requestSequence.current;
+    const offset = nextOffset ?? matchedProject.sessions.length;
+    pagingRef.current = sequence;
+    setPaging(true);
+    setPageError(null);
+    try {
+      const page = await invoke<ProjectSessionsPage>("cloudcli_workspace_project_sessions", { association, offset });
+      if (requestSequence.current !== sequence) return;
+      if (!page || page.projectId !== association.projectId || !Array.isArray(page.sessions)
+        || typeof page.sessionMeta?.hasMore !== "boolean" || !Number.isSafeInteger(page.sessionMeta.total)
+        || page.sessions.length > 20 || (page.sessions.length === 0 && page.sessionMeta.hasMore)) {
+        throw new Error("cloudcli.workspace.invalidResponse");
+      }
+      // Advance by raw server rows, not deduplicated rows; recent activity can
+      // move an item between offset pages. Refresh resets the pagination.
+      setExtraSessions((previous) => [...previous, ...page.sessions]);
+      setNextOffset(offset + page.sessions.length);
+      setPageMeta(page.sessionMeta);
+    } catch (cause) {
+      if (requestSequence.current === sequence) setPageError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      if (pagingRef.current === sequence) {
+        pagingRef.current = null;
+        setPaging(false);
+      }
+    }
+  };
+  const pageControls = association && matchedProject && (hasMore || pageError || nextOffset !== null) && (
+    <div style={{ display: "grid", gap: 6 }}>
+      <span style={s.hooksPanelHint}>{t("cloudcli.workspace.loadedSessions", { loaded: sessions.length, total: sessionTotal })}</span>
+      {pageError && <div role="alert">{t(pageError)}</div>}
+      {hasMore && <button type="button" style={s.modalCancelBtn} disabled={paging}
+        onClick={() => void loadMore()}>{t(paging ? "cloudcli.workspace.loading" : "cloudcli.workspace.loadMore")}</button>}
+    </div>
+  );
   const selectedSession = sessions.find((session) => session.id === selectedSessionId);
   const canOpenSelected = !!selectedSession || (!!createdSessionId && createdSessionId === selectedSessionId);
 
@@ -288,7 +354,7 @@ export function CloudCliWorkspacePanel({
               <span style={{ overflowWrap: "anywhere", textAlign: "left" }}>{sessionTitle(session)}</span>
             </button>
           ))}
-        {matchedProject.sessionMeta?.hasMore && <span style={s.hooksPanelHint}>{t("cloudcli.workspace.moreSessions")}</span>}
+        {pageControls}
       </>}
     </div>, sidebarHost);
 
@@ -435,17 +501,17 @@ export function CloudCliWorkspacePanel({
                 <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 10 }}>
                   <h3 style={{ margin: 0, fontSize: 15 }}>{matchedProject.displayName}</h3>
                   <span style={{ fontSize: 11, color: "var(--text-hint)" }}>
-                    {matchedProject.sessionMeta?.total ?? matchedProject.sessions.length}{" "}
+                    {sessionTotal}{" "}
                     {t("cloudcli.workspace.sessions")}
                   </span>
                 </div>
-                {matchedProject.sessions.length === 0 ? (
+                {sessions.length === 0 ? (
                   <div style={s.hooksPanelHint}>{t("cloudcli.workspace.noSessions")}</div>
                 ) : sidebarHost && association ? (
                   <p style={s.hooksPanelHint}>{t("cloudcli.workspace.selectCloudTask")}</p>
                 ) : (
                   <div style={{ display: "grid", gap: 8 }}>
-                    {matchedProject.sessions.map((session) => (
+                    {sessions.map((session) => (
                       <div
                         key={session.id}
                         style={{
@@ -490,6 +556,7 @@ export function CloudCliWorkspacePanel({
                     ))}
                   </div>
                 )}
+                {!sidebarHost && pageControls}
               </section>
             ) : (
               <div style={s.hooksPanelHint}>{t("cloudcli.workspace.associationHint")}</div>

@@ -323,6 +323,31 @@ describe("CloudCliWorkspacePanel", () => {
     expect(screen.queryByRole("button", { name: "cloudcli.workspace.previewSession" })).toBeNull();
   });
 
+  it("loads additional server pages and advances by raw rows even when IDs repeat", async () => {
+    const first = snapshot();
+    const project = { ...first.projects[0], sessionMeta: { total: 3, hasMore: true } };
+    invokeMock.mockResolvedValueOnce({ ...first, projects: [project] })
+      .mockResolvedValueOnce({ projectId: "p1", sessions: [
+        { id: "s1", summary: "Connect the desktop workspace" }, { id: "s2", summary: "Older session" },
+      ], sessionMeta: { total: 3, hasMore: true } })
+      .mockResolvedValueOnce({ projectId: "p1", sessions: [{ id: "s3", summary: "Oldest session" }],
+        sessionMeta: { total: 3, hasMore: false } });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const view = render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association}
+      sidebarHost={host} onAssociate={vi.fn()} />);
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "cloudcli.workspace.loadMore" }));
+      await screen.findByRole("button", { name: "Older session" });
+      expect(screen.getAllByRole("button", { name: "Connect the desktop workspace" })).toHaveLength(1);
+      expect(invokeMock).toHaveBeenCalledWith("cloudcli_workspace_project_sessions", { association, offset: 1 });
+      fireEvent.click(screen.getByRole("button", { name: "cloudcli.workspace.loadMore" }));
+      await screen.findByRole("button", { name: "Oldest session" });
+      expect(invokeMock).toHaveBeenCalledWith("cloudcli_workspace_project_sessions", { association, offset: 3 });
+      expect(screen.queryByRole("button", { name: "cloudcli.workspace.loadMore" })).toBeNull();
+    } finally { view.unmount(); host.remove(); }
+  });
+
   it("opens the independent CloudCLI fallback from its visible button", async () => {
     invokeMock.mockResolvedValue(snapshot());
     render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association} onAssociate={vi.fn()} />);

@@ -274,15 +274,20 @@ fn details_match(details: &SessionDetails, scope: &CloudCliProjectAssociation, s
 }
 
 // Preserve a configured reverse-proxy prefix; never accept a user-supplied route.
-pub(super) fn session_url(base: &str, session_id: &str, api: bool, messages: bool) -> Result<reqwest::Url, String> {
-    validate_session_id(session_id).map_err(|_| "cloudcli.workspace.invalidSession".to_string())?;
-    let mut url = reqwest::Url::parse(base).map_err(|_| "cloudcli.launch.badAddress".to_string())?;
+fn validated_base_url(base: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(base).map_err(|_| "cloudcli.launch.badAddress".to_string())?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none()
         || !url.username().is_empty() || url.password().is_some()
         || url.query().is_some() || url.fragment().is_some()
     {
         return Err("cloudcli.launch.badAddress".into());
     }
+    Ok(url)
+}
+
+pub(super) fn session_url(base: &str, session_id: &str, api: bool, messages: bool) -> Result<reqwest::Url, String> {
+    validate_session_id(session_id).map_err(|_| "cloudcli.workspace.invalidSession".to_string())?;
+    let mut url = validated_base_url(base)?;
     {
         let mut segments = url.path_segments_mut().map_err(|_| "cloudcli.launch.badAddress".to_string())?;
         segments.pop_if_empty();
@@ -421,6 +426,66 @@ pub async fn cloudcli_workspace_create_session(
     Ok(envelope.data)
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSessionsPage {
+    project_id: String,
+    sessions: Vec<WorkspaceSession>,
+    session_meta: ProjectSessionsMeta,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectSessionsMeta {
+    has_more: bool,
+    total: u64,
+}
+
+const SESSION_PAGE_SIZE: usize = 20;
+
+fn project_page_url(base: &str, project_id: &str, offset: u64) -> Result<reqwest::Url, String> {
+    validate_session_id(project_id).map_err(|_| "cloudcli.workspace.reassociationRequired".to_string())?;
+    let mut url = validated_base_url(base)?;
+    url.path_segments_mut().map_err(|_| "cloudcli.launch.badAddress".to_string())?
+        .pop_if_empty().extend(["api", "projects", project_id, "sessions"]);
+    url.query_pairs_mut().append_pair("limit", "20").append_pair("offset", &offset.to_string());
+    Ok(url)
+}
+
+#[tauri::command]
+pub async fn cloudcli_workspace_project_sessions(
+    association: CloudCliProjectAssociation, offset: u64,
+) -> Result<ProjectSessionsPage, String> {
+    let config = target_config(&association.target)?;
+    if !scope_matches(&association, &config.base_url, config.local_username()) {
+        return Err("cloudcli.workspace.reassociationRequired".into());
+    }
+    let url = project_page_url(&config.base_url, &association.project_id, offset)?;
+    let client = Client::builder().timeout(REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none()).build()
+        .map_err(|_| "cloudcli.workspace.failed".to_string())?;
+    let token = super::fetch_token_uncached(&client, &config).await?;
+    let response = client.get(url).bearer_auth(token).send().await
+        .map_err(|_| "cloudcli.workspace.unreachable".to_string())?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err("cloudcli.workspace.reassociationRequired".into());
+    }
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err("cloudcli.workspace.unauthorized".into());
+    }
+    if !response.status().is_success() { return Err("cloudcli.workspace.failed".into()); }
+    let page = response.json::<ProjectSessionsPage>().await
+        .map_err(|_| "cloudcli.workspace.invalidResponse".to_string())?;
+    if page.project_id != association.project_id || page.sessions.len() > SESSION_PAGE_SIZE
+        || (page.sessions.is_empty() && page.session_meta.has_more)
+        || page.sessions.iter().any(|s| validate_session_id(&s.id).is_err())
+    {
+        return Err("cloudcli.workspace.invalidResponse".into());
+    }
+    require_current(&association.target, &config)?;
+    Ok(page)
+}
+
 /// Read a bounded, non-persistent preview only after checking both scope and
 /// authoritative session ownership. The browser link contains no credentials.
 #[tauri::command]
@@ -453,6 +518,13 @@ pub async fn cloudcli_workspace_session_history(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_paging_uses_fixed_path_and_keeps_deployment_prefix() {
+        assert_eq!(project_page_url("https://box.example/ai/", "p1", 40).unwrap().as_str(),
+            "https://box.example/ai/api/projects/p1/sessions?limit=20&offset=40");
+        assert!(project_page_url("https://box.example", "../p1", 0).is_err());
+    }
 
     #[test]
     fn remote_only_config_never_falls_back_to_local_credentials() {
