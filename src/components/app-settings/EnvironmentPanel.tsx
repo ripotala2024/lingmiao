@@ -5,6 +5,7 @@ import { useI18n } from "../../i18n";
 import { CLOUDCLI_ENABLED } from "../../featureFlags";
 import type { NavKey } from "./types";
 import { ReleaseEvidencePanel } from "./ReleaseEvidencePanel";
+import { RuntimeStagingPanel } from "./RuntimeStagingPanel";
 import s from "../../styles";
 
 type ComponentProbe = {
@@ -141,5 +142,6 @@ export function EnvironmentPanel({ onNavigate, onContinue }: {
       {linkError && <p role="alert">{t("environment.failed")}</p>}
     </section>
     <ReleaseEvidencePanel />
+    <RuntimeStagingPanel />
   </div>;
 }

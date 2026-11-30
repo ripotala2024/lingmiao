@@ -13,6 +13,7 @@ pub mod common_config;
 mod component_registry;
 mod host_adapter;
 mod release_plan;
+mod runtime_staging;
 mod acceptance_evidence;
 mod lingmiao;
 mod lingmiao_apply;
@@ -457,6 +458,8 @@ pub fn run() {
                 component_registry::probe_component_registry,
                 host_adapter::inspect_harness_observation,
                 release_plan::inspect_cloudcli_release_plan,
+                runtime_staging::stage_cloudcli_bundle,
+                runtime_staging::list_staged_cloudcli_bundles,
                 cloudcli::cloudcli_config_status,
                 cloudcli::cloudcli_save_config,
                 cloudcli::cloudcli_handoff_eligibility,

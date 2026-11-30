@@ -155,3 +155,11 @@
 - APP 消费 Harness `aib/host-adapter/v1` JSON，沿用既有 Rust parser，补齐 revision 校验、CURRENT/AVAILABLE 更新状态、NOT_RUN 回退状态、重复事件及原始 canonical digest 检验。通过显式导入将作用域、来源 revision、当前/可用版本、加载及事件证据、升级归属、重启要求、回退状态展示为报告值；可选绑定预期完整 SHA。摘要一致不等于签名验证，fixture 不等于实机，导入不落盘、不执行命令。
 - CloudCLI main d15733e3 的 update-and-rollback-contract 与 release-index.ts 已定义只读 dry-run 规划，但尚无 staged activation/rollback。APP 仅消费其 JSON，明确匹配用户选择的 stable/preview 和 package/server，显示候选、元数据完整性及运行时要求；不自动执行未知旧版 CLI 的 update 参数、不下载/激活、不给出虚假回退入口。计划与证据均不能作为执行授权。
 - D07 私有 Node ABI bundle 的制品、可信分发索引、依赖与激活事务仍是实际前置工作，不能把现有 fixture/旧 versions.json 当作可安装制品。当前为证据消费与版本规划界面，未完成自动化安装/回退或真实 Host Adapter 采集。集中验收前保留禁用执行状态。
+
+## D07/R1 增量：本地 Node Server Bundle 可信输入暂存
+
+- 复用 CloudCLI d15733e3 的实际 tar.gz 制品格式。环境管理中心允许选择本地归档，并显式输入来自独立可信发布源的预期 SHA-256、版本、完整来源 revision 和 Stable/Preview 通道；通道是用户声明，manifest 不证明通道。不得把旁边未认证的 .sha256 自动当信任锚。压缩包先流式复制并校验摘要，再通过系统 tar 的 stdout-only `-xOf` 读取固定成员，不做磁盘解包或执行候选代码。校验 schema/kind/runtime/version/platform/arch/sourceCommit/nodeAbi、固定入口/healthPath、原生模块声明、.installed.json 与 package-lock.json 摘要。拒绝异常大小、非普通文件、错误摘要、无 revision、错误平台/架构及成员读取超时。没有新增 Cargo 依赖。
+- 每个候选使用 `~/.lingmiao/runtime-staging/<uuid>/` 独立目录，包含 bundle.tar.gz 与 receipt.json；临时 .partial-<uuid> 校验完再 rename 发布，失败清理该临时目录，不覆盖其他候选或当前服务。所有导入串行，单归档上限 1 GiB，总暂存预算 4 GiB，最多 64 个候选；记录以 staged-only 显示，列表不等于再次校验归档。Unix 目录限制为 0700。无自动清理/激活/回退；APP 关闭且确认不再需要时，可人工删除该目录中的指定 UUID 候选（或中断遗留 .partial- 目录），不触及 ~/.cloudcli、原有 runtime、账号、会话或用户 PATH。
+- 此切片不是完整安装器。实际归档安全解包（含合法 node_modules symlink）、私有 Node ABI/native addon、隔离 smoke 与 protected API、可信发布签名、进程及 SQLite 安全切换和 rollback receipt 仍必须实现/实测。没有实际制品时不伪造验证通过；新增候选校验、摘要及 UI 入口回归源码待集中测试。
+
+- 另核对 gzip 文件头及固定服务入口成员可读性；新增按生产方 tar -czf 格式构造最小 fixture 的暂存测试。预算门禁仅限单 APP 进程；跨进程/外部文件修改不受锁控制，后续激活必须重新计算归档摘要并重验。列表仅为本地 receipt 读取，不是再次验签或健康验证。
