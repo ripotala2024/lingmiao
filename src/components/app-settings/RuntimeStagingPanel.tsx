@@ -71,12 +71,13 @@ export function RuntimeStagingPanel() {
     }
   }, []);
   useEffect(() => {
+    const sequenceRef = sequence;
     void refresh();
     let active = true;
     void invoke<boolean>("cloudcli_candidate_smoke_available")
       .then((available) => { if (active) setSmokeAvailable(available === true); })
       .catch(() => { if (active) setSmokeAvailable(false); });
-    return () => { active = false; sequence.current++; };
+    return () => { active = false; sequenceRef.current++; };
   }, [refresh]);
   const choose = async () => {
     try {
