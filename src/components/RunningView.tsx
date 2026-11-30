@@ -132,7 +132,7 @@ export function RunningView({
   onMergeWorktree?: () => Promise<void>;
   onDiscardWorktree?: () => Promise<void>;
   onOpenWorktreeTerminal?: () => void;
-  onReconnect: () => void;
+  onReconnect?: () => void;
   onMarkDone: () => void;
   /** 缺省 = 不提供转交入口（非 claude 任务 / 功能未配置）。 */
   onHandOff?: () => void;
@@ -778,7 +778,7 @@ export function RunningView({
               </div>
             </div>
             <div style={s.interruptedBannerActions}>
-              <button
+              {(isDetached ? onReconnect : onResume) && <button
                 type="button"
                 title={!resumeSessionId ? t("running.resumeUnavailable") : undefined}
                 style={{
@@ -799,7 +799,7 @@ export function RunningView({
                       ? t("running.resume")
                       : t("running.resumeTask")}
                 </span>
-              </button>
+              </button>}
               {isInterrupted && (
                 <button type="button" style={s.interruptedSecondaryBtn} onClick={onMarkDone}>
                   <CheckCircle2 size={12} strokeWidth={2.1} />

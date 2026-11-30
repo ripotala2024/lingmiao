@@ -51,6 +51,7 @@ import { ProjectAppearanceProvider } from "./hooks/useProjectAppearance";
 import { useHandoffReconciliation } from "./hooks/useHandoffReconciliation";
 import { useCloudCliDiscovery } from "./hooks/useCloudCliDiscovery";
 import { CLOUDCLI_ENABLED } from "./featureFlags";
+import { isCloudCliManagedProject } from "./cloudcliOwnership";
 import { normalizeProjectAvatar } from "./projectAvatar";
 import { useTerminalManager } from "./hooks/useTerminalManager";
 import { useWorktreeDiffStats } from "./hooks/useWorktreeDiffStats";
@@ -295,6 +296,8 @@ function App() {
     getInitialFontFamily("lingmiao:monoFontFamily", getDefaultMonoFont()),
   );
   const [projects, setProjects] = useState<Project[]>([]);
+  const projectsRef = useRef(projects);
+  projectsRef.current = projects;
   const [tasks, setTasks] = useState<Task[]>([]);
   const [activeProject, setActiveProject] = useState<Project | null>(null);
   const [projectViews, setProjectViews] = useState<Record<string, ProjectViewState>>({});
@@ -671,7 +674,17 @@ function App() {
     setHubMode(false);
   }
 
+  function rejectManagedLocalExecution(projectId: string): boolean {
+    if (!isCloudCliManagedProject(projectsRef.current.find((p) => p.id === projectId))) return false;
+    showToast(t("cloudcli.workspace.localExecutionRetired"), "warning");
+    return true;
+  }
+
   function invokeRunTask(task: Task, projectPath: string, images: string[], texts: string[] = []) {
+    if (rejectManagedLocalExecution(task.projectId)) {
+      updateTaskStatus(task.id, "interrupted");
+      return;
+    }
     invoke("run_task", {
       taskId: task.id,
       projectPath,
@@ -722,6 +735,7 @@ function App() {
       repoPath?: string;
     },
   ) {
+    if (rejectManagedLocalExecution(project.id)) return;
     const effectiveRepoPath = repoPath ?? project.path;
     const taskId = `${Date.now()}`;
 
@@ -829,6 +843,7 @@ function App() {
   }
 
   function handleRunTodoTask(task: Task) {
+    if (rejectManagedLocalExecution(task.projectId)) return;
     const project = projects.find((p) => p.id === task.projectId);
     if (!project) return;
 
@@ -944,6 +959,7 @@ function App() {
   /** 用户在灵妙里主动把驱动权交给 CloudCLI。 */
   async function handleHandOffTask(taskId: string) {
     const task = tasks.find((t) => t.id === taskId);
+    if (task && rejectManagedLocalExecution(task.projectId)) return;
     if (!task?.claudeSessionId) {
       showToast(t("handoff.switchUnavailable"), "warning");
       return;
@@ -958,6 +974,7 @@ function App() {
       showToast(t(gate.messageKey), "warning");
       return;
     }
+    if (rejectManagedLocalExecution(task.projectId)) return;
     try {
       await releaseTaskLocally(taskId);
     } catch (e: unknown) {
@@ -991,7 +1008,7 @@ function App() {
   // 因为两边索引同一批 jsonl；这个 hook 补的是「对方建的、灵妙从没见过的进程」。
   useCloudCliDiscovery({
     // 等项目加载完：空列表时后端的 plan_import 一条也匹配不上，白跑一次 sqlite 读取。
-    enabled: CLOUDCLI_ENABLED && projects.length > 0,
+    enabled: CLOUDCLI_ENABLED && projects.some((project) => !isCloudCliManagedProject(project)),
     projectId: activeProject?.id ?? null,
     onImported: (imported) => {
       // 后端已经落盘，这里只并入 state。**按 id 去重**：切项目抖动可能让两轮
@@ -1007,7 +1024,8 @@ function App() {
   // 窗口重获焦点时与 CloudCLI 对一次账：对方若已标记持有而我这边还当成自己的，
   // 立即放手（不询问），消除双写窗口；对方若交回了则落到 interrupted 等用户 resume。
   useHandoffReconciliation({
-    tasks,
+    // The old bridge is local-only and cannot interpret a scoped remote project.
+    tasks: tasks.filter((task) => !isCloudCliManagedProject(projects.find((p) => p.id === task.projectId))),
     onHandOff: async (taskId) => {
       try {
         // 文案按「是否真有活进程」分流——对一个早已没有进程的任务说
@@ -1037,6 +1055,7 @@ function App() {
   /** 把驱动权接回本地：先问对方能不能交回，再 resume。 */
   async function handleHandBackTask(taskId: string) {
     const task = tasks.find((t) => t.id === taskId);
+    if (task && rejectManagedLocalExecution(task.projectId)) return;
     if (!task?.claudeSessionId) {
       handleResumeTask(taskId);
       return;
@@ -1051,6 +1070,7 @@ function App() {
       // 服务没开时不该把用户锁死在 handed_off 里。
       eligibility = null;
     }
+    if (rejectManagedLocalExecution(task.projectId)) return;
     const outcome = resolveHandBackOutcome(eligibility);
     if (outcome.kind === "blocked") {
       showToast(t(outcome.messageKey), "warning");
@@ -1068,6 +1088,10 @@ function App() {
   }
 
   function invokeResumeTask(task: Task, project: Project, agent: AgentType, sessionId: string) {
+    if (rejectManagedLocalExecution(task.projectId)) {
+      updateTaskStatus(task.id, "interrupted");
+      return;
+    }
     invoke("resume_task", {
       taskId: task.id,
       projectPath: task.worktreePath ?? project.path,
@@ -1089,7 +1113,7 @@ function App() {
 
   function handleResumeTask(taskId: string) {
     const task = tasks.find((t) => t.id === taskId);
-    if (!task) return;
+    if (!task || rejectManagedLocalExecution(task.projectId)) return;
     // agent 与 sessionId 由 resolveResumeTarget 统一决定（happy 走 happy resume）。
     const { agent, sessionId } = resolveResumeTarget(task);
     if (!sessionId) {
@@ -1123,6 +1147,10 @@ function App() {
   }
 
   function invokeForkTask(task: Task, project: Project, sourceSessionId: string) {
+    if (rejectManagedLocalExecution(task.projectId)) {
+      updateTaskStatus(task.id, "interrupted");
+      return;
+    }
     invoke("fork_task", {
       taskId: task.id,
       projectPath: project.path,
@@ -1143,7 +1171,7 @@ function App() {
 
   function handleForkTask(sourceTaskId: string, requestedName: string) {
     const sourceTask = tasks.find((task) => task.id === sourceTaskId);
-    if (!sourceTask) return;
+    if (!sourceTask || rejectManagedLocalExecution(sourceTask.projectId)) return;
     if (sourceTask.worktreePath) {
       showToast(t("running.forkWorktreeUnsupported"), "warning");
       return;
@@ -1189,7 +1217,7 @@ function App() {
 
   async function handleReconnectTask(taskId: string) {
     const task = tasks.find((t) => t.id === taskId);
-    if (!task) return;
+    if (!task || rejectManagedLocalExecution(task.projectId)) return;
     const { sessionId } = resolveResumeTarget(task);
     if (!sessionId) {
       showToast(t("running.resumeUnavailable"), "warning");
@@ -1546,13 +1574,23 @@ function App() {
   }
 
   function handleAssociateCloudCliProject(projectId: string, cloudCliAssociation: CloudCliProjectAssociation) {
+    // Don't cut over a project while a legacy task still has an active or
+    // uncertain local process. The user may finish/stop it in history first.
+    if (tasks.some((task) => task.projectId === projectId &&
+      (isLiveTerminalTaskStatus(task.status) || task.status === "detached"))) {
+      showToast(t("cloudcli.workspace.finishLocalTasksFirst"), "warning");
+      return;
+    }
     setProjects((prev) => {
       const next = prev.map((project) =>
         project.id === projectId ? { ...project, cloudCliAssociation, cloudCliProjectId: undefined } : project,
       );
+      projectsRef.current = next;
       persistProjects(next, showToast, formatSaveProjectsError);
       return next;
     });
+    setActiveProject((prev) => prev?.id === projectId
+      ? { ...prev, cloudCliAssociation, cloudCliProjectId: undefined } : prev);
   }
 
   async function handleRenameProject(

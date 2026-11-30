@@ -34,6 +34,7 @@ import { ShellTerminalPanel, type ShellTerminalPanelHandle } from "./ShellTermin
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useToast } from "./Toast";
 import { useProjectPanels } from "../hooks/useProjectPanels";
+import { isCloudCliManagedProject } from "../cloudcliOwnership";
 import { resolveProjectGitContext, useGitRoots } from "../hooks/useGitRoots";
 import { useI18n } from "../i18n";
 import { useShellCommandReceiver } from "./app-settings/shellCommandEvent";
@@ -194,6 +195,7 @@ export function ProjectPage({
 }) {
   const { t } = useI18n();
   const { showToast } = useToast();
+  const cloudManaged = isCloudCliManagedProject(project);
   const {
     rightPanel,
     openFiles,
@@ -217,7 +219,15 @@ export function ProjectPage({
     clearFileAndDiff,
     handleRightResizeStart,
     handleTerminalResizeStart,
-  } = useProjectPanels(openFilePanelOnProjectOpen ? "files" : null);
+  } = useProjectPanels(cloudManaged ? "cloudcli" : openFilePanelOnProjectOpen ? "files" : null);
+  const previousManaged = useRef(cloudManaged);
+  useEffect(() => {
+    if (cloudManaged && !previousManaged.current) {
+      clearFileAndDiff();
+      openRightPanel("cloudcli");
+    }
+    previousManaged.current = cloudManaged;
+  }, [cloudManaged, clearFileAndDiff, openRightPanel]);
 
   const [showShellTerminal, setShowShellTerminal] = useState(false);
   const [shellProjectPath, setShellProjectPath] = useState(project.path);
@@ -473,6 +483,7 @@ export function ProjectPage({
         onSelectRoot={setSelectedRoot}
         tasks={projectTasks}
         cloudTaskMode={cloudTaskMode}
+        localExecutionRetired={cloudManaged}
         cloudTaskHostRef={setCloudTaskHost}
         onToggleCloudTaskMode={() => {
           clearFileAndDiff();
@@ -606,7 +617,12 @@ export function ProjectPage({
                 onRunMakeTarget={handleRunMakeTarget}
               />
             ) : isNewTask || !selectedTask ? (
-              <NewTaskView
+              cloudManaged ? <div style={{ padding: 20 }}>
+                <p>{t("cloudcli.workspace.localExecutionRetired")}</p>
+                <button type="button" style={s.modalSaveBtn} onClick={() => openRightPanel("cloudcli")}>
+                  {t("cloudcli.workspace.cloudTasks")}
+                </button>
+              </div> : <NewTaskView
                 project={project}
                 repoPath={subRepoPath}
                 roots={gitRoots}
@@ -619,7 +635,7 @@ export function ProjectPage({
             ) : selectedTask.status === ("todo" as TaskStatus) ? (
               <TodoTaskView
                 task={selectedTask}
-                onRunTodo={onRunTodoTask}
+                onRunTodo={cloudManaged ? undefined : onRunTodoTask}
                 onUpdateTodo={onUpdateTodo}
               />
             ) : null}
@@ -647,19 +663,19 @@ export function ProjectPage({
                   visible={visible && isVisible && !cloudTaskMode}
                   projectActive={visible}
                   onCancel={() => onCancelTask(task.id)}
-                  onResume={() => onResumeTask(task.id)}
-                  onFork={(name) => onForkTask(task.id, name)}
+                  onResume={cloudManaged ? undefined : () => onResumeTask(task.id)}
+                  onFork={cloudManaged ? undefined : (name) => onForkTask(task.id, name)}
                   onMergeWorktree={() => onMergeWorktree(task.id)}
                   onDiscardWorktree={() => onDiscardWorktree(task.id)}
                   onOpenWorktreeTerminal={
                     worktreePath ? () => handleOpenWorktreeTerminal(worktreePath) : undefined
                   }
-                  onReconnect={() => onReconnectTask(task.id)}
+                  onReconnect={cloudManaged ? undefined : () => onReconnectTask(task.id)}
                   onMarkDone={() => onMarkTaskDone(task.id)}
-                  onHandOff={() => onHandOffTask(task.id)}
-                  onHandBack={() => onHandBackTask(task.id)}
-                  cloudCliBaseUrl={cloudCliBaseUrl}
-                  handBackBlockedReason={handBackBlocked?.[task.id] ?? null}
+                  onHandOff={cloudManaged ? undefined : () => onHandOffTask(task.id)}
+                  onHandBack={cloudManaged ? undefined : () => onHandBackTask(task.id)}
+                  cloudCliBaseUrl={cloudManaged ? undefined : cloudCliBaseUrl}
+                  handBackBlockedReason={cloudManaged ? "cloudcli.workspace.localExecutionRetired" : handBackBlocked?.[task.id] ?? null}
                   onInput={(data) => onInput(task.id, data)}
                   onResize={(cols, rows) => onResize(task.id, cols, rows)}
                   onRegisterTerminal={(fn) => onRegisterTerminal(task.id, fn)}
