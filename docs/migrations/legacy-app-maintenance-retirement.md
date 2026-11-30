@@ -27,3 +27,14 @@ The underlying Tauri commands and compatibility components remain temporarily av
 3. Replace the remaining APP task execution wiring only after CloudCLI session mapping and core-scenario acceptance are available.
 
 No existing project data, task history, or session records are deleted by this stage.
+
+## Frontend follow-up completed
+
+The next desktop UI cleanup removes the remaining legacy maintenance surfaces from the normal APP workflow:
+
+- the Welcome page no longer exposes the local Skill Hub or routes Skill Hub projects through the APP
+- project settings no longer edits or suggests legacy Run Scripts entries
+- Lingmiao Settings no longer exposes plugin-marketplace credentials in the APP
+- CloudCLI settings keep service, account, session-name, embedded-window, and remote-connection controls, while Node.js and CloudCLI installation/update cards are owned outside the APP
+
+The existing project configuration and stored script entries remain on disk. This change removes their APP editing and execution entry points without deleting user data. The legacy Tauri commands and compatibility modules remain until the Harness Doctor and CloudCLI contracts complete their backend cleanup.
