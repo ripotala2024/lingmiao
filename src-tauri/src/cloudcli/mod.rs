@@ -1109,12 +1109,18 @@ mod tests {
     }
 
     #[test]
-    fn builds_endpoint_urls_with_api_providers_prefix() {
+    fn builds_endpoint_urls_with_api_providers_prefix_and_preserves_proxy_path() {
         // 设计文档省略了 /api/providers 前缀，漏了会 404
         assert_eq!(
-            build_handoff_url("http://127.0.0.1:3001/", "abc", "handoff-eligibility"),
+            build_handoff_url("http://127.0.0.1:3001/", "abc", "handoff-eligibility").unwrap(),
             "http://127.0.0.1:3001/api/providers/sessions/abc/handoff-eligibility"
         );
+        assert_eq!(
+            build_handoff_url("https://box.example/cloudcli/", "abc", "handoff").unwrap(),
+            "https://box.example/cloudcli/api/providers/sessions/abc/handoff"
+        );
+        assert!(build_handoff_url("https://user:pass@box.example", "abc", "handoff").is_err());
+        assert!(build_handoff_url("https://box.example?next=/login", "abc", "handoff").is_err());
     }
 
     #[test]
