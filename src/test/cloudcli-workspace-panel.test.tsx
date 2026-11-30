@@ -154,6 +154,47 @@ describe("CloudCliWorkspacePanel", () => {
     expect(screen.queryByRole("button", { name: "cloudcli.workspace.openSessionBrowser" })).toBeNull();
   });
 
+  it("does not expose experimental embedding in the default build", async () => {
+    invokeMock.mockResolvedValueOnce(snapshot());
+    render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association} onAssociate={vi.fn()} />);
+    await screen.findByRole("button", { name: "cloudcli.workspace.previewSession" });
+    expect(screen.queryByRole("button", { name: "cloudcli.workspace.embedSession" })).toBeNull();
+  });
+
+  it("opens and closes a feature-gated embedded view from the real workspace entry", async () => {
+    invokeMock.mockImplementation((command: string) => Promise.resolve(
+      command === "cloudcli_workspace_snapshot" ? snapshot({ embeddedAvailable: true }) : undefined,
+    ));
+    render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association} onAssociate={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "cloudcli.workspace.embedSession" }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("cloudcli_embedded_open", {
+      association, sessionId: "s1", owner: expect.any(String),
+    }));
+    const owner = invokeMock.mock.calls.find(([name]) => name === "cloudcli_embedded_open")?.[1]?.owner;
+    fireEvent.click(screen.getByRole("button", { name: "cloudcli.workspace.embedBack" }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("cloudcli_embedded_close", { owner }));
+    expect(screen.queryByText("cloudcli.workspace.embedTitle")).toBeNull();
+  });
+
+  it("queues cleanup after an in-flight embedded login on workspace changes", async () => {
+    let resolveOpen!: () => void;
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "cloudcli_workspace_snapshot") return Promise.resolve(snapshot({ embeddedAvailable: true }));
+      if (command === "cloudcli_embedded_open") return new Promise<void>((resolve) => { resolveOpen = resolve; });
+      return Promise.resolve(undefined);
+    });
+    const view = render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association} onAssociate={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "cloudcli.workspace.embedSession" }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("cloudcli_embedded_open", {
+      association, sessionId: "s1", owner: expect.any(String),
+    }));
+    const owner = invokeMock.mock.calls.find(([name]) => name === "cloudcli_embedded_open")?.[1]?.owner;
+    view.unmount();
+    await act(async () => { resolveOpen(); });
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("cloudcli_embedded_close", { owner }));
+    expect(invokeMock.mock.calls.filter(([name]) => name === "cloudcli_embedded_layout")).toHaveLength(0);
+  });
+
   it("opens the independent CloudCLI fallback from its visible button", async () => {
     invokeMock.mockResolvedValue(snapshot());
     render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association} onAssociate={vi.fn()} />);

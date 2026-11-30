@@ -31,6 +31,7 @@ fn is_local_cloudcli_window(label: &str) -> bool {
 /// Called under LOCAL_WINDOW_GATE before local credential mutations.
 pub(super) fn revoke_local_windows(app: &tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
+    super::embedded::revoke_all(app)?;
     for (label, window) in app.webview_windows() {
         if is_local_cloudcli_window(&label) {
             window.destroy().map_err(|_| "cloudcli.workspace.closeBeforeAccountChangeFailed".to_string())?;

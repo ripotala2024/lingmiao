@@ -95,3 +95,10 @@
 - 本机账号保存、注册、验证保存、重置与本机窗口创建共享互斥门禁。账号变更前强制关闭本机及本机精确会话窗口；关闭失败拒绝修改。远程窗口不受本机操作影响。即使凭据验证失败，窗口也可能先关闭，用户可重新打开。手工编辑配置文件仍不受此门禁保护。
 - 主区局部 child WebView 依赖 Tauri unstable multiwebview 特性，本仓尚未启用。需要独立编译与实机验证 capability、数据存储隔离、尺寸/遮挡、平台差异后才引入；本次不声称完成主区嵌入。浏览器入口仍为独立认证的降级路径。
 - 验收：选择项目→选择会话→打开 APP 窗口→检查指定会话、发送消息、Web/移动端查看同一会话；切换账号时旧窗口应回收，跨项目或无效会话不得打开，远程窗口应不受影响。新增源码级回归测试；实机验收尚未运行。
+
+## Phase 3 实验性主显示区子 WebView
+
+- Tauri 锁定 2.10.3；采用独立 Cargo feature `embedded-cloudcli`（转发 tauri/unstable），且仅 macOS、环境变量 `LINGMIAO_EXPERIMENTAL_EMBED=1` 同时满足时开放入口；默认构建不创建子 WebView。CloudCLI 原生页面不修改，仍复用已认证的 /session/:id。
+- 主 WebView capability 从 window label 缩小到 webview label，所有 APP 自定义 IPC 另做主视图 label 守卫。实验视图只允许同源顶层导航，拒绝弹新窗口，incognito，不传 token 到 APP 前端。与原生独立窗口共用本机账号变更门禁；关闭失败阻止凭据修改。
+- 主显示区保留 APP 原导航和退出栏，子视图按主区实际 DOM 矩形同步尺寸；先以 1px 创建并隐藏，收到有效布局后显示。前端将生命周期操作串行，切换项目/刷新/退出时回收；遮挡/不可见/尺寸异常时隐藏，正常 resize 不重建。已调整 Dock 唤回对 multiwebview 的主窗口获取。独立窗口仍是降级路径。原生子视图会覆盖 DOM，遮挡检测和 macOS 坐标换算必须实机验收，不能宣称生产可用。
+- 验证构建：macOS 上执行 `LINGMIAO_EXPERIMENTAL_EMBED=1 pnpm tauri dev --features embedded-cloudcli`；同时执行 `cargo check --manifest-path src-tauri/Cargo.toml --features embedded-cloudcli`、默认构建与前端测试。通过项目栏→CloudCLI→会话→主区打开，验收点击、发送消息、文件/Git、缩放、窗口隐藏/唤回、设置弹窗、切项目、快速反复打开关闭、账号变更与恶意页面 IPC 拒绝。未完成真实验收前不默认启用、不清退旧功能。Windows/Linux 内嵌待独立验证。

@@ -6,6 +6,7 @@ import s from "../styles";
 import type { CloudCliProjectAssociation } from "../types";
 import { APP_SETTINGS_CHANGED_EVENT } from "./app-settings/types";
 import { CloudCliSessionPreview } from "./cloudcli-entry/CloudCliSessionPreview";
+import { CloudCliEmbeddedSession } from "./cloudcli-entry/CloudCliEmbeddedSession";
 
 type CloudCliWorkspaceSession = {
   id: string;
@@ -34,6 +35,7 @@ type CloudCliWorkspaceSnapshot = {
   projects: CloudCliWorkspaceProject[];
   matchedProjectId?: string | null;
   fetchedAt: string;
+  embeddedAvailable?: boolean;
 };
 
 function sessionTitle(session: CloudCliWorkspaceSession): string {
@@ -62,6 +64,7 @@ export function CloudCliWorkspacePanel({
   const [error, setError] = useState<string | null>(null);
   const [choosingProject, setChoosingProject] = useState(false);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [embeddedSessionId, setEmbeddedSessionId] = useState<string | null>(null);
   const requestSequence = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -69,6 +72,7 @@ export function CloudCliWorkspacePanel({
     setLoading(true);
     setSnapshot(null);
     setSelectedSessionId(null);
+    setEmbeddedSessionId(null);
     setError(null);
     try {
       const next = await invoke<CloudCliWorkspaceSnapshot>("cloudcli_workspace_snapshot", {
@@ -126,6 +130,7 @@ export function CloudCliWorkspacePanel({
     });
     setChoosingProject(false);
     setSelectedSessionId(null);
+    setEmbeddedSessionId(null);
   };
 
   const openCloudCli = async () => {
@@ -139,6 +144,16 @@ export function CloudCliWorkspacePanel({
       setOpening(false);
     }
   };
+
+  if (association && snapshot?.embeddedAvailable && embeddedSessionId &&
+    matchedProject?.sessions.some((session) => session.id === embeddedSessionId)) {
+    return <CloudCliEmbeddedSession
+      key={JSON.stringify([association, embeddedSessionId])}
+      association={association}
+      sessionId={embeddedSessionId}
+      onBack={() => setEmbeddedSessionId(null)}
+    />;
+  }
 
   return (
     <div
@@ -284,6 +299,12 @@ export function CloudCliWorkspacePanel({
                             <span>{session.lastActivity || session.updatedAt}</span>
                           ) : null}
                         </div>
+                        {association && snapshot.embeddedAvailable && (
+                          <button type="button" style={{ ...s.modalSaveBtn, marginTop: 8 }}
+                            onClick={() => setEmbeddedSessionId(session.id)}>
+                            {t("cloudcli.workspace.embedSession")}
+                          </button>
+                        )}
                         {association && selectedSessionId === session.id && (
                           <CloudCliSessionPreview
                             key={JSON.stringify([association, session.id])}

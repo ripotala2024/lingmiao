@@ -58,6 +58,7 @@ pub struct WorkspaceSnapshot {
     pub projects: Vec<WorkspaceProject>,
     pub matched_project_id: Option<String>,
     pub fetched_at: String,
+    pub embedded_available: bool,
 }
 
 fn normalize_path(value: &str) -> String {
@@ -152,6 +153,7 @@ pub async fn cloudcli_workspace_snapshot(
         projects,
         matched_project_id,
         fetched_at: Utc::now().to_rfc3339(),
+        embedded_available: super::embedded::available(),
     })
 }
 
