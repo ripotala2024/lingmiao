@@ -1,6 +1,6 @@
 # APP–CloudCLI 工作区集成计划
 
-- 状态（2026-11-30，PR #36 latest `55ad6f3`，基线切片 `bcdb5d9`）：Phase 1–6 的主要源码切片已连续落在 PR 分支；本轮补齐了与 CloudCLI 服务端 ID 正则一致的会话/项目 ID 校验，并修正 IPv6 loopback 本机项目自动匹配；PR #35/#36 仍开放，`main` 尚未接收这些改动。
+- 状态（2026-11-30，PR #36 latest `82f9c56`，基线切片 `bcdb5d9`）：Phase 1–6 的主要源码切片已连续落在 PR 分支；本轮补齐了与 CloudCLI 服务端 ID 正则一致的会话/项目 ID 校验，并修正 IPv6 loopback 本机项目自动匹配；PR #35/#36 仍开放，`main` 尚未接收这些改动。
 - 已实现（源码级）：CloudCLI 项目/会话快照关联、会话预览与精确原生窗口、实验性 macOS 主区 child WebView、CloudCLI 会话创建与分页、文件/Git/Shell 工具入口路由、远程实例范围、跨项目只读总览、已关联项目的旧本地任务入口治理、环境/Host Adapter 证据查看，以及 D07/R1 候选暂存、准备、macOS opt-in smoke、Stable/Preview 选择槽位。
 - 未完成（不能宣称生产就绪）：Rust/TypeScript/Vitest/Cargo/Pnpm 实际构建与测试、真实 Tauri/桌面/移动端验收、CloudCLI 实际消息发送/Agent Shell/文件编辑/Git/Worktree 联调、跨平台 child WebView、Harness 实机观察、可信制品签名与正式 service launcher、SQLite 数据边界、正式激活与可逆回滚。
 - 当前基线：后续实现必须继续在 `feat/app-cloudcli-workspace-adapter` / PR #36 上进行；不得修改 `main`，不得把 `selected-only` 槽位解释为正在运行的版本。
