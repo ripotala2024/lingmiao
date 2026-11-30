@@ -136,6 +136,7 @@ pub async fn cloudcli_list_remotes() -> Result<Vec<RemoteEntryView>, String> {
 /// health 并把结果显示出来（在线/离线/版本），凭据对不对要等真正打开时才知道。
 #[tauri::command]
 pub async fn cloudcli_save_remote(
+    app: tauri::AppHandle,
     id: Option<String>,
     name: String,
     base_url: String,
@@ -153,6 +154,11 @@ pub async fn cloudcli_save_remote(
         return Err("cloudcli.remote.usernameRequired".into());
     }
 
+    let _guard = super::webview::LOCAL_WINDOW_GATE.lock().await;
+    if let Some(id) = id.as_deref() {
+        if id == "local" || id.is_empty() { return Err("cloudcli.remote.notFound".into()); }
+        super::webview::revoke_remote_windows(&app, id)?;
+    }
     let now_ms = chrono::Utc::now().timestamp_millis();
     let rand: u64 = rand::random();
 
@@ -176,6 +182,9 @@ pub async fn cloudcli_save_remote(
         } else {
             password
         };
+        if id.is_some() && existing.is_none() {
+            return Err("cloudcli.remote.notFound".into());
+        }
         let entry_id = match id {
             Some(i) => i,
             None => new_remote_id(now_ms, rand),
@@ -210,10 +219,12 @@ pub async fn cloudcli_save_remote(
 
 /// 删除一个条目。
 ///
-/// **连带关窗口不在这里做**（那需要 `AppHandle`，而这个命令不该依赖它）——
-/// 由 `webview::cloudcli_close_window(target)` 负责，前端在删除成功后调它。
+/// Revoke this target's windows under the shared credential-write gate before deleting.
 #[tauri::command]
-pub async fn cloudcli_delete_remote(id: String) -> Result<(), String> {
+pub async fn cloudcli_delete_remote(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    if id == "local" || id.is_empty() { return Err("cloudcli.remote.notFound".into()); }
+    let _guard = super::webview::LOCAL_WINDOW_GATE.lock().await;
+    super::webview::revoke_remote_windows(&app, &id)?;
     let stale = tokio::task::spawn_blocking(move || {
         let Some(mut cfg) = load_config_raw() else {
             // 没有配置文件 → 这个条目本来就不存在。删除是幂等的。

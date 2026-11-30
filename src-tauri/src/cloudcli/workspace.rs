@@ -8,7 +8,7 @@ use chrono::Utc;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
-use super::{cached_or_fresh_token, invalidate_token, launch_token_for, load_config, resolve_base_url, validate_session_id, REQUEST_TIMEOUT};
+use super::{load_config_raw, local_credentials_present, resolve_base_url, validate_session_id, CloudCliConfig, REQUEST_TIMEOUT};
 use crate::storage::CloudCliProjectAssociation;
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -52,12 +52,55 @@ pub struct WorkspaceProject {
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceSnapshot {
+    pub target: String,
     pub base_url: String,
     pub account_username: String,
     pub projects: Vec<WorkspaceProject>,
     pub matched_project_id: Option<String>,
     pub fetched_at: String,
     pub embedded_available: bool,
+}
+
+// Resolve credentials from saved configuration, never a frontend-supplied URL.
+fn config_for_target(mut cfg: CloudCliConfig, target: &str) -> Result<CloudCliConfig, String> {
+    if target == "local" {
+        if !local_credentials_present(&cfg) {
+            return Err("cloudcli.credentials.missing".into());
+        }
+        cfg.base_url = resolve_base_url(Some(&cfg)).trim_end_matches('/').to_string();
+        return Ok(cfg);
+    }
+    let mut matches = cfg.remotes.iter().filter(|remote| remote.id == target);
+    let remote = matches.next().ok_or_else(|| "cloudcli.remote.notFound".to_string())?;
+    if matches.next().is_some() || target.is_empty() || remote.base_url.trim().is_empty()
+        || remote.username.is_empty() || remote.password.is_empty()
+    {
+        return Err("cloudcli.workspace.reassociationRequired".into());
+    }
+    Ok(CloudCliConfig {
+        base_url: remote.base_url.trim_end_matches('/').to_string(),
+        username: remote.username.clone(),
+        password: remote.password.clone(),
+        remotes: Vec::new(),
+    })
+}
+
+fn target_config(target: &str) -> Result<CloudCliConfig, String> {
+    let cfg = load_config_raw().ok_or_else(|| "cloudcli.credentials.missing".to_string())?;
+    config_for_target(cfg, target)
+}
+
+fn same_credentials(a: &CloudCliConfig, b: &CloudCliConfig) -> bool {
+    a.base_url == b.base_url && a.local_username() == b.local_username()
+        && a.local_password() == b.local_password()
+}
+
+fn require_current(target: &str, config: &CloudCliConfig) -> Result<(), String> {
+    let current = target_config(target).map_err(|_| "cloudcli.workspace.reassociationRequired".to_string())?;
+    if !same_credentials(&current, config) {
+        return Err("cloudcli.workspace.reassociationRequired".into());
+    }
+    Ok(())
 }
 
 fn normalize_path(value: &str) -> String {
@@ -129,30 +172,35 @@ async fn read_projects(
 #[tauri::command]
 pub async fn cloudcli_workspace_snapshot(
     project_path: Option<String>,
+    target: Option<String>,
 ) -> Result<WorkspaceSnapshot, String> {
-    let config = load_config().ok_or_else(|| "cloudcli.credentials.missing".to_string())?;
+    let target = target.unwrap_or_else(|| "local".into());
+    let config = target_config(&target)?;
+    let base_url = config.base_url.clone();
+    session_url(&base_url, "probe", true, false)?;
     let client = Client::builder()
         .timeout(REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| "cloudcli.workspace.failed".to_string())?;
-    // Capture the address once: the token and snapshot must refer to the same target.
-    let base_url = resolve_base_url(Some(&config)).trim_end_matches('/').to_string();
     let account_username = config.local_username().to_string();
-    let token = launch_token_for(&base_url, &account_username, config.local_password()).await?;
+    let token = super::fetch_token_uncached(&client, &config).await?;
     let projects = read_projects(&client, &base_url, &token).await?;
-    let matched_project_id = if allows_local_path_match(&base_url) {
+    require_current(&target, &config)?;
+    let matched_project_id = if target == "local" && allows_local_path_match(&base_url) {
         project_path.as_deref().and_then(|path| unique_path_match(&projects, path))
     } else {
         None
     };
 
     Ok(WorkspaceSnapshot {
+        embedded_available: target == "local" && super::embedded::available(),
+        target,
         base_url,
         account_username,
         projects,
         matched_project_id,
         fetched_at: Utc::now().to_rfc3339(),
-        embedded_available: super::embedded::available(),
     })
 }
 
@@ -216,7 +264,7 @@ pub struct SessionPreview {
 }
 
 pub(super) fn scope_matches(scope: &CloudCliProjectAssociation, base: &str, username: &str) -> bool {
-    scope.target == "local" && scope.base_url == base
+    !scope.target.is_empty() && scope.base_url == base
         && scope.account_username == username && !scope.project_id.is_empty()
 }
 
@@ -247,12 +295,11 @@ pub(super) fn session_url(base: &str, session_id: &str, api: bool, messages: boo
 }
 
 async fn read_envelope<T: serde::de::DeserializeOwned>(
-    client: &Client, url: reqwest::Url, token: &str, scope: &CloudCliProjectAssociation,
+    client: &Client, url: reqwest::Url, token: &str,
 ) -> Result<T, String> {
     let response = client.get(url).bearer_auth(token).send().await
         .map_err(|_| "cloudcli.workspace.unreachable".to_string())?;
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        invalidate_token(&scope.base_url, &scope.account_username);
         return Err("cloudcli.workspace.unauthorized".into());
     }
     if response.status() == reqwest::StatusCode::NOT_FOUND {
@@ -294,8 +341,8 @@ pub(super) async fn verify_native_session(
     association: &CloudCliProjectAssociation,
     session_id: &str,
 ) -> Result<(tauri::Url, String), String> {
-    let mut config = load_config().ok_or_else(|| "cloudcli.credentials.missing".to_string())?;
-    let base = resolve_base_url(Some(&config)).trim_end_matches('/').to_string();
+    let config = target_config(&association.target)?;
+    let base = config.base_url.clone();
     if !scope_matches(association, &base, config.local_username()) {
         return Err("cloudcli.workspace.reassociationRequired".into());
     }
@@ -304,19 +351,13 @@ pub(super) async fn verify_native_session(
     let client = Client::builder().timeout(REQUEST_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none()).build()
         .map_err(|_| "cloudcli.workspace.failed".to_string())?;
-    config.base_url = base;
     // Do not reuse a token issued before a password change.
-    let token = super::fetch_token(&client, &config).await?;
-    let details: SessionDetails = read_envelope(&client, details_url, &token, association).await?;
+    let token = super::fetch_token_uncached(&client, &config).await?;
+    let details: SessionDetails = read_envelope(&client, details_url, &token).await?;
     if !details_match(&details, association, session_id) {
         return Err("cloudcli.workspace.sessionUnavailable".into());
     }
-    let current = load_config().ok_or_else(|| "cloudcli.workspace.reassociationRequired".to_string())?;
-    if !scope_matches(association, resolve_base_url(Some(&current)).trim_end_matches('/'), current.local_username())
-        || current.local_password() != config.local_password()
-    {
-        return Err("cloudcli.workspace.reassociationRequired".into());
-    }
+    require_current(&association.target, &config)?;
     Ok((native_url, token))
 }
 
@@ -349,8 +390,8 @@ pub async fn cloudcli_workspace_create_session(
         return Err("cloudcli.workspace.invalidProvider".into());
     }
     let _guard = super::webview::LOCAL_WINDOW_GATE.lock().await;
-    let mut config = load_config().ok_or_else(|| "cloudcli.credentials.missing".to_string())?;
-    let base = resolve_base_url(Some(&config)).trim_end_matches('/').to_string();
+    let config = target_config(&association.target)?;
+    let base = config.base_url.clone();
     if !scope_matches(&association, &base, config.local_username()) {
         return Err("cloudcli.workspace.reassociationRequired".into());
     }
@@ -360,16 +401,10 @@ pub async fn cloudcli_workspace_create_session(
     let client = Client::builder().timeout(REQUEST_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none()).build()
         .map_err(|_| "cloudcli.workspace.failed".to_string())?;
-    config.base_url = base.clone();
-    let token = super::fetch_token(&client, &config).await?;
+    let token = super::fetch_token_uncached(&client, &config).await?;
     let projects = read_projects(&client, &base, &token).await?;
     let path = create_project_path(&projects, &association.project_id)?;
-    const current = load_config().ok_or_else(|| "cloudcli.workspace.reassociationRequired".to_string())?;
-    if !scope_matches(&association, resolve_base_url(Some(&current)).trim_end_matches('/'), current.local_username())
-        || current.local_password() != config.local_password()
-    {
-        return Err("cloudcli.workspace.reassociationRequired".into());
-    }
+    require_current(&association.target, &config)?;
     // The POST is not idempotent. A lost response may mean success; do not retry.
     let response = client.post(url).bearer_auth(&token).json(&serde_json::json!({
         "provider": provider, "projectPath": path, "initialMessage": "", "autoName": false
@@ -382,6 +417,7 @@ pub async fn cloudcli_workspace_create_session(
     if !envelope.success || validate_session_id(&envelope.data.session_id).is_err() {
         return Err("cloudcli.workspace.createUncertain".into());
     }
+    require_current(&association.target, &config).map_err(|_| "cloudcli.workspace.createUncertain".to_string())?;
     Ok(envelope.data)
 }
 
@@ -392,8 +428,8 @@ pub async fn cloudcli_workspace_session_history(
     association: CloudCliProjectAssociation,
     session_id: String,
 ) -> Result<SessionPreview, String> {
-    let mut config = load_config().ok_or_else(|| "cloudcli.credentials.missing".to_string())?;
-    let base = resolve_base_url(Some(&config)).trim_end_matches('/').to_string();
+    let config = target_config(&association.target)?;
+    let base = config.base_url.clone();
     if !scope_matches(&association, &base, config.local_username()) {
         return Err("cloudcli.workspace.reassociationRequired".into());
     }
@@ -404,25 +440,39 @@ pub async fn cloudcli_workspace_session_history(
     let client = Client::builder().timeout(REQUEST_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none()).build()
         .map_err(|_| "cloudcli.workspace.failed".to_string())?;
-    config.base_url = base;
-    let token = cached_or_fresh_token(&client, &config).await?;
-    let details: SessionDetails = read_envelope(&client, details_url, &token, &association).await?;
+    let token = super::fetch_token_uncached(&client, &config).await?;
+    let details: SessionDetails = read_envelope(&client, details_url, &token).await?;
     if !details_match(&details, &association, &session_id) {
         return Err("cloudcli.workspace.sessionUnavailable".into());
     }
-    let page: HistoryPage = read_envelope(&client, history_url, &token, &association).await?;
-    let current = load_config().ok_or_else(|| "cloudcli.workspace.reassociationRequired".to_string())?;
-    if !scope_matches(&association, resolve_base_url(Some(&current)).trim_end_matches('/'), current.local_username())
-        || current.local_password() != config.local_password()
-    {
-        return Err("cloudcli.workspace.reassociationRequired".into());
-    }
+    let page: HistoryPage = read_envelope(&client, history_url, &token).await?;
+    require_current(&association.target, &config)?;
     preview_rows(page, &session_id, native_url)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_only_config_never_falls_back_to_local_credentials() {
+        let raw = CloudCliConfig {
+            base_url: String::new(), username: String::new(), password: String::new(),
+            remotes: vec![super::super::CloudCliRemote {
+                id: "r1".into(), name: "server".into(), base_url: "https://remote.example/ai/".into(),
+                username: "remote-user".into(), password: "remote-password".into(),
+            }],
+        };
+        assert!(config_for_target(raw.clone(), "local").is_err());
+        assert!(config_for_target(raw.clone(), "missing").is_err());
+        assert!(config_for_target(raw.clone(), "").is_err());
+        let remote = config_for_target(raw, "r1").unwrap();
+        assert_eq!(remote.base_url, "https://remote.example/ai");
+        assert_eq!(remote.local_username(), "remote-user");
+        let mut changed = remote.clone();
+        changed.password = "new".into();
+        assert!(!same_credentials(&remote, &changed));
+    }
 
     #[test]
     fn create_uses_only_unique_server_owned_project_path() {

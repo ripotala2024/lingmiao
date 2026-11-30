@@ -16,7 +16,8 @@ export interface Project {
 
 /** Non-secret project reference scoped to an instance and account. */
 export interface CloudCliProjectAssociation {
-  target: "local";
+  /** "local" or a saved remote instance ID (never a URL). */
+  target: string;
   baseUrl: string;
   accountUsername: string;
   projectId: string;

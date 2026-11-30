@@ -396,7 +396,7 @@ struct LoginResp {
 }
 
 /// `POST /api/auth/login` 换 JWT。登录端点自己不需要认证。
-async fn fetch_token(client: &reqwest::Client, cfg: &CloudCliConfig) -> Result<String, String> {
+async fn fetch_token_uncached(client: &reqwest::Client, cfg: &CloudCliConfig) -> Result<String, String> {
     let url = format!(
         "{}/api/auth/login",
         resolve_base_url(Some(cfg)).trim_end_matches('/')
@@ -421,6 +421,13 @@ async fn fetch_token(client: &reqwest::Client, cfg: &CloudCliConfig) -> Result<S
     let token = body
         .token
         .ok_or_else(|| "cloudcli.login.failed".to_string())?;
+    Ok(token)
+}
+
+// Legacy callers may cache tokens. Scoped workspace reads use the uncached
+// login so a late response cannot repopulate a deleted credential's cache.
+async fn fetch_token(client: &reqwest::Client, cfg: &CloudCliConfig) -> Result<String, String> {
+    let token = fetch_token_uncached(client, cfg).await?;
     // 写缓存的键与读缓存的键必须由同一个 `token_key()` 算出——两处各拼一遍的后果是
     // 缓存永不命中，而那是静默的（只多一次登录往返）。
     //

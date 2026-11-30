@@ -284,6 +284,45 @@ describe("CloudCliWorkspacePanel", () => {
     }
   });
 
+  it("explicitly selects a saved remote and never auto-associates a local path", async () => {
+    const remote = { ...association, target: "r1", baseUrl: "https://remote.example", accountUsername: "remote-user" };
+    invokeMock.mockImplementation((command: string, args?: { target?: string }) => {
+      if (command === "cloudcli_list_remotes") return Promise.resolve([{ id: "r1", name: "Remote server" }]);
+      if (command === "cloudcli_workspace_snapshot" && args?.target === "r1") return Promise.resolve(snapshot({
+        target: "r1", baseUrl: remote.baseUrl, accountUsername: remote.accountUsername, matchedProjectId: null,
+      }));
+      return Promise.reject("cloudcli.credentials.missing");
+    });
+    const onAssociate = vi.fn();
+    render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" onAssociate={onAssociate} />);
+    fireEvent.click(await screen.findByRole("button", { name: "cloudcli.workspace.loadInstances" }));
+    await screen.findByRole("option", { name: "Remote server" });
+    fireEvent.change(screen.getByRole("combobox", { name: "cloudcli.workspace.instance" }), { target: { value: "r1" } });
+    await screen.findByText("cloudcli.workspace.availableProjects");
+    expect(onAssociate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "cloudcli.workspace.associate" }));
+    expect(onAssociate).toHaveBeenCalledWith(remote);
+    expect(invokeMock).toHaveBeenCalledWith("cloudcli_workspace_snapshot", { projectPath: "/workspace/agent-os", target: "r1" });
+  });
+
+  it("uses the persisted remote target for preview and refuses mismatched account snapshots", async () => {
+    const remote = { ...association, target: "r1", baseUrl: "https://remote.example", accountUsername: "remote-user" };
+    const remoteSnapshot = snapshot({ target: "r1", baseUrl: remote.baseUrl,
+      accountUsername: remote.accountUsername, matchedProjectId: null, embeddedAvailable: false });
+    invokeMock.mockResolvedValueOnce(remoteSnapshot).mockResolvedValueOnce({
+      sessionId: "s1", rows: [], total: 0, hasMore: false, omitted: 0,
+      nativeUrl: "https://remote.example/session/s1",
+    });
+    render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={remote} onAssociate={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "cloudcli.workspace.previewSession" }));
+    await screen.findByText("cloudcli.workspace.previewEmpty");
+    expect(invokeMock).toHaveBeenCalledWith("cloudcli_workspace_session_history", { association: remote, sessionId: "s1" });
+    invokeMock.mockResolvedValueOnce({ ...remoteSnapshot, accountUsername: "different-user" });
+    act(() => { window.dispatchEvent(new Event(APP_SETTINGS_CHANGED_EVENT)); });
+    await screen.findByText("cloudcli.workspace.reassociationRequired");
+    expect(screen.queryByRole("button", { name: "cloudcli.workspace.previewSession" })).toBeNull();
+  });
+
   it("opens the independent CloudCLI fallback from its visible button", async () => {
     invokeMock.mockResolvedValue(snapshot());
     render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association} onAssociate={vi.fn()} />);

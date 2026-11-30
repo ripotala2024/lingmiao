@@ -53,7 +53,7 @@ pub async fn cloudcli_embedded_open(
     app: tauri::AppHandle, association: CloudCliProjectAssociation, session_id: String, owner: String,
     tool: Option<super::webview::WorkspaceTool>,
 ) -> Result<(), String> {
-    if !available() { return Err("cloudcli.workspace.embedUnavailable".into()); }
+    if !available() || association.target != "local" { return Err("cloudcli.workspace.embedUnavailable".into()); }
     #[cfg(all(feature = "embedded-cloudcli", target_os = "macos"))]
     {
         use tauri::{Manager, LogicalPosition, LogicalSize, WebviewBuilder, WebviewUrl};

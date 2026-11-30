@@ -18,6 +18,32 @@ pub(super) const WINDOW_LABEL: &str = "cloudcli-local";
 /// （`lib.rs` 的 hide-on-close 分支按 `label == "main"` 守卫）。
 const REMOTE_LABEL_PREFIX: &str = "cloudcli-remote-";
 const SESSION_LABEL_PREFIX: &str = "cloudcli-session-";
+const REMOTE_SESSION_LABEL_PREFIX: &str = "cloudcli-scoped-remote-";
+
+fn remote_session_prefix(id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{REMOTE_SESSION_LABEL_PREFIX}{:x}-", Sha256::digest(id.as_bytes()))
+}
+
+fn scoped_window_label(target: &str) -> String {
+    let prefix = if target == "local" { SESSION_LABEL_PREFIX.to_string() } else { remote_session_prefix(target) };
+    format!("{prefix}{}", uuid::Uuid::new_v4())
+}
+
+fn is_remote_cloudcli_window(label: &str, id: &str) -> bool {
+    label == window_label(&LaunchTarget::Remote(id.to_string()))
+        || label.starts_with(&remote_session_prefix(id))
+}
+
+pub(super) fn revoke_remote_windows(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
+    use tauri::Manager;
+    for (label, window) in app.webview_windows() {
+        if is_remote_cloudcli_window(&label, id) {
+            window.destroy().map_err(|_| "cloudcli.workspace.closeBeforeAccountChangeFailed".to_string())?;
+        }
+    }
+    Ok(())
+}
 
 // Credential mutations and native launches are serialized. Otherwise a slow
 // login could create a window using the old account after settings were saved.
@@ -228,9 +254,7 @@ pub async fn cloudcli_open_window(
     use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
     let target = parse_target(target);
-    let _local_guard = if target == LaunchTarget::Local {
-        Some(LOCAL_WINDOW_GATE.lock().await)
-    } else { None };
+    let _guard = LOCAL_WINDOW_GATE.lock().await;
     let label = window_label(&target);
 
     // 已存在则聚焦不重建：`build()` 对重复 label 返回 Err，不先查就建，第二次点
@@ -311,7 +335,7 @@ async fn open_scoped_native_window(
     let (url, token) = super::workspace::verify_native_session(&association, &session_id).await?;
     let origin = url.origin().ascii_serialization();
     let script = workspace_tool_script(&origin, &token, tool);
-    let label = format!("{SESSION_LABEL_PREFIX}{}", uuid::Uuid::new_v4());
+    let label = scoped_window_label(&association.target);
     WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url))
         .title(match tool {
             Some(WorkspaceTool::Files) => "CloudCLI · Files",
@@ -337,17 +361,11 @@ pub async fn cloudcli_close_window(
     app: tauri::AppHandle,
     target: Option<String>,
 ) -> Result<(), String> {
-    use tauri::Manager;
-
-    let target = parse_target(target);
-    if target == LaunchTarget::Local {
-        let _guard = LOCAL_WINDOW_GATE.lock().await;
-        return revoke_local_windows(&app);
+    let _guard = LOCAL_WINDOW_GATE.lock().await;
+    match parse_target(target) {
+        LaunchTarget::Local => revoke_local_windows(&app),
+        LaunchTarget::Remote(id) => revoke_remote_windows(&app, &id),
     }
-    if let Some(w) = app.get_webview_window(&window_label(&target)) {
-        let _ = w.close();
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -366,6 +384,17 @@ mod tests {
         assert!(serde_json::from_value::<WorkspaceTool>(serde_json::json!("history")).is_err());
         assert!(serde_json::from_value::<WorkspaceTool>(serde_json::json!("javascript:bad")).is_err());
         assert!(!workspace_tool_script("https://example.test", "fake-token", None).contains("activeTab"));
+    }
+
+    #[test]
+    fn scoped_remote_labels_are_revoked_only_for_the_exact_target() {
+        let a = scoped_window_label("r1");
+        let b = scoped_window_label("r10");
+        assert!(is_remote_cloudcli_window(&a, "r1"));
+        assert!(!is_remote_cloudcli_window(&a, "r10"));
+        assert!(!is_remote_cloudcli_window(&b, "r1"));
+        assert!(!is_local_cloudcli_window(&a));
+        assert!(is_remote_cloudcli_window("cloudcli-remote-r1", "r1"));
     }
 
     #[test]

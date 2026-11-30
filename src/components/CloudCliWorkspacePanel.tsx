@@ -31,6 +31,7 @@ type CloudCliWorkspaceProject = {
 };
 
 type CloudCliWorkspaceSnapshot = {
+  target?: string;
   baseUrl: string;
   accountUsername: string;
   projects: CloudCliWorkspaceProject[];
@@ -63,6 +64,9 @@ export function CloudCliWorkspacePanel({
   onAssociate: (association: CloudCliProjectAssociation) => void;
 }) {
   const { t } = useI18n();
+  const [target, setTarget] = useState(association?.target ?? "local");
+  const [instances, setInstances] = useState<Array<{ id: string; name: string }>>([]);
+  const [instanceError, setInstanceError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<CloudCliWorkspaceSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [opening, setOpening] = useState(false);
@@ -92,9 +96,11 @@ export function CloudCliWorkspacePanel({
     try {
       const next = await invoke<CloudCliWorkspaceSnapshot>("cloudcli_workspace_snapshot", {
         projectPath: appProjectPath,
+        ...(target === "local" ? {} : { target }),
       });
       if (requestSequence.current !== sequence) return;
-      if (!next || !Array.isArray(next.projects) || !next.baseUrl || !next.accountUsername) {
+      if (!next || !Array.isArray(next.projects) || !next.baseUrl || !next.accountUsername ||
+        (next.target ?? "local") !== target) {
         throw new Error("cloudcli.workspace.invalidResponse");
       }
       setSnapshot(next);
@@ -105,7 +111,7 @@ export function CloudCliWorkspacePanel({
     } finally {
       if (requestSequence.current === sequence) setLoading(false);
     }
-  }, [appProjectPath]);
+  }, [appProjectPath, target]);
 
   useEffect(() => {
     void refresh();
@@ -122,23 +128,23 @@ export function CloudCliWorkspacePanel({
     if (!snapshot) return null;
     if (association) {
       if (
-        association.target !== "local" ||
+        association.target !== target || (snapshot.target ?? "local") !== target ||
         association.baseUrl !== snapshot.baseUrl ||
         association.accountUsername !== snapshot.accountUsername
       ) return null;
       return snapshot.projects.find((project) => project.projectId === association.projectId) ?? null;
     }
     // Legacy IDs have no instance/account scope. Never silently reuse or fall back.
-    if (legacyProjectId) return null;
+    if (legacyProjectId || target !== "local") return null;
     return snapshot.projects.find(
       (project) => project.projectId === snapshot.matchedProjectId,
     ) ?? null;
-  }, [association, legacyProjectId, snapshot]);
+  }, [association, legacyProjectId, snapshot, target]);
 
   const associate = (projectId: string) => {
     if (!snapshot || loading || createPending.current) return;
     onAssociate({
-      target: "local",
+      target,
       baseUrl: snapshot.baseUrl,
       accountUsername: snapshot.accountUsername,
       projectId,
@@ -155,12 +161,36 @@ export function CloudCliWorkspacePanel({
     setOpening(true);
     setError(null);
     try {
-      await invoke("cloudcli_open_window", { target: "local" });
+      await invoke("cloudcli_open_window", { target });
     } catch (cause) {
       setError(String(cause));
     } finally {
       setOpening(false);
     }
+  };
+
+  const loadInstances = async () => {
+    setInstanceError(null);
+    try {
+      const list = await invoke<Array<{ id: string; name: string }>>("cloudcli_list_remotes");
+      if (!Array.isArray(list)) throw new Error("cloudcli.workspace.invalidResponse");
+      setInstances(list.filter((item) => item && typeof item.id === "string" &&
+        typeof item.name === "string" && item.id && item.id !== "local"));
+    } catch (cause) {
+      setInstanceError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+  const changeTarget = (next: string) => {
+    if (next === target || createPending.current) return;
+    requestSequence.current++;
+    setSnapshot(null);
+    setSelectedSessionId(null);
+    setEmbeddedSessionId(null);
+    setCreatedSessionId(null);
+    setCreateError(null);
+    setChoosingProject(false);
+    setLoading(true);
+    setTarget(next);
   };
 
   const selectCloudSession = (id: string) => {
@@ -298,6 +328,22 @@ export function CloudCliWorkspacePanel({
         <p style={{ ...s.hooksPanelHint, margin: "0 0 18px" }}>
           {t("cloudcli.workspace.subtitle")}
         </p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+          <label>
+            {t("cloudcli.workspace.instance")}
+            <select aria-label={t("cloudcli.workspace.instance")} value={target}
+              disabled={creating} onChange={(event) => changeTarget(event.target.value)}>
+              <option value="local">{t("cloudcli.workspace.localInstance")}</option>
+              {target !== "local" && !instances.some((item) => item.id === target) &&
+                <option value={target}>{target}</option>}
+              {instances.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+          <button type="button" style={s.modalCancelBtn} onClick={() => void loadInstances()}>
+            {t("cloudcli.workspace.loadInstances")}
+          </button>
+        </div>
+        {instanceError && <div role="alert">{t(instanceError)}</div>}
 
         <div style={{ display: "flex", gap: 8, marginBottom: 18 }}>
           <button
