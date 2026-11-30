@@ -298,7 +298,7 @@ fn validate_session_id(id: &str) -> Result<(), String> {
 ///
 /// 用 URL 的 path segments 追加路由，保留反向代理的既有 path 前缀并拒绝
 /// userinfo/query/fragment。旧的字符串拼接会把 `https://host/cloudcli` 误写成
-/// `https://host/api/...，在带前缀部署上静默 404。
+/// `https://host/api/...`，在带前缀部署上静默 404。
 fn build_handoff_url(base: &str, session_id: &str, suffix: &str) -> Result<String, String> {
     validate_session_id(session_id)?;
     if !matches!(suffix, "handoff-eligibility" | "handoff" | "handback") {
