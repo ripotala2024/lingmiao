@@ -77,7 +77,7 @@ describe("runtime staging", () => {
     });
     render(<RuntimeStagingPanel />);
     fireEvent.click(await screen.findByRole("button", { name: "runtime.staging.prepare" }));
-    await screen.findByText("runtime.staging.node.abi-match");
+    await screen.findByText("runtime.staging.nodeStatus: runtime.staging.node.abi-match");
     expect(invokeMock).toHaveBeenCalledWith("prepare_cloudcli_bundle", { id: "c1", expectedSha256: row.sha256 });
     expect(invokeMock.mock.calls.every(([name]) => ["list_staged_cloudcli_bundles", "prepare_cloudcli_bundle", "cloudcli_candidate_smoke_available", "cloudcli_candidate_selections"].includes(name))).toBe(true);
   });
