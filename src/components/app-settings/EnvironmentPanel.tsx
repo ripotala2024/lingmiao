@@ -74,8 +74,9 @@ export function EnvironmentPanel({ onNavigate, onContinue }: {
     }
   }, []);
   useEffect(() => {
+    const sequenceRef = sequence;
     void refresh();
-    return () => { sequence.current++; };
+    return () => { sequenceRef.current++; };
   }, [refresh]);
   const docs = async (url: string) => {
     setLinkError(false);
