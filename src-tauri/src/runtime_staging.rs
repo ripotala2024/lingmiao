@@ -2,6 +2,7 @@
 //! Staging/preparation never execute candidate contents. An explicit opt-in
 //! smoke action uses a disposable copy and never activates the service.
 mod smoke;
+mod selection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs::{self, File, OpenOptions}, io::{Read, Write}, path::{Path, PathBuf}};
@@ -165,6 +166,20 @@ fn staging_root() -> Result<PathBuf, String> {
     root.canonicalize().map_err(|_| STORAGE.to_string())
 }
 
+// Cooperating APP processes serialize all staging mutations, not just the
+// selection record. No automatic stale-lock breaking: a crash needs inspection.
+struct MutationLock(PathBuf);
+impl MutationLock {
+    fn acquire(root: &Path) -> Result<Self, String> {
+        let lock = root.join(".mutation-lock");
+        private_dir(&lock).map_err(|_| "runtime.selection.locked".to_string())?;
+        Ok(Self(lock))
+    }
+}
+impl Drop for MutationLock {
+    fn drop(&mut self) { let _ = fs::remove_dir(&self.0); }
+}
+
 // Own only a freshly created directory; never clean an existing generation.
 struct PartialDir(PathBuf);
 impl Drop for PartialDir {
@@ -177,7 +192,7 @@ fn stage_budget(root: &Path, incoming: u64) -> Result<(), String> {
     for entry in fs::read_dir(root).map_err(|_| STORAGE.to_string())? {
         let entry = entry.map_err(|_| STORAGE.to_string())?;
         let ty = entry.file_type().map_err(|_| STORAGE.to_string())?;
-        if !ty.is_dir() || ty.is_symlink() { continue; }
+        if !ty.is_dir() || ty.is_symlink() || entry.file_name() == ".mutation-lock" { continue; }
         count += 1;
         if let Ok(meta) = fs::symlink_metadata(entry.path().join("bundle.tar.gz")) {
             if meta.is_file() && !meta.file_type().is_symlink() {
@@ -333,7 +348,9 @@ async fn stage_at(root: PathBuf, req: StageRequest) -> Result<StagedBundle, Stri
 #[tauri::command]
 pub async fn stage_cloudcli_bundle(request: StageRequest) -> Result<StagedBundle, String> {
     let _guard = STAGE_GATE.lock().await;
-    stage_at(staging_root()?, request).await
+    let root = staging_root()?;
+    let _mutation = MutationLock::acquire(&root)?;
+    stage_at(root, request).await
 }
 
 // Use the same bounded receipt checks for listing and preparation. A local
@@ -640,6 +657,7 @@ async fn probe_node(row: &StagedBundle, cwd: &Path) -> NodeObservation {
 pub async fn prepare_cloudcli_bundle(id: String, expected_sha256: String) -> Result<PreparedBundle, String> {
     let _guard = STAGE_GATE.lock().await;
     let root = staging_root()?;
+    let _mutation = MutationLock::acquire(&root)?;
     let row = read_staged(&root, &id)?;
     if row.sha256 != expected_sha256 || row.prepared.is_some() { return Err(PREPARE.into()); }
     // Receipt budget is advisory until activation. Count all prepared receipts
@@ -687,9 +705,37 @@ pub async fn smoke_cloudcli_bundle(id: String, expected_sha256: String, approved
     if !approved || !smoke::available() { return Err("runtime.smoke.disabled".into()); }
     let _guard = STAGE_GATE.lock().await;
     let root = staging_root()?;
+    let _mutation = MutationLock::acquire(&root)?;
     let row = read_staged(&root, &id)?;
     if row.sha256 != expected_sha256 || row.prepared.is_none() { return Err("runtime.smoke.identity".into()); }
     smoke::run(root, row).await
+}
+
+#[tauri::command]
+pub async fn cloudcli_candidate_selections() -> Result<Vec<selection::Selection>, String> {
+    let _guard = STAGE_GATE.lock().await;
+    let root = staging_root()?;
+    selection::list(&root)
+}
+
+#[tauri::command]
+pub async fn select_cloudcli_candidate(id: String, expected_sha256: String, channel: String,
+    expected_operation_id: Option<String>, approved: bool) -> Result<selection::Selection, String> {
+    if !approved || !smoke::available() { return Err("runtime.selection.disabled".into()); }
+    let _guard = STAGE_GATE.lock().await;
+    let root = staging_root()?;
+    let _mutation = MutationLock::acquire(&root)?;
+    selection::change(root, channel, id, expected_sha256, expected_operation_id, false).await
+}
+
+#[tauri::command]
+pub async fn rollback_cloudcli_candidate(channel: String, expected_operation_id: String,
+    expected_id: String, expected_sha256: String, approved: bool) -> Result<selection::Selection, String> {
+    if !approved || !smoke::available() { return Err("runtime.selection.disabled".into()); }
+    let _guard = STAGE_GATE.lock().await;
+    let root = staging_root()?;
+    let _mutation = MutationLock::acquire(&root)?;
+    selection::change(root, channel, expected_id, expected_sha256, Some(expected_operation_id), true).await
 }
 
 #[tauri::command]

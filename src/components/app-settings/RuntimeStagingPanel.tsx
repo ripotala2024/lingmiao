@@ -14,6 +14,9 @@ type Smoke = {
   node: { status: string; version?: string | null; abi?: string | null };
   reason?: string | null;
 };
+type CandidateRef = { id: string; sha256: string; sourceCommit: string; version: string; smokeAt: string };
+type Selection = { state: "selected-only"; channel: string; operationId: string; action: string;
+  current: CandidateRef; previous?: CandidateRef | null; selectedAt: string };
 type Staged = {
   id: string; state: string; channel: string; version: string; platform: string; arch: string;
   nodeVersion: string; nodeAbi: string; sourceCommit: string; sha256: string; bytes: number; stagedAt: string;
@@ -31,6 +34,10 @@ export function RuntimeStagingPanel() {
   const [channel, setChannel] = useState("stable");
   const [confirmed, setConfirmed] = useState(false);
   const [rows, setRows] = useState<Staged[]>([]);
+  const [selections, setSelections] = useState<Selection[]>([]);
+  const [selectionReady, setSelectionReady] = useState(false);
+  const [selectionError, setSelectionError] = useState(false);
+  const [selectionApproval, setSelectionApproval] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [preparing, setPreparing] = useState<string | null>(null);
   const [smokeAvailable, setSmokeAvailable] = useState(false);
@@ -45,12 +52,22 @@ export function RuntimeStagingPanel() {
 
   const refresh = useCallback(async () => {
     const epoch = ++sequence.current;
+    setSelectionReady(false);
+    setSelectionApproval(null);
     try {
       const next = await invoke<Staged[]>("list_staged_cloudcli_bundles");
       if (!Array.isArray(next) || next.some((r) => r?.state !== "staged-only" || !r.id)) throw new Error();
       if (sequence.current === epoch) setRows(next);
     } catch {
       if (sequence.current === epoch) { setRows([]); setError("runtime.staging.invalidList"); }
+    }
+    try {
+      const next = await invoke<Selection[]>("cloudcli_candidate_selections");
+      if (!Array.isArray(next) || next.some((r) => r?.state !== "selected-only" || !r.operationId ||
+        !r.current?.id || !["stable", "preview"].includes(r.channel))) throw new Error();
+      if (sequence.current === epoch) { setSelections(next); setSelectionReady(true); setSelectionError(false); }
+    } catch {
+      if (sequence.current === epoch) { setSelections([]); setSelectionReady(false); setSelectionError(true); }
     }
   }, []);
   useEffect(() => {
@@ -80,7 +97,7 @@ export function RuntimeStagingPanel() {
       await refresh();
     } catch (cause) {
       const message = String(cause);
-      setError(message.startsWith("runtime.staging.") ? message : "runtime.staging.failed");
+      setError(message.startsWith("runtime.") ? message : "runtime.staging.failed");
     } finally { pending.current = false; setBusy(false); }
   };
   const prepare = async (row: Staged) => {
@@ -91,7 +108,7 @@ export function RuntimeStagingPanel() {
       await refresh();
     } catch (cause) {
       const message = String(cause);
-      setError(message.startsWith("runtime.staging.") ? message : "runtime.staging.prepareFailed");
+      setError(message.startsWith("runtime.") ? message : "runtime.staging.prepareFailed");
     } finally { pending.current = false; setBusy(false); setPreparing(null); }
   };
   const smoke = async (row: Staged) => {
@@ -102,9 +119,32 @@ export function RuntimeStagingPanel() {
       await refresh();
     } catch (cause) {
       const message = String(cause);
-      setError(message.startsWith("runtime.smoke.") || message.startsWith("runtime.staging.") ? message : "runtime.smoke.failed");
+      setError(message.startsWith("runtime.") ? message : "runtime.smoke.failed");
     } finally { pending.current = false; setBusy(false); setSmoking(null); }
   };
+  const changeSelection = async (row: Staged, rollback: boolean) => {
+    const slot = selections.find((item) => item.channel === row.channel);
+    const key = (rollback ? "rollback:" : "select:") + row.id + ":" + row.sha256 + ":" + (slot?.operationId || "none");
+    if (pending.current || !smokeAvailable || !selectionReady || !row.prepared || selectionApproval !== key) return;
+    if (rollback && (!slot || slot.previous?.id !== row.id || slot.previous.sha256 !== row.sha256)) return;
+    pending.current = true; setBusy(true); setError(""); setSelectionApproval(null);
+    try {
+      if (rollback && slot) {
+        await invoke<Selection>("rollback_cloudcli_candidate", { channel: row.channel,
+          expectedOperationId: slot.operationId, expectedId: row.id, expectedSha256: row.sha256, approved: true });
+      } else {
+        await invoke<Selection>("select_cloudcli_candidate", { id: row.id, expectedSha256: row.sha256,
+          channel: row.channel, expectedOperationId: slot?.operationId || null, approved: true });
+      }
+      await refresh();
+    } catch (cause) {
+      const message = String(cause);
+      setError(message.startsWith("runtime.") ? message : "runtime.selection.failed");
+      await refresh();
+    } finally { pending.current = false; setBusy(false); }
+  };
+  const selectionKey = (row: Staged, rollback: boolean) => (rollback ? "rollback:" : "select:") + row.id +
+    ":" + row.sha256 + ":" + (selections.find((item) => item.channel === row.channel)?.operationId || "none");
   return <section style={{ display: "grid", gap: 8, borderTop: "1px solid var(--border-dim)", paddingTop: 12 }}>
     <h3 style={{ margin: 0 }}>{k("title")}</h3>
     <p style={s.hooksPanelHint}>{k("hint")}</p>
@@ -122,6 +162,20 @@ export function RuntimeStagingPanel() {
       <button type="button" style={s.modalCancelBtn} disabled={busy} onClick={() => { setError(""); void refresh(); }}>{k("refresh")}</button>
     </div>
     {error && <p role="alert">{t(error)}</p>}
+    <section style={{ display: "grid", gap: 6 }}>
+      <h4 style={{ margin: 0 }}>{t("runtime.selection.title")}</h4>
+      <p style={s.hooksPanelHint}>{t("runtime.selection.hint")}</p>
+      {selectionError && <p role="alert">{t("runtime.selection.failed")}</p>}
+      {["stable", "preview"].map((ch) => {
+        const slot = selections.find((item) => item.channel === ch);
+        return <div key={ch} style={{ border: "1px solid var(--border-dim)", padding: 8, borderRadius: 6 }}>
+          <strong>{ch === "stable" ? "Stable" : "Preview"}</strong>
+          <div>{t("runtime.selection.current")}: {slot?.current.version || "—"}</div>
+          <div>{t("runtime.selection.previous")}: {slot?.previous?.version || "—"}</div>
+          {slot && <div style={s.hooksPanelHint}>{slot.selectedAt} · {slot.operationId}</div>}
+        </div>;
+      })}
+    </section>
     {rows.length === 0 && <p style={s.hooksPanelHint}>{k("empty")}</p>}
     {rows.map((r) => <div key={r.id} style={{ border: "1px solid var(--border-dim)", borderRadius: 6, padding: 10, overflowWrap: "anywhere" }}>
       <strong>{r.version} · {r.channel} · {r.platform}/{r.arch}</strong>
@@ -146,6 +200,17 @@ export function RuntimeStagingPanel() {
           <button type="button" style={s.modalCancelBtn} disabled={busy || smokeApproval !== r.id}
             onClick={() => void smoke(r)}>{t(smoking === r.id ? "runtime.smoke.running" : "runtime.smoke.run")}</button>
         </>}
+        {smokeAvailable && selectionReady && selections.find((slot) => slot.channel === r.channel)?.current.id !== r.id && (() => {
+          const slot = selections.find((item) => item.channel === r.channel);
+          const rollback = slot?.previous?.id === r.id && slot.previous.sha256 === r.sha256;
+          const key = selectionKey(r, rollback);
+          return <div style={{ display: "grid", gap: 4 }}>
+            <label><input type="checkbox" disabled={busy} checked={selectionApproval === key}
+              onChange={(e) => setSelectionApproval(e.target.checked ? key : null)} /> {t("runtime.selection.confirm")}</label>
+            <button type="button" style={s.modalCancelBtn} disabled={busy || selectionApproval !== key}
+              onClick={() => void changeSelection(r, rollback)}>{t(rollback ? "runtime.selection.rollback" : "runtime.selection.select")}</button>
+          </div>;
+        })()}
         {r.smoke && <div style={{ display: "grid", gap: 4, borderTop: "1px solid var(--border-dim)", paddingTop: 8 }}>
           <strong>{t("runtime.smoke.receipt")}: {r.smoke.result}</strong>
           <div>{t("runtime.smoke.native")}: {r.smoke.nativeModules}</div>

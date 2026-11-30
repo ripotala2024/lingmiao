@@ -179,3 +179,9 @@
 - 收据 smoke.json 绑定候选 UUID、归档摘要、source SHA、观测时间和各检查结果；PASS 仅代表该次 smoke 观察，不等同签名、OS sandbox、完整子进程树清理或发布授权。候选代码以当前用户身份运行，环境隔离不能防恶意制品；只允许已独立确认可信的候选。暂不执行正式激活/回退。修复 list_staged 的 root 移动后借用问题。新增 health/marker/收据及 UI 授权测试源码；没有实际运行，集中人工验收时验证真实制品与进程边界。
 
 - 发现遗留 .smoke-* 目录时即使旧收据存在也降级为 BLOCKED，先失效旧收据再创建临时目录；新增对应测试源码，并同步环境页测试的 capability 查询。
+
+## D13/R1 增量：独立候选槽位与回退选择（非正式激活）
+
+- Stable/Preview 各自保存 selection-{channel}.json 的当前/上一候选、UUID、SHA-256、来源 revision、版本、smoke 观察时间、操作 ID 和动作。状态固定 selected-only；不将记录解释为实际运行版本。选中候选必须严格同通道、更高版本（四段数值比较）；回退只接受记录中的上一候选及精确摘要/版本/revision，回退后保留原选择作为上一槽位。两个通道永不自动互相降级。前端明确确认后使用 expectedOperationId 比较并交换，过期操作拒绝。
+- 每次选择/回退重新从原始归档执行显式授权的 macOS smoke；任一检查失败、清理失败、候选或记录变化都不改选择指针。选择记录用既有 atomic_write 原子替换；.mutation-lock 目录将暂存、准备、smoke 与选择操作在合作 APP 进程间互斥，崩溃留下锁时 fail closed，不自动猜测持锁进程已退出。APP 全部关闭且确认没有候选进程/操作后，人工检查并删除空锁目录；不要删候选或正式数据。不是针对同用户任意外部写入的安全边界。
+- 正式 service.rs 仍从 PATH 启动 cloudcli，启动 marker/ownership lease 与真实 ~/.cloudcli 数据目录绑定；没有已验收的 Node bundle launcher、数据迁移兼容策略、数据库快照/恢复收据及进程树隔离，因此本轮**不改变**正式服务启动器、账号、PATH、数据库或当前服务进程。selected-only 不是 active-generation；不提供正式激活/生产回退按钮，不将 smoke 当作 D13.4 发布授权。下一步需在明确兼容策略与真实候选验收基础上做 launcher 接管及可逆数据边界。新增槽位、CAS、版本排序、锁和界面回归源码，待集中编译/测试。

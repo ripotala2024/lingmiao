@@ -11,7 +11,7 @@ vi.mock("../i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 describe("EnvironmentPanel", () => {
   it("shows detected, missing and unverified independently without launching installers", async () => {
     invokeMock.mockReset();
-    invokeMock.mockImplementation((command: string) => Promise.resolve(command === "list_staged_cloudcli_bundles" ? [] :
+    invokeMock.mockImplementation((command: string) => Promise.resolve(["list_staged_cloudcli_bundles", "cloudcli_candidate_selections"].includes(command) ? [] :
       command === "cloudcli_candidate_smoke_available" ? false : {
       schemaVersion: 1, platform: "macos", architecture: "aarch64", generatedAt: new Date().toISOString(),
       components: [
@@ -31,12 +31,12 @@ describe("EnvironmentPanel", () => {
     expect(navigate).toHaveBeenCalledWith("claude");
     fireEvent.click(screen.getByRole("button", { name: "environment.continue" }));
     expect(proceed).toHaveBeenCalledOnce();
-    expect(invokeMock.mock.calls.map(([name]) => name).sort()).toEqual(["cloudcli_candidate_smoke_available", "list_staged_cloudcli_bundles", "probe_component_registry"]);
+    expect(invokeMock.mock.calls.map(([name]) => name).sort()).toEqual(["cloudcli_candidate_selections", "cloudcli_candidate_smoke_available", "list_staged_cloudcli_bundles", "probe_component_registry"]);
   });
 
   it("reports unsupported registry rather than claiming readiness", async () => {
     invokeMock.mockReset();
-    invokeMock.mockImplementation((command: string) => Promise.resolve(command === "list_staged_cloudcli_bundles" ? [] :
+    invokeMock.mockImplementation((command: string) => Promise.resolve(["list_staged_cloudcli_bundles", "cloudcli_candidate_selections"].includes(command) ? [] :
       command === "cloudcli_candidate_smoke_available" ? false : { schemaVersion: 99 }));
     render(<EnvironmentPanel />);
     await screen.findByText("environment.failed");

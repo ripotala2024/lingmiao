@@ -23,6 +23,19 @@ pub struct SmokeReceipt {
     reason: Option<String>,
 }
 
+impl SmokeReceipt {
+    // read_receipt validates every individual gate. Use the same rule for
+    // a freshly returned result, and bind the evidence to this archive.
+    pub(super) fn passed_at(&self, row: &StagedBundle) -> Option<&str> {
+        if self.candidate_id == row.id && self.archive_sha256 == row.sha256
+            && self.source_commit == row.source_commit && self.result == "PASS"
+            && self.node.status == "abi-match" && self.reason.is_none()
+            && [&self.native_modules, &self.health, &self.protected_api, &self.cleanup]
+                .iter().all(|s| s.as_str() == "PASS")
+        { Some(&self.observed_at) } else { None }
+    }
+}
+
 pub(super) fn available() -> bool {
     cfg!(target_os = "macos") && std::env::var("LINGMIAO_EXPERIMENTAL_SMOKE").as_deref() == Ok("1")
 }
