@@ -12,6 +12,7 @@ mod app_settings;
 pub mod common_config;
 mod component_registry;
 mod host_adapter;
+mod release_plan;
 mod acceptance_evidence;
 mod lingmiao;
 mod lingmiao_apply;
@@ -454,6 +455,8 @@ pub fn run() {
                 happy::happy_auth_status,
                 happy::happy_auth_logout,
                 component_registry::probe_component_registry,
+                host_adapter::inspect_harness_observation,
+                release_plan::inspect_cloudcli_release_plan,
                 cloudcli::cloudcli_config_status,
                 cloudcli::cloudcli_save_config,
                 cloudcli::cloudcli_handoff_eligibility,

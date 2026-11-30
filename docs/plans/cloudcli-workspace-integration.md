@@ -149,3 +149,9 @@
 - 复用既有 component_registry::probe_component_registry（Node/npm/Python/Git/Claude Code/Codex/CloudCLI），设置及首页共用一个环境面板；无项目首次进入首页优先展示可跳过的安装引导。展示实际 PATH、版本、来源、未知/缺失及兼容性证据状态。版本命令增加 8 秒超时、login PATH、空 stdin、kill_on_drop，不执行安装。检测到程序不代表可用或兼容；远程环境不纳入本机检查。
 - 安装引导采用现有职责：APP 展示与原生 Agent 设置入口、外部 provisioning 安装依赖和 CloudCLI、宿主原生插件安装和升级 Harness，Doctor 负责诊断、组件治理及恢复。使用 Harness main bd00c65 的 README / host-adapters.md 已有命令及说明，复制而不执行；Claude /aib:doctor --read-only，Codex 通过真实安装路径 node scripts/doctor.mjs --host=codex --diagnose --read-only --json。未验证的 host-adapter 实机加载/事件/MCP 显示 NOT_RUN；不运行猜测路径，不伪造兼容性或自动回退能力。没有恢复 #35 已清退的安装/维护卡片。
 - 这是只读环境管理 + 手动安装引导，尚非 D07 全自动私有运行时安装器；版本清单、分组件升级/回滚和真正宿主观察接入需要后续实现/验收。前端与 registry 回归待集中运行。
+
+## D09/D13 增量：Host Adapter 与升级规划证据查看
+
+- APP 消费 Harness `aib/host-adapter/v1` JSON，沿用既有 Rust parser，补齐 revision 校验、CURRENT/AVAILABLE 更新状态、NOT_RUN 回退状态、重复事件及原始 canonical digest 检验。通过显式导入将作用域、来源 revision、当前/可用版本、加载及事件证据、升级归属、重启要求、回退状态展示为报告值；可选绑定预期完整 SHA。摘要一致不等于签名验证，fixture 不等于实机，导入不落盘、不执行命令。
+- CloudCLI main d15733e3 的 update-and-rollback-contract 与 release-index.ts 已定义只读 dry-run 规划，但尚无 staged activation/rollback。APP 仅消费其 JSON，明确匹配用户选择的 stable/preview 和 package/server，显示候选、元数据完整性及运行时要求；不自动执行未知旧版 CLI 的 update 参数、不下载/激活、不给出虚假回退入口。计划与证据均不能作为执行授权。
+- D07 私有 Node ABI bundle 的制品、可信分发索引、依赖与激活事务仍是实际前置工作，不能把现有 fixture/旧 versions.json 当作可安装制品。当前为证据消费与版本规划界面，未完成自动化安装/回退或真实 Host Adapter 采集。集中验收前保留禁用执行状态。

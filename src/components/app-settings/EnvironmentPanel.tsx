@@ -4,6 +4,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useI18n } from "../../i18n";
 import { CLOUDCLI_ENABLED } from "../../featureFlags";
 import type { NavKey } from "./types";
+import { ReleaseEvidencePanel } from "./ReleaseEvidencePanel";
 import s from "../../styles";
 
 type ComponentProbe = {
@@ -139,5 +140,6 @@ export function EnvironmentPanel({ onNavigate, onContinue }: {
       <button type="button" style={s.modalCancelBtn} onClick={() => void docs(HOST_DOC)}>{t("environment.docs")}</button>
       {linkError && <p role="alert">{t("environment.failed")}</p>}
     </section>
+    <ReleaseEvidencePanel />
   </div>;
 }
