@@ -116,7 +116,7 @@ xattr -rd com.apple.quarantine /Applications/灵妙.app
 
 ## 架构决策
 
-[架构决策索引](./docs/decisions/README.md)记录已确认的演进方向及实施状态。当前 APP 薄层化与 CloudCLI 边界决策尚未实施，发布功能仍以对应版本说明为准。
+[架构决策索引](./docs/decisions/README.md)记录已确认的演进方向及实施状态。当前 APP 薄层化与 CloudCLI 边界已经进入 main；当前主干包含 CloudCLI 工作区、会话、窗口、工具路由和环境中心等源码切片，真实桌面构建与跨平台验收仍需继续。
 
 ## 🙏 鸣谢
 
