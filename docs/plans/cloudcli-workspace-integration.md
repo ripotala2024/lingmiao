@@ -143,3 +143,9 @@
 - 持久化的 scoped association 是明确切流标志。已关联项目首次打开默认 CloudCLI 工作区，保留本地历史切换。旧任务新建、待办启动、恢复、派生、重连、旧 handoff/handback 禁用；App 的统一动作入口和延迟 PTY 启动入口均检查当前项目，不能因服务离线自动回退。普通维护终端及历史任务查看、停止和遗留 Worktree 处理保留。旧本机 handoff 对账不再检查已关联项目。
 - 关联/变更前要求先完成或停止本地运行中、pending 或 detached 任务，避免切流时双驱动。未关联项目保持兼容。后端旧 sqlite 自动导入 plan_import 和写入前检查排除已关联路径及本机路径别名；不删除原始记录，未关联项目仍按旧机制导入。该检查非跨进程原子事务；后续验收关注并发关联/导入。
 - 以上为 APP 用户入口层治理，不是对外部 CLI 或所有底层 IPC 的全局执行锁。历史任务中没有明确服务端 ID 的会话不自动转交/推断映射。新增回归源码，等待用户集中编译和实机验收。
+
+## D07/D09 收口：环境管理和首次安装引导
+
+- 复用既有 component_registry::probe_component_registry（Node/npm/Python/Git/Claude Code/Codex/CloudCLI），设置及首页共用一个环境面板；无项目首次进入首页优先展示可跳过的安装引导。展示实际 PATH、版本、来源、未知/缺失及兼容性证据状态。版本命令增加 8 秒超时、login PATH、空 stdin、kill_on_drop，不执行安装。检测到程序不代表可用或兼容；远程环境不纳入本机检查。
+- 安装引导采用现有职责：APP 展示与原生 Agent 设置入口、外部 provisioning 安装依赖和 CloudCLI、宿主原生插件安装和升级 Harness，Doctor 负责诊断、组件治理及恢复。使用 Harness main bd00c65 的 README / host-adapters.md 已有命令及说明，复制而不执行；Claude /aib:doctor --read-only，Codex 通过真实安装路径 node scripts/doctor.mjs --host=codex --diagnose --read-only --json。未验证的 host-adapter 实机加载/事件/MCP 显示 NOT_RUN；不运行猜测路径，不伪造兼容性或自动回退能力。没有恢复 #35 已清退的安装/维护卡片。
+- 这是只读环境管理 + 手动安装引导，尚非 D07 全自动私有运行时安装器；版本清单、分组件升级/回滚和真正宿主观察接入需要后续实现/验收。前端与 registry 回归待集中运行。

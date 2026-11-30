@@ -8,6 +8,7 @@ import { DEFAULT_TERMINAL_SCROLLBACK } from "../../types";
 
 export type NavKey =
   | "general"
+  | "environment"
   | "theme"
   | "fonts"
   | "shortcuts"

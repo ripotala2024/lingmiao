@@ -8,6 +8,7 @@ import {
   Type,
   ExternalLink,
   Cloud,
+  Cpu,
 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
@@ -30,11 +31,13 @@ import { ThemePanel } from "./app-settings/ThemePanel";
 import { FontPanel } from "./app-settings/FontPanel";
 import { getAgentSettingsFilePath } from "./app-settings/shared";
 import { CloudCliPanel } from "./app-settings/cloudcli/CloudCliPanel";
+import { EnvironmentPanel } from "./app-settings/EnvironmentPanel";
 import { CLOUDCLI_ENABLED } from "../featureFlags";
 import type { AgentKey, AppSettingsNavItem, NavKey, NavSection } from "./app-settings/types";
 
 const NAV_ITEMS: AppSettingsNavItem[] = [
   { key: "general", labelKey: "appSettings.general", section: "application", icon: SettingsIcon },
+  { key: "environment", labelKey: "environment.title", section: "application", icon: Cpu },
   { key: "theme", labelKey: "appSettings.theme", section: "application", icon: Monitor },
   { key: "fonts", labelKey: "appSettings.fonts", section: "application", icon: Type },
   { key: "shortcuts", labelKey: "appSettings.shortcuts", section: "application", icon: Keyboard },
@@ -206,7 +209,9 @@ export function AppSettingsDialog({
             </button>
           </div>
 
-          {activeNav === "general" ? (
+          {activeNav === "environment" ? (
+            <EnvironmentPanel onNavigate={setActiveNav} />
+          ) : activeNav === "general" ? (
             <GeneralPanel
               key="general"
               taskDisplayWindow={taskDisplayWindow}

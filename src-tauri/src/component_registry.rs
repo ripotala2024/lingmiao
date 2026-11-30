@@ -6,7 +6,7 @@
 
 use chrono::Utc;
 use serde::Serialize;
-use std::process::Command;
+use tokio::process::Command;
 
 const SCHEMA_VERSION: u32 = 1;
 
@@ -97,12 +97,12 @@ const COMPONENTS: &[ComponentDefinition] = &[
     },
 ];
 
-fn probe_components_sync() -> ComponentRegistry {
+async fn probe_components() -> ComponentRegistry {
     let checked_at = Utc::now().to_rfc3339();
-    let components = COMPONENTS
-        .iter()
-        .map(|definition| probe_component(definition, &checked_at))
-        .collect();
+    let mut components = Vec::with_capacity(COMPONENTS.len());
+    for definition in COMPONENTS {
+        components.push(probe_component(definition, &checked_at).await);
+    }
 
     ComponentRegistry {
         schema_version: SCHEMA_VERSION,
@@ -113,12 +113,21 @@ fn probe_components_sync() -> ComponentRegistry {
     }
 }
 
-fn probe_component(definition: &ComponentDefinition, checked_at: &str) -> ComponentProbe {
-    let path = definition
-        .binaries
-        .iter()
-        .map(|binary| crate::platform::detect_path(binary))
-        .find(|path| !path.is_empty());
+async fn probe_component(definition: &ComponentDefinition, checked_at: &str) -> ComponentProbe {
+    let binaries = definition.binaries;
+    let path = tokio::task::spawn_blocking(move || {
+        binaries.iter().map(|binary| crate::platform::detect_path(binary))
+            .find(|path| !path.is_empty())
+    }).await;
+    let path = match path {
+        Ok(path) => path,
+        Err(_) => return ComponentProbe {
+            id: definition.id.into(), display_name: definition.display_name.into(),
+            kind: definition.kind.into(), state: "unknown".into(), source: "unknown".into(),
+            version: None, executable_path: None, compatibility: CompatibilityStatus::Unknown,
+            capabilities: Vec::new(), checked_at: checked_at.into(), detail: Some("pathProbeFailed".into()),
+        },
+    };
 
     let Some(executable_path) = path else {
         return ComponentProbe {
@@ -136,7 +145,7 @@ fn probe_component(definition: &ComponentDefinition, checked_at: &str) -> Compon
         };
     };
 
-    let Some(version_output) = run_version(&executable_path) else {
+    let Some(version_output) = run_version(&executable_path).await else {
         return ComponentProbe {
             id: definition.id.to_string(),
             display_name: definition.display_name.to_string(),
@@ -178,11 +187,15 @@ fn probe_component(definition: &ComponentDefinition, checked_at: &str) -> Compon
     }
 }
 
-fn run_version(executable_path: &str) -> Option<String> {
+async fn run_version(executable_path: &str) -> Option<String> {
     let mut command = Command::new(executable_path);
-    command.arg("--version");
-    crate::subprocess::configure_background_command(&mut command);
-    let output = command.output().ok()?;
+    command.arg("--version")
+        .env("PATH", crate::platform::login_shell_path())
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    crate::subprocess::configure_background_tokio_command(&mut command);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(8), command.output())
+        .await.ok()?.ok()?;
     if !output.status.success() {
         return None;
     }
@@ -219,9 +232,8 @@ fn classify_source(executable_path: &str) -> String {
 
 #[tauri::command]
 pub async fn probe_component_registry() -> Result<ComponentRegistry, String> {
-    tokio::task::spawn_blocking(probe_components_sync)
-        .await
-        .map_err(|error| format!("component registry probe failed: {error}"))
+    // Bound each version invocation; do not leave an endless background probe.
+    Ok(probe_components().await)
 }
 
 #[cfg(test)]
