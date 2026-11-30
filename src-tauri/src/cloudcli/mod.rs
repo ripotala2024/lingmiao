@@ -275,16 +275,19 @@ fn resolve_base_url(cfg: Option<&CloudCliConfig>) -> String {
 // ── URL 构造与入参校验 ───────────────────────────────────────────────────────
 
 /// session_id 直接拼进 URL 路径，必须挡住路径穿越与控制字符。
-/// Claude 的 session id 是 uuid，CloudCLI 的 app id 是 cuid，两者都只含 [A-Za-z0-9-_]。
+/// CloudCLI 服务端允许 `[A-Za-z0-9._-]`（含历史会话中的点号），因此 APP
+/// 适配器必须与服务端契约一致，同时拒绝路径分隔符、查询片段和控制字符。
 ///
 /// `names.rs` 也用它过滤批量入参——那条路径同样把 id 拼进 URL 路径。
 fn validate_session_id(id: &str) -> Result<(), String> {
-    if id.is_empty() || id.len() > 128 {
+    // Keep the APP-side gate aligned with CloudCLI's SESSION_ID_PATTERN:
+    // /^[a-zA-Z0-9._-]{1,120}$/.
+    if id.is_empty() || id.len() > 120 {
         return Err("session id 长度非法".into());
     }
     if !id
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
     {
         return Err("session id 含非法字符".into());
     }
@@ -1102,6 +1105,7 @@ mod tests {
         assert!(validate_session_id("ab/cd").is_err());
         assert!(validate_session_id("../secrets").is_err());
         assert!(validate_session_id("").is_err());
+        assert!(validate_session_id("legacy.session.1").is_ok());
         assert!(validate_session_id("6a904af3-21c0-4ad7-b723-06fdc43e8e4e").is_ok());
     }
 
