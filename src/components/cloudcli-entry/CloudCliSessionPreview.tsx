@@ -14,10 +14,12 @@ type Preview = {
   nativeUrl: string;
 };
 
-export function CloudCliSessionPreview({ association, sessionId, onClose }: {
+export function CloudCliSessionPreview({ association, sessionId, title, onClose, onOpenEmbedded }: {
   association: CloudCliProjectAssociation;
   sessionId: string;
+  title?: string;
   onClose: () => void;
+  onOpenEmbedded?: () => void;
 }) {
   const { t } = useI18n();
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -64,15 +66,26 @@ export function CloudCliSessionPreview({ association, sessionId, onClose }: {
       marginTop: 16, padding: 14, border: "1px solid var(--border-dim)", borderRadius: 8,
       background: "var(--bg-secondary)",
     }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <h3 style={{ margin: 0, fontSize: 15 }}>{t("cloudcli.workspace.previewTitle")}</h3>
-        <button type="button" style={s.modalCancelBtn} onClick={onClose}>{t("cloudcli.workspace.previewClose")}</button>
-      </div>
-      <p style={s.hooksPanelHint}>{t("cloudcli.workspace.previewHint")}</p>
-      <button type="button" disabled={opening} style={s.modalSaveBtn} onClick={() => void openNativeSession()}>
-        {t("cloudcli.workspace.openSessionNative")}
-      </button>
-      <p style={s.hooksPanelHint}>{t("cloudcli.workspace.nativeSessionHint")}</p>
+      <header style={{ position: "sticky", top: 0, zIndex: 1, background: "var(--bg-secondary)",
+        padding: "8px 0", borderBottom: "1px solid var(--border-dim)" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+          <div style={{ flex: 1, minWidth: 100 }}>
+            <h3 style={{ margin: 0, fontSize: 15 }}>{title ?? t("cloudcli.workspace.previewTitle")}</h3>
+            {title && <span style={s.hooksPanelHint}>{t("cloudcli.workspace.previewTitle")}</span>}
+          </div>
+          {onOpenEmbedded && <button type="button" style={s.modalSaveBtn} onClick={onOpenEmbedded}>{t("cloudcli.workspace.embedSession")}</button>}
+          <button type="button" disabled={opening || !preview} style={s.modalCancelBtn}
+            title={t("cloudcli.workspace.browserAccountHint")} onClick={() => void openSession()}>
+            {t("cloudcli.workspace.openSessionBrowser")}
+          </button>
+          <button type="button" disabled={opening} style={s.modalCancelBtn}
+            title={t("cloudcli.workspace.nativeSessionHint")} onClick={() => void openNativeSession()}>
+            {t("cloudcli.workspace.openSessionNative")}
+          </button>
+          <button type="button" style={s.modalCancelBtn} onClick={onClose}>{t("cloudcli.workspace.previewClose")}</button>
+        </div>
+        <p style={{ ...s.hooksPanelHint, margin: "4px 0" }}>{t("cloudcli.workspace.previewHint")}</p>
+      </header>
       {!preview && !error && <p style={s.hooksPanelHint}>{t("cloudcli.workspace.loading")}</p>}
       {error && <div role="alert">{t(error)}</div>}
       {error && !preview && (
@@ -90,10 +103,6 @@ export function CloudCliSessionPreview({ association, sessionId, onClose }: {
           </div>
         ))}
         {(preview.hasMore || preview.omitted > 0) && <p style={s.hooksPanelHint}>{t("cloudcli.workspace.previewMore")}</p>}
-        <button type="button" disabled={opening} style={s.modalSaveBtn} onClick={() => void openSession()}>
-          {t("cloudcli.workspace.openSessionBrowser")}
-        </button>
-        <p style={s.hooksPanelHint}>{t("cloudcli.workspace.browserAccountHint")}</p>
       </>}
     </section>
   );

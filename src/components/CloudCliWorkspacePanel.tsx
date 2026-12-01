@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { ExternalLink, RefreshCw, Cloud, CircleAlert } from "lucide-react";
 import { useI18n } from "../i18n";
 import s from "../styles";
-import type { CloudCliProjectAssociation, CloudCliToolHandler, CloudCliWorkspaceTool } from "../types";
+import type { CloudCliProjectAssociation, CloudCliToolHandler } from "../types";
 import { APP_SETTINGS_CHANGED_EVENT } from "./app-settings/types";
 import { CloudCliSessionPreview } from "./cloudcli-entry/CloudCliSessionPreview";
 import { CloudCliEmbeddedSession } from "./cloudcli-entry/CloudCliEmbeddedSession";
@@ -44,6 +44,7 @@ type CloudCliWorkspaceSnapshot = {
   matchedProjectId?: string | null;
   fetchedAt: string;
   embeddedAvailable?: boolean;
+  embeddedLayoutAvailable?: boolean;
 };
 
 function sessionTitle(session: CloudCliWorkspaceSession): string {
@@ -80,8 +81,7 @@ export function CloudCliWorkspacePanel({
   const [choosingProject, setChoosingProject] = useState(false);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [embeddedSessionId, setEmbeddedSessionId] = useState<string | null>(null);
-  const [embeddedTool, setEmbeddedTool] = useState<CloudCliWorkspaceTool | undefined>();
-  const toolPending = useRef(false);
+  const embeddedToolHandler = useRef<CloudCliToolHandler | null>(null);
   const requestSequence = useRef(0);
   const createPending = useRef(false);
   const [creating, setCreating] = useState(false);
@@ -221,7 +221,6 @@ export function CloudCliWorkspacePanel({
   const selectCloudSession = (id: string) => {
     if (id === embeddedSessionId) return;
     setSelectedSessionId(id);
-    setEmbeddedTool(undefined);
     setEmbeddedSessionId(snapshot?.embeddedAvailable ? id : null);
   };
 
@@ -301,20 +300,9 @@ export function CloudCliWorkspacePanel({
       if (!association || !matchedProject || loading || !selectedSessionId || !canOpenSelected) {
         throw new Error("cloudcli.workspace.selectSessionForTool");
       }
-      // Never tear down an active native child (chat drafts, shell, editor).
-      // A fresh tool window has its own initial tab; the existing child stays.
-      if (snapshot?.embeddedAvailable && !embeddedSessionId) {
-        setEmbeddedTool(tool);
-        setEmbeddedSessionId(selectedSessionId);
-        return;
-      }
-      if (toolPending.current) return;
-      toolPending.current = true;
-      try {
-        await invoke("cloudcli_open_workspace_tool", { association, sessionId: selectedSessionId, tool });
-      } finally {
-        toolPending.current = false;
-      }
+      if (!snapshot?.embeddedAvailable) throw new Error("cloudcli.workspace.embedUnavailable");
+      if (!embeddedSessionId || !embeddedToolHandler.current) throw new Error("cloudcli.workspace.embedNotReady");
+      await embeddedToolHandler.current(tool);
     };
     toolHandlerRef.current = handler;
     return () => {
@@ -367,15 +355,19 @@ export function CloudCliWorkspacePanel({
       key={JSON.stringify([association, embeddedSessionId])}
       association={association}
       sessionId={embeddedSessionId}
-      tool={embeddedTool}
-      onBack={() => { setEmbeddedSessionId(null); setSelectedSessionId(null); setEmbeddedTool(undefined); }}
+      compactLayout={snapshot.embeddedLayoutAvailable === true}
+      toolHandlerRef={embeddedToolHandler}
+      onBack={() => { setEmbeddedSessionId(null); setSelectedSessionId(null); }}
+      onPreview={() => { setSelectedSessionId(embeddedSessionId); setEmbeddedSessionId(null); }}
     /></>;
   }
   if (sidebarHost !== undefined && association && matchedProject && selectedSessionId && canOpenSelected) {
-    return <>{sidebar}<div style={{ height: "100%", overflow: "auto", padding: 18 }}>
-      <h3>{selectedSession ? sessionTitle(selectedSession) : t("cloudcli.workspace.newCloudSession")}</h3>
+    return <>{sidebar}<div style={{ height: "100%", overflow: "auto", padding: "0 12px 12px" }}>
       <CloudCliSessionPreview key={JSON.stringify([association, selectedSessionId])}
-        association={association} sessionId={selectedSessionId} onClose={() => setSelectedSessionId(null)} />
+        association={association} sessionId={selectedSessionId}
+        title={selectedSession ? sessionTitle(selectedSession) : t("cloudcli.workspace.newCloudSession")}
+        onOpenEmbedded={snapshot?.embeddedAvailable ? () => setEmbeddedSessionId(selectedSessionId) : undefined}
+        onClose={() => setSelectedSessionId(null)} />
     </div></>;
   }
 
@@ -543,7 +535,7 @@ export function CloudCliWorkspacePanel({
                         </div>
                         {association && snapshot.embeddedAvailable && (
                           <button type="button" style={{ ...s.modalSaveBtn, marginTop: 8 }}
-                            onClick={() => { setEmbeddedTool(undefined); setEmbeddedSessionId(session.id); }}>
+                            onClick={() => selectCloudSession(session.id)}>
                             {t("cloudcli.workspace.embedSession")}
                           </button>
                         )}
