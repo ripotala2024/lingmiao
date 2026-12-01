@@ -6,12 +6,20 @@
 //! **只停灵妙自己起的进程**（Spec A §3.8）：marker 里的 pid 不是本进程记录的子进程
 //! → 只读展示，不给停止按钮。用户自己在终端起的服务或官方桌面版起的服务，停它属于越界。
 
+#[cfg(any(not(target_os = "macos"), test))]
 use chrono::Utc;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
+#[cfg(not(target_os = "macos"))]
 use uuid::Uuid;
+
+#[cfg(target_os = "macos")]
+#[path = "launchd.rs"]
+mod launchd;
+
+static SERVICE_LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// 本进程启动的服务子进程。`None` 表示本进程没起过（或已退出）。
 ///
@@ -74,6 +82,8 @@ pub struct CloudCliServiceStatus {
     /// 是否由本进程启动。false 时前端不得给停止按钮。
     #[serde(rename = "ownedByUs")]
     pub owned_by_us: bool,
+    /// A registered macOS LaunchAgent can be stopped even while restarting.
+    pub supervised: bool,
     /// 取自 `GET /health`，服务不可达时为 `None`。
     pub version: Option<String>,
 }
@@ -348,6 +358,7 @@ pub(super) fn service_status_from_marker(
         url: marker.url,
         lan_urls: lan,
         owned_by_us,
+        supervised: false,
         version: None,
     }
 }
@@ -432,6 +443,14 @@ pub async fn cloudcli_service_status() -> Result<CloudCliServiceStatus, String> 
             status.owned_by_us = lease_proves_ownership(marker, marker_sha256, &lease);
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        let job = tokio::task::spawn_blocking(launchd::inspect).await.map_err(|e| e.to_string())??;
+        status.supervised = job.registered;
+        if job.loaded && job.pid.is_some() && job.pid == status.pid {
+            status.owned_by_us = true;
+        }
+    }
     if let (true, Some(url)) = (status.running, status.url.clone()) {
         status.version = fetch_health_version(&url).await;
     }
@@ -446,6 +465,47 @@ pub async fn cloudcli_service_status() -> Result<CloudCliServiceStatus, String> 
 /// `kill_on_drop`，APP 退出后 CloudCLI 继续运行；显式停止仍走 TERM→超时硬杀。
 #[tauri::command]
 pub async fn cloudcli_start_service(port: Option<u16>) -> Result<(), String> {
+    let _guard = SERVICE_LIFECYCLE.lock().await;
+    #[cfg(target_os = "macos")]
+    { return start_supervised(port, true).await; }
+    #[cfg(not(target_os = "macos"))]
+    start_legacy_service(port).await
+}
+
+#[tauri::command]
+pub async fn cloudcli_ensure_service() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let _guard = SERVICE_LIFECYCLE.lock().await;
+        if tokio::task::spawn_blocking(launchd::paused).await.map_err(|e| e.to_string())?? { return Ok(()); }
+        if read_marker().and_then(|marker| marker.pid).is_some_and(pid_alive) { return Ok(()); }
+        return start_supervised(None, false).await;
+    }
+    #[cfg(not(target_os = "macos"))]
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+async fn start_supervised(port: Option<u16>, explicit: bool) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || launchd::start(port, explicit)).await.map_err(|e| e.to_string())??;
+    // Return when the actual server marker belongs to the launchd job, not just when bootstrap succeeds.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let job = tokio::task::spawn_blocking(launchd::inspect).await.map_err(|e| e.to_string())??;
+        let marker = read_marker().and_then(|m| m.pid).filter(|pid| pid_alive(*pid));
+        if job.loaded && job.pid.is_some() && job.pid == marker {
+            if let Some(url) = read_marker().and_then(|m| m.url) {
+                if fetch_health_version(&url).await.is_some() { return Ok(()); }
+            }
+        }
+        if !job.loaded && !explicit && marker.is_some() { return Ok(()); }
+        if std::time::Instant::now() >= deadline { return Err("cloudcli.service.startTimeout".into()); }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn start_legacy_service(port: Option<u16>) -> Result<(), String> {
     use std::time::{Duration, Instant};
 
     if our_service_pid().is_some() {
@@ -639,10 +699,20 @@ async fn terminate_service_pid(pid: u32, grace_ms: u64) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn cloudcli_stop_service() -> Result<(), String> {
+    let _guard = SERVICE_LIFECYCLE.lock().await;
+    #[cfg(target_os = "macos")]
+    {
+        if tokio::task::spawn_blocking(launchd::stop).await.map_err(|e| e.to_string())?? {
+            clear_ownership_lease();
+            return Ok(());
+        }
+    }
     if our_service_pid().is_some() {
         let result = terminate_service_child(3_000).await.map(|_| ());
         if result.is_ok() {
             clear_ownership_lease();
+            #[cfg(target_os = "macos")]
+            launchd::set_paused()?;
         }
         return result;
     }
@@ -664,6 +734,8 @@ pub async fn cloudcli_stop_service() -> Result<(), String> {
     }
     terminate_service_pid(pid, 3_000).await?;
     clear_ownership_lease();
+    #[cfg(target_os = "macos")]
+    launchd::set_paused()?;
     Ok(())
 }
 

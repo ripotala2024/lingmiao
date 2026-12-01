@@ -380,7 +380,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler({
-            let dispatch = tauri::generate_handler![
+            let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
                 hide_main_window,
                 update_tray_menu,
                 acceptance_evidence::read_acceptance_evidence,
@@ -478,6 +478,7 @@ pub fn run() {
                 cloudcli::cloudcli_reset,
                 cloudcli::service::cloudcli_service_status,
                 cloudcli::service::cloudcli_start_service,
+                cloudcli::service::cloudcli_ensure_service,
                 cloudcli::service::cloudcli_stop_service,
                 cloudcli::install::cloudcli_env_and_plan,
                 cloudcli::webview::cloudcli_open_window,

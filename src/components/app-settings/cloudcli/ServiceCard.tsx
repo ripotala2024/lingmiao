@@ -108,7 +108,7 @@ export function ServiceCard({
       ) : null}
 
       <div style={s.hooksPanelActions}>
-        {status.running ? (
+        {status.running || status.supervised ? (
           <button
             type="button"
             style={

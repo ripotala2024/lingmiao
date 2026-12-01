@@ -508,7 +508,7 @@ mod tests {
 
     #[test]
     fn rejects_pass_without_loaded_host() {
-        let stale = VALID.replace(""loadedState":"loaded"", ""loadedState":"stale"");
+        let stale = VALID.replace(r#""loadedState":"loaded""#, r#""loadedState":"stale""#);
         let error = parse_host_adapter_observation(&stale, None)
             .expect_err("pass without loaded host must fail");
         assert!(error.contains("loadedState"));

@@ -968,10 +968,10 @@ pub async fn cloudcli_reset(app: tauri::AppHandle) -> Result<String, String> {
 async fn cloudcli_reset_impl() -> Result<String, String> {
     // 服务在跑且不是我们的 → 拒绝。我们停不了别人的进程，带着占用去删库等于埋坑。
     let status = service::cloudcli_service_status().await?;
-    if status.running {
-        if !status.owned_by_us {
-            return Err("cloudcli.reset.externalRunning".into());
-        }
+    if status.running && !status.owned_by_us {
+        return Err("cloudcli.reset.externalRunning".into());
+    }
+    if status.running || status.supervised {
         service::cloudcli_stop_service().await?;
         if !service::wait_service_gone(10_000).await {
             return Err("cloudcli.reset.stopTimeout".into());

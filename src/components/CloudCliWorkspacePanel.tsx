@@ -284,7 +284,7 @@ export function CloudCliWorkspacePanel({
       }
     }
   };
-  const pageControls = association && matchedProject && (hasMore || pageError || nextOffset !== null) && (
+  const pageControls = association && matchedProject && (sidebarHost || hasMore || pageError || nextOffset !== null) && (
     <div style={{ display: "grid", gap: 6 }}>
       <span style={s.hooksPanelHint}>{t("cloudcli.workspace.loadedSessions", { loaded: sessions.length, total: sessionTotal })}</span>
       {pageError && <div role="alert">{t(pageError)}</div>}
@@ -328,6 +328,8 @@ export function CloudCliWorkspacePanel({
       <strong>{t("cloudcli.workspace.cloudTasks")}</strong>
       {loading && <span>{t("cloudcli.workspace.loading")}</span>}
       {!loading && (!association || !matchedProject) && <span>{t("cloudcli.workspace.associationHint")}</span>}
+      {error && <span role="alert">{t(error)}</span>}
+      {!loading && (!association || !matchedProject) && <button type="button" style={s.modalCancelBtn} onClick={() => void refresh()}>{t("cloudcli.workspace.refresh")}</button>}
       {association && matchedProject && <>
         <select aria-label={t("cloudcli.workspace.newProvider")} value={provider}
           disabled={creating} onChange={(event) => setProvider(event.target.value === "codex" ? "codex" : "claude")}>

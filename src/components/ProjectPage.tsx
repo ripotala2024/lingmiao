@@ -35,6 +35,8 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { useToast } from "./Toast";
 import { useProjectPanels } from "../hooks/useProjectPanels";
 import { isCloudCliManagedProject } from "../cloudcliOwnership";
+import { CLOUDCLI_ENABLED } from "../featureFlags";
+import type { ProjectActivity } from "./project-rail/activity";
 import { resolveProjectGitContext, useGitRoots } from "../hooks/useGitRoots";
 import { useI18n } from "../i18n";
 import { useShellCommandReceiver } from "./app-settings/shellCommandEvent";
@@ -45,6 +47,7 @@ export function ProjectPage({
   onAssociateCloudCliProject,
   visible = true,
   allProjects = [],
+  cloudActivity,
   otherProjects = [],
   tasks,
   getTaskRestoreState,
@@ -111,6 +114,7 @@ export function ProjectPage({
   onAssociateCloudCliProject: (projectId: string, association: CloudCliProjectAssociation) => void;
   visible?: boolean;
   allProjects?: Project[];
+  cloudActivity?: Map<string, ProjectActivity>;
   otherProjects?: Project[];
   tasks: Task[];
   getTaskRestoreState: (taskId: string) => { initialData?: string; initialSnapshot?: string };
@@ -195,7 +199,7 @@ export function ProjectPage({
 }) {
   const { t } = useI18n();
   const { showToast } = useToast();
-  const cloudManaged = isCloudCliManagedProject(project);
+  const cloudManaged = CLOUDCLI_ENABLED || isCloudCliManagedProject(project);
   const {
     rightPanel,
     openFiles,
@@ -284,7 +288,7 @@ export function ProjectPage({
   );
 
   // 右侧工具栏只承载文件和 Git 视图。技能商店等维护能力由 Harness Doctor 管理。
-  const cloudTaskMode = rightPanel === "cloudcli";
+  const cloudTaskMode = cloudManaged || rightPanel === "cloudcli";
   const effectiveRightPanel = cloudTaskMode ? null : rightPanel;
   const openCloudTool = useCallback((tool: CloudCliWorkspaceTool) => {
     if (!visible || !cloudTaskMode) return;
@@ -464,6 +468,7 @@ export function ProjectPage({
       <ProjectRail
         projects={allProjects}
         allTasks={tasks}
+        cloudActivity={cloudActivity}
         activeProjectId={project.id}
         attentionBadge={attentionBadge}
         onSwitch={onSwitchProject}
@@ -481,11 +486,11 @@ export function ProjectPage({
         repoSelectionLocked={repoSelectionLocked}
         gitRoots={gitRoots}
         onSelectRoot={setSelectedRoot}
-        tasks={projectTasks}
+        tasks={cloudManaged ? [] : projectTasks}
         cloudTaskMode={cloudTaskMode}
         localExecutionRetired={cloudManaged}
         cloudTaskHostRef={setCloudTaskHost}
-        onToggleCloudTaskMode={() => {
+        onToggleCloudTaskMode={cloudManaged ? undefined : () => {
           clearFileAndDiff();
           handleTogglePanel("cloudcli");
         }}
@@ -524,7 +529,7 @@ export function ProjectPage({
       />
       <div style={s.mainContent}>
         <div style={s.projectMainStage}>
-          {visible && rightPanel === "cloudcli" && (
+          {visible && cloudTaskMode && (
             <div
               style={{
                 position: "absolute",
@@ -547,7 +552,7 @@ export function ProjectPage({
             </div>
           )}
           {/* Foreground: file viewer, diff, or new-task composer */}
-          <ErrorBoundary
+          {!cloudTaskMode && <ErrorBoundary
             label="主内容区"
             fallback={(error, reset) => (
               <div style={s.errorBoundaryWrap}>
@@ -639,10 +644,10 @@ export function ProjectPage({
                 onUpdateTodo={onUpdateTodo}
               />
             ) : null}
-          </ErrorBoundary>
+          </ErrorBoundary>}
 
           {/* Background terminals */}
-          {projectTasks
+          {!cloudTaskMode && projectTasks
             .filter((t) => mountedTaskIds.has(t.id))
             .map((task) => {
               const isVisible =
@@ -753,8 +758,8 @@ export function ProjectPage({
       )}
 
       <RightToolbar
-        activePanel={rightPanel}
-        onToggle={handleTogglePanel}
+        activePanel={cloudTaskMode ? "cloudcli" : rightPanel}
+        onToggle={cloudManaged ? () => openRightPanel("cloudcli") : handleTogglePanel}
         terminalActive={showShellTerminal}
         onToggleTerminal={handleToggleShellTerminal}
         onOpenCloudTool={cloudTaskMode ? openCloudTool : undefined}

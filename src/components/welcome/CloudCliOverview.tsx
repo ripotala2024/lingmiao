@@ -9,7 +9,7 @@ type Run = {
   sessionId: string; provider: string; startedAt: number; background: boolean;
   summary?: string | null; statusText?: string | null;
 };
-type Observation = {
+export type Observation = {
   target: string; observedAt: string; unresolved: number;
   projects: Array<{ projectId: string; available: boolean; running: Run[] }>;
 };
@@ -33,7 +33,7 @@ export function groupLinkedProjects(projects: Project[]): Group[] {
   return [...groups.values()];
 }
 
-function validObservation(data: Observation, group: Group): boolean {
+export function validObservation(data: Observation, group: Group): boolean {
   if (!data || data.target !== group.scope.target || !Number.isFinite(Date.parse(data.observedAt))
     || !Number.isSafeInteger(data.unresolved) || data.unresolved < 0 || !Array.isArray(data.projects)) return false;
   const ids = new Set(group.associations.map((a) => a.projectId));
