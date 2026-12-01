@@ -52,6 +52,9 @@ import { useHandoffReconciliation } from "./hooks/useHandoffReconciliation";
 import { useCloudCliDiscovery } from "./hooks/useCloudCliDiscovery";
 import { CLOUDCLI_ENABLED } from "./featureFlags";
 import { isCloudCliManagedProject } from "./cloudcliOwnership";
+import { planStartupAssociations, type StartupSnapshot } from "./cloudcliStartup";
+import { useCloudCliRailActivity } from "./hooks/useCloudCliRailActivity";
+import { CloudCliOverview } from "./components/welcome/CloudCliOverview";
 import { normalizeProjectAvatar } from "./projectAvatar";
 import { useTerminalManager } from "./hooks/useTerminalManager";
 import { useWorktreeDiffStats } from "./hooks/useWorktreeDiffStats";
@@ -299,6 +302,7 @@ function App() {
   const projectsRef = useRef(projects);
   projectsRef.current = projects;
   const [tasks, setTasks] = useState<Task[]>([]);
+  const cloudActivity = useCloudCliRailActivity(projects, CLOUDCLI_ENABLED);
   const [activeProject, setActiveProject] = useState<Project | null>(null);
   const [projectViews, setProjectViews] = useState<Record<string, ProjectViewState>>({});
   const [mountedProjectIds, setMountedProjectIds] = useState<string[]>([]);
@@ -527,28 +531,10 @@ function App() {
       // 之后顺序由用户拖拽决定,不再触发此分支。
       const alreadyOrdered =
         readWithLegacyKey(RAIL_PROJECTS_ORDERED_KEY, LEGACY_RAIL_PROJECTS_ORDERED_KEY) === "1";
-      const projectsForState =
+      let projectsForState =
         alreadyOrdered || isProjectsIdAscending(loadedProjects)
           ? loadedProjects
           : [...loadedProjects].sort((a, b) => Number(a.id) - Number(b.id));
-      if (!alreadyOrdered) {
-        // flag 必须在写盘成功后才落:否则一次磁盘失败 → flag 已锁 → 下次启动跳过
-        // 迁移 → 老用户 rail 顺序永久错乱。无需写盘的分支可直接 set。
-        if (projectsForState !== loadedProjects) {
-          invoke("save_projects", { projects: projectsForState })
-            .then(() => {
-              localStorage.setItem(RAIL_PROJECTS_ORDERED_KEY, "1");
-            })
-            .catch((e: unknown) => {
-              console.error(e);
-              showToast(formatSaveProjectsError(String(e)));
-            });
-        } else {
-          localStorage.setItem(RAIL_PROJECTS_ORDERED_KEY, "1");
-        }
-      }
-      setProjects(projectsForState);
-
       // Load tasks for all known projects。allSettled 隔离单项目失败:
       // 一个 tasks.json 损坏不能让所有项目的任务在 UI 里消失(Promise.all
       // 整体 reject 曾造成这个假象),失败项目单独提示并禁止写盘。
@@ -572,9 +558,28 @@ function App() {
         activeTaskIds,
       );
       setTasks(loadedTasks);
-      changedProjectIds.forEach((projectId) => {
-        persistProjectTasksQuietly(projectId, loadedTasks);
-      });
+      if (CLOUDCLI_ENABLED) {
+        try {
+          await invoke("cloudcli_ensure_service");
+        } catch (cause) {
+          console.warn("[cloudcli] startup service:", cause);
+        }
+        try {
+          const snapshot = await invoke<StartupSnapshot>("cloudcli_workspace_snapshot", {});
+          projectsForState = planStartupAssociations(projectsForState, snapshot, loadedTasks, activeTaskIds);
+        } catch (cause) {
+          console.warn("[cloudcli] startup association pending:", cause);
+        }
+      } else {
+        changedProjectIds.forEach((projectId) => persistProjectTasksQuietly(projectId, loadedTasks));
+      }
+      if (projectsForState !== loadedProjects) {
+        const saved = await persistProjects(projectsForState, showToast, formatSaveProjectsError);
+        if (!saved) projectsForState = loadedProjects;
+        else if (!alreadyOrdered) localStorage.setItem(RAIL_PROJECTS_ORDERED_KEY, "1");
+      } else if (!alreadyOrdered) localStorage.setItem(RAIL_PROJECTS_ORDERED_KEY, "1");
+      projectsRef.current = projectsForState;
+      setProjects(projectsForState);
     }
 
     init().catch(console.error);
@@ -673,7 +678,7 @@ function App() {
   }
 
   function rejectManagedLocalExecution(projectId: string): boolean {
-    if (!isCloudCliManagedProject(projectsRef.current.find((p) => p.id === projectId))) return false;
+    if (!CLOUDCLI_ENABLED && !isCloudCliManagedProject(projectsRef.current.find((p) => p.id === projectId))) return false;
     showToast(t("cloudcli.workspace.localExecutionRetired"), "warning");
     return true;
   }
@@ -1006,7 +1011,7 @@ function App() {
   // 因为两边索引同一批 jsonl；这个 hook 补的是「对方建的、灵妙从没见过的进程」。
   useCloudCliDiscovery({
     // 等项目加载完：空列表时后端的 plan_import 一条也匹配不上，白跑一次 sqlite 读取。
-    enabled: CLOUDCLI_ENABLED && projects.some((project) => !isCloudCliManagedProject(project)),
+    enabled: false,
     projectId: activeProject?.id ?? null,
     onImported: (imported) => {
       // 后端已经落盘，这里只并入 state。**按 id 去重**：切项目抖动可能让两轮
@@ -1023,7 +1028,7 @@ function App() {
   // 立即放手（不询问），消除双写窗口；对方若交回了则落到 interrupted 等用户 resume。
   useHandoffReconciliation({
     // The old bridge is local-only and cannot interpret a scoped remote project.
-    tasks: tasks.filter((task) => !isCloudCliManagedProject(projects.find((p) => p.id === task.projectId))),
+    tasks: CLOUDCLI_ENABLED ? [] : tasks.filter((task) => !isCloudCliManagedProject(projects.find((p) => p.id === task.projectId))),
     onHandOff: async (taskId) => {
       try {
         // 文案按「是否真有活进程」分流——对一个早已没有进程的任务说
@@ -1528,10 +1533,12 @@ function App() {
     });
     if (!ok) return;
     const projectTaskIds = tasks.filter((t) => t.projectId === projectId).map((t) => t.id);
-    deleteTasks(projectTaskIds);
-    invoke<number>("cleanup_installations_for_project", { projectId }).catch((e) =>
-      console.error("cleanup_installations_for_project failed", e),
-    );
+    if (!CLOUDCLI_ENABLED) {
+      deleteTasks(projectTaskIds);
+      invoke<number>("cleanup_installations_for_project", { projectId }).catch((e) =>
+        console.error("cleanup_installations_for_project failed", e),
+      );
+    }
     setProjects((prev) => {
       const next = prev.filter((p) => p.id !== projectId);
       persistProjects(next, showToast, formatSaveProjectsError);
@@ -1816,6 +1823,7 @@ function App() {
               onAssociateCloudCliProject={handleAssociateCloudCliProject}
               visible={activeProject?.id === project.id}
               allProjects={railProjectsFiltered}
+              cloudActivity={cloudActivity}
               otherProjects={otherProjectsFiltered}
               tasks={tasks}
               getTaskRestoreState={tm.getTaskRestoreState}
@@ -1885,7 +1893,10 @@ function App() {
       </div>
       {showKanban && (
         <div style={s.kanbanOverlay}>
-          <KanbanView
+          {CLOUDCLI_ENABLED ? <div style={{ height: "100%", overflow: "auto", background: "var(--bg-primary)" }}>
+            <button type="button" style={s.modalCancelBtn} onClick={() => setShowKanban(false)}>{t("cloudcli.workspace.closeOverview")}</button>
+            <CloudCliOverview projects={sortedProjects} onProjectClick={(project) => enterProjectFromKanban(project)} />
+          </div> : <KanbanView
             projects={sortedProjects}
             tasks={tasks}
             onClose={() => setShowKanban(false)}
@@ -1894,7 +1905,7 @@ function App() {
               if (project) enterProjectFromKanban(project, task.id);
             }}
             onProjectClick={(project) => enterProjectFromKanban(project)}
-          />
+          />}
         </div>
       )}
       {gitImportOpen && (

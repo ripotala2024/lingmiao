@@ -230,7 +230,7 @@ export function WelcomePage({
           <div style={{ ...s.welcomePane, overflow: "auto", padding: 20 }}>
             <EnvironmentPanel onContinue={() => setView("projects")} />
           </div>
-        ) : view === "cloudcli" ? (
+        ) : view === "cloudcli" || (CLOUDCLI_ENABLED && view === "timeline") ? (
           <CloudCliOverview projects={allProjects} onProjectClick={onProjectClick} />
         ) : view === "timeline" ? (
           <TimelineView

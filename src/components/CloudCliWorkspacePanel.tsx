@@ -284,7 +284,7 @@ export function CloudCliWorkspacePanel({
       }
     }
   };
-  const pageControls = association && matchedProject && (hasMore || pageError || nextOffset !== null) && (
+  const pageControls = association && matchedProject && (sidebarHost || hasMore || pageError || nextOffset !== null) && (
     <div style={{ display: "grid", gap: 6 }}>
       <span style={s.hooksPanelHint}>{t("cloudcli.workspace.loadedSessions", { loaded: sessions.length, total: sessionTotal })}</span>
       {pageError && <div role="alert">{t(pageError)}</div>}

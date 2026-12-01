@@ -7,6 +7,7 @@ import {
   EMPTY_PROJECT_ACTIVITY,
   buildProjectActivityMap,
   getProjectActivity,
+  type ProjectActivity,
 } from "./project-rail/activity";
 import { ProjectDrawer } from "./project-rail/ProjectDrawer";
 import { ProjectRailActions } from "./project-rail/ProjectRailActions";
@@ -26,6 +27,7 @@ export { projectMatchesRailSearch } from "./project-rail/search";
 export function ProjectRail({
   projects,
   allTasks,
+  cloudActivity,
   activeProjectId,
   attentionBadge = true,
   onSwitch,
@@ -38,6 +40,7 @@ export function ProjectRail({
 }: {
   projects: Project[];
   allTasks: Task[];
+  cloudActivity?: Map<string, ProjectActivity>;
   activeProjectId: string;
   attentionBadge?: boolean;
   onSwitch: (project: Project) => void;
@@ -76,7 +79,7 @@ export function ProjectRail({
     () => projects.filter((p) => !p.hiddenFromRail || p.id === activeProjectId),
     [projects, activeProjectId],
   );
-  const projectActivityById = useMemo(() => buildProjectActivityMap(allTasks), [allTasks]);
+  const projectActivityById = useMemo(() => cloudActivity ?? buildProjectActivityMap(allTasks), [cloudActivity, allTasks]);
 
   // 拖拽相关:dragOrigin 一旦设置就开始监听 document 事件;dragViz 高频更新 dropIndex / preview
   // 位置驱动让位动画与浮层。pointerup 时只 commit 一次,projects state 不在拖动过程中变化。
