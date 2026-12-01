@@ -17,6 +17,7 @@ export interface CloudCliServiceStatus {
   lanUrls: string[];
   /** 是否由灵妙启动。false 时不得提供停止按钮。 */
   ownedByUs: boolean;
+  supervised?: boolean;
   version: string | null;
 }
 
@@ -151,7 +152,7 @@ export function cloudcliUpdateAvailable(
  * 那不是灵妙的进程，停它属于越界（Spec A §3.8）。
  */
 export function canStopService(status: CloudCliServiceStatus): boolean {
-  return status.running && status.ownedByUs;
+  return status.running ? status.ownedByUs : status.supervised === true;
 }
 
 /**
@@ -160,7 +161,8 @@ export function canStopService(status: CloudCliServiceStatus): boolean {
  * 却不知道为什么。
  */
 export function serviceStateLabelKey(status: CloudCliServiceStatus): string {
-  if (!status.running) return "cloudcli.service.stopped";
+  if (!status.running) return status.supervised ? "cloudcli.service.supervisorWaiting" : "cloudcli.service.stopped";
+  if (status.supervised && status.ownedByUs) return "cloudcli.service.supervisorRunning";
   return status.ownedByUs ? "cloudcli.service.running" : "cloudcli.service.runningExternal";
 }
 

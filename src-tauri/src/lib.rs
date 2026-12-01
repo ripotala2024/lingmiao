@@ -478,6 +478,7 @@ pub fn run() {
                 cloudcli::cloudcli_reset,
                 cloudcli::service::cloudcli_service_status,
                 cloudcli::service::cloudcli_start_service,
+                cloudcli::service::cloudcli_ensure_service,
                 cloudcli::service::cloudcli_stop_service,
                 cloudcli::install::cloudcli_env_and_plan,
                 cloudcli::webview::cloudcli_open_window,
