@@ -84,7 +84,7 @@ export function RightToolbar({
 
       {/* CloudCLI 入口单独成组：点击是开独立窗口、不切换右栏内容（Spec A §5.2），
           混进上面的面板开关组会让用户预期点了会换右栏。 */}
-      {CLOUDCLI_ENABLED && (
+      {CLOUDCLI_ENABLED && !cloudMode && (
         <>
           <CloudCliLaunchButton visible={visible} />
           <div style={s.rightToolbarDivider} data-toolbar-divider />
