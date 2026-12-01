@@ -152,6 +152,15 @@ pub(super) fn start(port: Option<u16>, explicit: bool) -> Result<(), String> {
         }
         let log = pause.with_file_name("lingmiao-cloudcli-service.log");
         fs::create_dir_all(log.parent().ok_or("cloudcli.service.ownerPathUnavailable")?).map_err(|e| e.to_string())?;
+        match fs::symlink_metadata(&log) {
+            Ok(meta) if meta.is_file() && meta.uid() == unsafe { libc::geteuid() } => {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&log, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+            }
+            Ok(_) => return Err("cloudcli.service.supervisorConflict".into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => write_new(&log, "")?,
+            Err(e) => return Err(e.to_string()),
+        }
         fs::create_dir_all(path.parent().ok_or("cloudcli.service.ownerPathUnavailable")?).map_err(|e| e.to_string())?;
         // Validate the complete plist before publishing it, with no shell interpolation.
         let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));

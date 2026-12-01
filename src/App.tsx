@@ -49,7 +49,6 @@ import { isHideWindowShortcut, isToggleKanbanShortcut } from "./shortcuts";
 import { APP_PLATFORM } from "./platform";
 import { ProjectAppearanceProvider } from "./hooks/useProjectAppearance";
 import { useHandoffReconciliation } from "./hooks/useHandoffReconciliation";
-import { useCloudCliDiscovery } from "./hooks/useCloudCliDiscovery";
 import { CLOUDCLI_ENABLED } from "./featureFlags";
 import { isCloudCliManagedProject } from "./cloudcliOwnership";
 import { planStartupAssociations, type StartupSnapshot } from "./cloudcliStartup";
@@ -568,6 +567,7 @@ function App() {
           await invoke("cloudcli_ensure_service");
         } catch (cause) {
           console.warn("[cloudcli] startup service:", cause);
+          showToast(t(cause instanceof Error ? cause.message : String(cause)), "warning");
         }
         try {
           if (projectsForState.some((project) => !project.cloudCliAssociation)) {
@@ -1016,23 +1016,6 @@ function App() {
       showToast(t("handoff.markFailed", { error: describeHandoffError(e, t) }), "warning");
     }
   }
-
-  // 把 CloudCLI 网页新建的会话导入成任务。反方向（灵妙 → CloudCLI）本来就成立，
-  // 因为两边索引同一批 jsonl；这个 hook 补的是「对方建的、灵妙从没见过的进程」。
-  useCloudCliDiscovery({
-    // 等项目加载完：空列表时后端的 plan_import 一条也匹配不上，白跑一次 sqlite 读取。
-    enabled: false,
-    projectId: activeProject?.id ?? null,
-    onImported: (imported) => {
-      // 后端已经落盘，这里只并入 state。**按 id 去重**：切项目抖动可能让两轮
-      // 发现带回同一批任务，直接 concat 会让列表里出现重复行。
-      setTasks((prev) => {
-        const have = new Set(prev.map((t) => t.id));
-        const fresh = imported.filter((t) => !have.has(t.id));
-        return fresh.length ? [...prev, ...fresh] : prev;
-      });
-    },
-  });
 
   // 窗口重获焦点时与 CloudCLI 对一次账：对方若已标记持有而我这边还当成自己的，
   // 立即放手（不询问），消除双写窗口；对方若交回了则落到 interrupted 等用户 resume。
@@ -1838,7 +1821,7 @@ function App() {
               onAssociateCloudCliProject={handleAssociateCloudCliProject}
               visible={activeProject?.id === project.id}
               allProjects={railProjectsFiltered}
-              cloudActivity={cloudActivity}
+              cloudActivity={CLOUDCLI_ENABLED ? cloudActivity : undefined}
               otherProjects={otherProjectsFiltered}
               tasks={tasks}
               getTaskRestoreState={tm.getTaskRestoreState}

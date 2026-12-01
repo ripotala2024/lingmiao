@@ -185,12 +185,12 @@ export function WelcomePage({
               active={view === "projects"}
               onClick={() => setView("projects")}
             />
-            <SidebarItem
+            {!CLOUDCLI_ENABLED && <SidebarItem
               icon={<Clock size={15} />}
-              label={t(CLOUDCLI_ENABLED ? "cloudcli.overview.title" : "welcome.timeline")}
+              label={t("welcome.timeline")}
               active={view === "timeline"}
               onClick={() => setView("timeline")}
-            />
+            />}
             {CLOUDCLI_ENABLED && <SidebarItem
               icon={<Activity size={15} />}
               label={t("cloudcli.overview.title")}

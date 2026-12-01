@@ -491,7 +491,11 @@ async fn start_supervised(port: Option<u16>, explicit: bool) -> Result<(), Strin
     loop {
         let job = tokio::task::spawn_blocking(launchd::inspect).await.map_err(|e| e.to_string())??;
         let marker = read_marker().and_then(|m| m.pid).filter(|pid| pid_alive(*pid));
-        if job.loaded && job.pid.is_some() && job.pid == marker { return Ok(()); }
+        if job.loaded && job.pid.is_some() && job.pid == marker {
+            if let Some(url) = read_marker().and_then(|m| m.url) {
+                if fetch_health_version(&url).await.is_some() { return Ok(()); }
+            }
+        }
         if !job.loaded && !explicit && marker.is_some() { return Ok(()); }
         if std::time::Instant::now() >= deadline { return Err("cloudcli.service.startTimeout".into()); }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
