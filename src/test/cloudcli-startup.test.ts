@@ -23,6 +23,10 @@ describe("CloudCLI first startup cutover", () => {
     const input = [project];
     expect(planStartupAssociations(input, snapshot, [{ id: "task", projectId: "1" } as Task], new Set(["task"]))).toBe(input);
   });
+  it("does not associate a project whose legacy records could not be read", () => {
+    const input = [project];
+    expect(planStartupAssociations(input, snapshot, [], new Set(), new Set(["1"]))).toBe(input);
+  });
   it("does not rewrite existing scoped associations when account changes", () => {
     const input = planStartupAssociations([project], snapshot, [], new Set());
     expect(planStartupAssociations(input, { ...snapshot, accountUsername: "other" }, [], new Set())).toBe(input);

@@ -13,7 +13,7 @@ const normalizedPath = (value: unknown) =>
 // A local path is only evidence on the local machine. Never silently retarget
 // an existing scoped association or an ambiguous historical ID.
 export function planStartupAssociations(projects: Project[], snapshot: StartupSnapshot,
-  tasks: Task[], activeTaskIds: Set<string>): Project[] {
+  tasks: Task[], activeTaskIds: Set<string>, unreadableProjects: ReadonlySet<string> = new Set()): Project[] {
   if (!snapshot || snapshot.target !== "local" || !snapshot.accountUsername?.trim() ||
       !Array.isArray(snapshot.projects)) return projects;
   try {
@@ -25,7 +25,7 @@ export function planStartupAssociations(projects: Project[], snapshot: StartupSn
   const blocked = new Set(tasks.filter((task) => activeTaskIds.has(task.id)).map((task) => task.projectId));
   let changed = false;
   const next = projects.map((project) => {
-    if (project.cloudCliAssociation || blocked.has(project.id)) return project;
+    if (project.cloudCliAssociation || blocked.has(project.id) || unreadableProjects.has(project.id)) return project;
     const path = normalizedPath(project.path);
     if (!path) return project;
     const matches = snapshot.projects.filter((candidate) => candidate &&

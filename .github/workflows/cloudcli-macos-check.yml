@@ -1,0 +1,30 @@
+name: CloudCLI macOS native check
+on:
+  pull_request:
+    paths:
+      - "src-tauri/**"
+      - ".github/workflows/cloudcli-macos-check.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-check:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm build
+      - run: cargo check --manifest-path src-tauri/Cargo.toml --locked
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib cloudcli::service::launchd::tests

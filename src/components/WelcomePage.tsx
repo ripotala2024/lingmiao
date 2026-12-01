@@ -187,7 +187,7 @@ export function WelcomePage({
             />
             <SidebarItem
               icon={<Clock size={15} />}
-              label={t("welcome.timeline")}
+              label={t(CLOUDCLI_ENABLED ? "cloudcli.overview.title" : "welcome.timeline")}
               active={view === "timeline"}
               onClick={() => setView("timeline")}
             />

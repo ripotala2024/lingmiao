@@ -302,6 +302,9 @@ function App() {
   const projectsRef = useRef(projects);
   projectsRef.current = projects;
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [initializing, setInitializing] = useState(true);
+  const [startupError, setStartupError] = useState<string | null>(null);
+  const startupStarted = useRef(false);
   const cloudActivity = useCloudCliRailActivity(projects, CLOUDCLI_ENABLED);
   const [activeProject, setActiveProject] = useState<Project | null>(null);
   const [projectViews, setProjectViews] = useState<Record<string, ProjectViewState>>({});
@@ -521,6 +524,8 @@ function App() {
   }, [darkThemeMode, lightThemeMode, systemPrefersDark]);
 
   useEffect(() => {
+    if (startupStarted.current) return;
+    startupStarted.current = true;
     async function init() {
       // Load projects from ~/.lingmiao/projects.json
       const loadedProjects = await invoke<Project[]>("load_projects");
@@ -565,8 +570,10 @@ function App() {
           console.warn("[cloudcli] startup service:", cause);
         }
         try {
-          const snapshot = await invoke<StartupSnapshot>("cloudcli_workspace_snapshot", {});
-          projectsForState = planStartupAssociations(projectsForState, snapshot, loadedTasks, activeTaskIds);
+          if (projectsForState.some((project) => !project.cloudCliAssociation)) {
+            const snapshot = await invoke<StartupSnapshot>("cloudcli_workspace_snapshot", {});
+            projectsForState = planStartupAssociations(projectsForState, snapshot, loadedTasks, activeTaskIds, taskPersistBlockedProjectIds);
+          }
         } catch (cause) {
           console.warn("[cloudcli] startup association pending:", cause);
         }
@@ -582,7 +589,10 @@ function App() {
       setProjects(projectsForState);
     }
 
-    init().catch(console.error);
+    void init().catch((cause: unknown) => {
+      console.error(cause);
+      setStartupError(String(cause));
+    }).finally(() => setInitializing(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1527,7 +1537,7 @@ function App() {
   async function handleDeleteProject(projectId: string) {
     const project = projects.find((p) => p.id === projectId);
     if (!project) return;
-    const ok = await confirm(t("task.deleteProjectPrompt", { project: project.name }), {
+    const ok = await confirm(t(CLOUDCLI_ENABLED ? "cloudcli.workspace.removeNavigationPrompt" : "task.deleteProjectPrompt", { project: project.name }), {
       title: t("task.deleteProjectTitle"),
       kind: "warning",
     });
@@ -1578,7 +1588,7 @@ function App() {
     });
   }
 
-  function handleAssociateCloudCliProject(projectId: string, cloudCliAssociation: CloudCliProjectAssociation) {
+  async function handleAssociateCloudCliProject(projectId: string, cloudCliAssociation: CloudCliProjectAssociation) {
     // Don't cut over a project while a legacy task still has an active or
     // uncertain local process. The user may finish/stop it in history first.
     if (tasks.some((task) => task.projectId === projectId &&
@@ -1586,14 +1596,14 @@ function App() {
       showToast(t("cloudcli.workspace.finishLocalTasksFirst"), "warning");
       return;
     }
-    setProjects((prev) => {
-      const next = prev.map((project) =>
-        project.id === projectId ? { ...project, cloudCliAssociation, cloudCliProjectId: undefined } : project,
-      );
-      projectsRef.current = next;
-      persistProjects(next, showToast, formatSaveProjectsError);
-      return next;
-    });
+    const previous = projectsRef.current;
+    const next = previous.map((project) =>
+      project.id === projectId ? { ...project, cloudCliAssociation, cloudCliProjectId: undefined } : project,
+    );
+    if (!await persistProjects(next, showToast, formatSaveProjectsError)) return;
+    setProjects((current) => current.map((project) =>
+      project.id === projectId ? { ...project, cloudCliAssociation, cloudCliProjectId: undefined } : project,
+    ));
     setActiveProject((prev) => prev?.id === projectId
       ? { ...prev, cloudCliAssociation, cloudCliProjectId: undefined } : prev);
   }
@@ -1807,6 +1817,11 @@ function App() {
       updateProjectView(project.id, { selectedTaskId: taskId, isNewTask: false });
     }
   }
+
+  if (initializing || startupError) return <div style={{ padding: 32 }} role={startupError ? "alert" : "status"}>
+    {startupError ? t("cloudcli.workspace.startupFailed") : t("cloudcli.workspace.startupPreparing")}
+    {startupError && <><p>{startupError}</p><button type="button" style={s.modalCancelBtn} onClick={() => window.location.reload()}>{t("cloudcli.workspace.refresh")}</button></>}
+  </div>;
 
   // 头像外观(缩写 / 颜色去重)按全量 projects 解析一次,供各处 ProjectAvatar 读取。
   const appTree = (
