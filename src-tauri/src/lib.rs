@@ -380,7 +380,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler({
-            let dispatch = tauri::generate_handler![
+            let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
                 hide_main_window,
                 update_tray_menu,
                 acceptance_evidence::read_acceptance_evidence,

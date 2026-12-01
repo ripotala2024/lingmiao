@@ -6,11 +6,13 @@
 //! **只停灵妙自己起的进程**（Spec A §3.8）：marker 里的 pid 不是本进程记录的子进程
 //! → 只读展示，不给停止按钮。用户自己在终端起的服务或官方桌面版起的服务，停它属于越界。
 
+#[cfg(any(not(target_os = "macos"), test))]
 use chrono::Utc;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
+#[cfg(not(target_os = "macos"))]
 use uuid::Uuid;
 
 #[cfg(target_os = "macos")]
