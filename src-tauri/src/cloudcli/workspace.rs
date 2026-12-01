@@ -59,6 +59,7 @@ pub struct WorkspaceSnapshot {
     pub matched_project_id: Option<String>,
     pub fetched_at: String,
     pub embedded_available: bool,
+    pub embedded_layout_available: bool,
 }
 
 // Resolve credentials from saved configuration, never a frontend-supplied URL.
@@ -166,6 +167,19 @@ async fn read_projects(
         .map_err(|_| "cloudcli.workspace.invalidResponse".to_string())
 }
 
+/// Advertised presentation contract, not an authentication grant. Older servers
+/// and unreachable health endpoints are treated as compatibility mode.
+pub(super) async fn embedded_layout_available(client: &Client, base: &str) -> bool {
+    let Ok(mut url) = validated_base_url(base) else { return false; };
+    let Ok(mut path) = url.path_segments_mut() else { return false; };
+    path.pop_if_empty().push("health");
+    drop(path);
+    let Ok(response) = client.get(url).timeout(std::time::Duration::from_secs(2)).send().await else { return false; };
+    if !response.status().is_success() { return false; }
+    let Ok(body) = response.json::<serde_json::Value>().await else { return false; };
+    body.get("workspaceEmbed").and_then(|v| v.as_u64()) == Some(1)
+}
+
 /// Return the CloudCLI project/session snapshot for the current APP workspace.
 ///
 /// The optional path is used only for local association. The complete project
@@ -187,6 +201,8 @@ pub async fn cloudcli_workspace_snapshot(
     let account_username = config.local_username().to_string();
     let token = super::fetch_token_uncached(&client, &config).await?;
     let projects = read_projects(&client, &base_url, &token).await?;
+    let embedded_available = super::embedded::available();
+    let embedded_layout_available = embedded_available && embedded_layout_available(&client, &base_url).await;
     require_current(&target, &config)?;
     let matched_project_id = if target == "local" && allows_local_path_match(&base_url) {
         project_path.as_deref().and_then(|path| unique_path_match(&projects, path))
@@ -195,7 +211,8 @@ pub async fn cloudcli_workspace_snapshot(
     };
 
     Ok(WorkspaceSnapshot {
-        embedded_available: target == "local" && super::embedded::available(),
+        embedded_available,
+        embedded_layout_available,
         target,
         base_url,
         account_username,
@@ -365,6 +382,16 @@ pub(super) async fn verify_native_session(
     }
     require_current(&association.target, &config)?;
     Ok((native_url, token))
+}
+
+/// Only the verified URL crosses IPC; the browser uses its own authentication.
+#[tauri::command]
+pub async fn cloudcli_workspace_session_url(
+    association: CloudCliProjectAssociation, session_id: String,
+) -> Result<String, String> {
+    let _guard = super::webview::LOCAL_WINDOW_GATE.lock().await;
+    let (url, _) = verify_native_session(&association, &session_id).await?;
+    Ok(url.to_string())
 }
 
 #[derive(Serialize, Deserialize)]

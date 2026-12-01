@@ -1,10 +1,10 @@
-//! Opt-in macOS child webview experiment. Default builds do not use unstable APIs.
+//! Native macOS child webview. The main UI owns placement; CloudCLI owns execution.
 use crate::storage::CloudCliProjectAssociation;
 use serde::Deserialize;
 
 pub(super) fn available() -> bool {
     cfg!(all(feature = "embedded-cloudcli", target_os = "macos"))
-        && std::env::var("LINGMIAO_EXPERIMENTAL_EMBED").as_deref() == Ok("1")
+        && std::env::var("LINGMIAO_DISABLE_EMBED").as_deref() != Ok("1")
 }
 
 #[cfg_attr(not(any(test, all(feature = "embedded-cloudcli", target_os = "macos"))), allow(dead_code))]
@@ -32,6 +32,56 @@ fn label(owner: &str) -> Result<String, String> {
     Ok(format!("{PREFIX}{id}"))
 }
 
+#[cfg(all(feature = "embedded-cloudcli", target_os = "macos"))]
+struct ActiveView {
+    name: String,
+    target: String,
+    url: tauri::Url,
+    compact: bool,
+}
+#[cfg(all(feature = "embedded-cloudcli", target_os = "macos"))]
+static ACTIVE: parking_lot::Mutex<Option<ActiveView>> = parking_lot::Mutex::new(None);
+
+#[cfg(any(test, all(feature = "embedded-cloudcli", target_os = "macos")))]
+fn same_session_url(expected: &tauri::Url, actual: &tauri::Url) -> bool {
+    expected.origin() == actual.origin() && expected.path() == actual.path()
+}
+
+#[cfg(any(test, all(feature = "embedded-cloudcli", target_os = "macos")))]
+fn tab_script(origin: &str, path: &str, tab: &str) -> String {
+    let origin = serde_json::to_string(origin).expect("string serializes");
+    let path = serde_json::to_string(path).expect("string serializes");
+    let tab = serde_json::to_string(tab).expect("string serializes");
+    format!("(function () {{ if (window.location.origin !== {origin} || window.location.pathname !== {path}) return; try {{ if (sessionStorage.getItem('cloudcli:embedded-workspace') !== '1') return; sessionStorage.setItem('cloudcli:embedded-workspace-tab', {tab}); window.dispatchEvent(new Event('cloudcli:workspace-tab')); }} catch (_) {{}} }})();")
+}
+
+#[cfg(any(test, all(feature = "embedded-cloudcli", target_os = "macos")))]
+fn embedded_script(origin: &str, token: &str, tool: Option<super::webview::WorkspaceTool>) -> String {
+    let mut script = super::webview::workspace_tool_script(origin, token, tool);
+    let origin = serde_json::to_string(origin).expect("string serializes");
+    script.push_str(&format!("(function () {{ if (window.location.origin !== {origin}) return; try {{ sessionStorage.setItem('cloudcli:embedded-workspace', '1'); if (!sessionStorage.getItem('cloudcli:embedded-initialized')) {{ localStorage.setItem('activeTab', 'chat'); sessionStorage.setItem('cloudcli:embedded-initialized', '1'); }} }} catch (_) {{}} }})();"));
+    // Optional initial tool comes from a native allowlist; the tab bridge later
+    // changes the existing view, not the WebView itself.
+    if let Some(tool) = tool {
+        let tab = serde_json::to_string(tool.tab()).expect("string serializes");
+        script.push_str(&format!("(function () {{ if (window.location.origin !== {origin}) return; try {{ if (!sessionStorage.getItem('cloudcli:embedded-initial-tool')) {{ localStorage.setItem('activeTab', {tab}); sessionStorage.setItem('cloudcli:embedded-initial-tool', '1'); }} }} catch (_) {{}} }})();"));
+    }
+    script
+}
+
+/// All calls are serialized by LOCAL_WINDOW_GATE. Credential mutations revoke
+/// only the matching target (local or saved remote), never another account.
+pub(super) fn revoke_target(app: &tauri::AppHandle, target: &str) -> Result<(), String> {
+    #[cfg(all(feature = "embedded-cloudcli", target_os = "macos"))]
+    {
+        let matches = ACTIVE.lock().as_ref().is_some_and(|view| view.target == target);
+        if matches { revoke_all(app)?; }
+    }
+    #[cfg(not(all(feature = "embedded-cloudcli", target_os = "macos")))]
+    let _ = (app, target);
+    Ok(())
+}
+
 pub(super) fn revoke_all(app: &tauri::AppHandle) -> Result<(), String> {
     #[cfg(all(feature = "embedded-cloudcli", target_os = "macos"))]
     {
@@ -42,6 +92,7 @@ pub(super) fn revoke_all(app: &tauri::AppHandle) -> Result<(), String> {
                 view.close().map_err(|_| "cloudcli.workspace.embedCloseFailed".to_string())?;
             }
         }
+        *ACTIVE.lock() = None;
     }
     #[cfg(not(all(feature = "embedded-cloudcli", target_os = "macos")))]
     let _ = app;
@@ -53,18 +104,22 @@ pub async fn cloudcli_embedded_open(
     app: tauri::AppHandle, association: CloudCliProjectAssociation, session_id: String, owner: String,
     tool: Option<super::webview::WorkspaceTool>,
 ) -> Result<(), String> {
-    if !available() || association.target != "local" { return Err("cloudcli.workspace.embedUnavailable".into()); }
+    if !available() { return Err("cloudcli.workspace.embedUnavailable".into()); }
     #[cfg(all(feature = "embedded-cloudcli", target_os = "macos"))]
     {
         use tauri::{Manager, LogicalPosition, LogicalSize, WebviewBuilder, WebviewUrl};
         let _guard = super::webview::LOCAL_WINDOW_GATE.lock().await;
         let name = label(&owner)?;
         let (url, token) = super::workspace::verify_native_session(&association, &session_id).await?;
+        let compact = match reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build() {
+            Ok(client) => super::workspace::embedded_layout_available(&client, &association.base_url).await,
+            Err(_) => false,
+        };
         let main = app.get_window("main").ok_or_else(|| "cloudcli.workspace.embedFailed".to_string())?;
         revoke_all(&app)?;
         let origin = url.origin().ascii_serialization();
-        let script = super::webview::workspace_tool_script(&origin, &token, tool);
-        let builder = WebviewBuilder::new(name, WebviewUrl::External(url))
+        let script = embedded_script(&origin, &token, tool);
+        let builder = WebviewBuilder::new(name.clone(), WebviewUrl::External(url.clone()))
             .incognito(true)
             .focused(false)
             .on_navigation(move |next| next.origin().ascii_serialization() == origin)
@@ -74,8 +129,9 @@ pub async fn cloudcli_embedded_open(
         // view before its owner confirms it is still mounted.
         let view = main.add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0))
             .map_err(|_| "cloudcli.workspace.embedFailed".to_string())?;
+        *ACTIVE.lock() = Some(ActiveView { name, target: association.target, url, compact });
         if view.hide().is_err() {
-            let _ = view.close();
+            if view.close().is_ok() { *ACTIVE.lock() = None; }
             return Err("cloudcli.workspace.embedFailed".into());
         }
         return Ok(());
@@ -83,6 +139,33 @@ pub async fn cloudcli_embedded_open(
     #[cfg(not(all(feature = "embedded-cloudcli", target_os = "macos")))]
     {
         let _ = (app, association, session_id, owner, tool);
+        Err("cloudcli.workspace.embedUnavailable".into())
+    }
+}
+
+/// Switch an allowlisted native workspace tab without reloading or opening a window.
+#[tauri::command]
+pub async fn cloudcli_embedded_switch_tab(
+    app: tauri::AppHandle, owner: String, tool: super::webview::WorkspaceTool,
+) -> Result<(), String> {
+    #[cfg(all(feature = "embedded-cloudcli", target_os = "macos"))]
+    {
+        use tauri::Manager;
+        let _guard = super::webview::LOCAL_WINDOW_GATE.lock().await;
+        let name = label(&owner)?;
+        let (url, compact) = ACTIVE.lock().as_ref().filter(|active| active.name == name)
+            .map(|active| (active.url.clone(), active.compact))
+            .ok_or("cloudcli.workspace.embedClosed")?;
+        if !compact { return Err("cloudcli.workspace.embedToolsUnavailable".into()); }
+        let view = app.get_webview(&name).ok_or("cloudcli.workspace.embedClosed")?;
+        let current = view.url().map_err(|_| "cloudcli.workspace.embedClosed")?;
+        if !same_session_url(&url, &current) { return Err("cloudcli.workspace.embedSessionChanged".into()); }
+        return view.eval(tab_script(&url.origin().ascii_serialization(), url.path(), tool.tab()))
+            .map_err(|_| "cloudcli.workspace.embedFailed".into());
+    }
+    #[cfg(not(all(feature = "embedded-cloudcli", target_os = "macos")))]
+    {
+        let _ = (app, owner, tool);
         Err("cloudcli.workspace.embedUnavailable".into())
     }
 }
@@ -126,10 +209,13 @@ pub async fn cloudcli_embedded_close(app: tauri::AppHandle, owner: String) -> Re
     {
         use tauri::Manager;
         let _guard = super::webview::LOCAL_WINDOW_GATE.lock().await;
-        if let Some(view) = app.get_webview(&label(&owner)?) {
+        let name = label(&owner)?;
+        if let Some(view) = app.get_webview(&name) {
             view.hide().map_err(|_| "cloudcli.workspace.embedCloseFailed".to_string())?;
             view.close().map_err(|_| "cloudcli.workspace.embedCloseFailed".to_string())?;
         }
+        let mut active = ACTIVE.lock();
+        if active.as_ref().is_some_and(|view| view.name == name) { *active = None; }
     }
     #[cfg(not(all(feature = "embedded-cloudcli", target_os = "macos")))]
     let _ = (app, owner);
@@ -146,6 +232,19 @@ mod tests {
         assert!(!valid_bounds(EmbedBounds { x: -1.0, ..good }, 900.0, 700.0));
         assert!(!valid_bounds(EmbedBounds { width: f64::NAN, ..good }, 900.0, 700.0));
         assert!(!valid_bounds(EmbedBounds { height: 900.0, ..good }, 900.0, 700.0));
+    }
+    #[test]
+    fn compact_contract_is_origin_and_session_scoped() {
+        let a = tauri::Url::parse("https://example.test/cloud/session/s1").unwrap();
+        assert!(same_session_url(&a, &a));
+        assert!(!same_session_url(&a, &tauri::Url::parse("https://example.test/cloud/session/s2").unwrap()));
+        assert!(!same_session_url(&a, &tauri::Url::parse("https://other.test/cloud/session/s1").unwrap()));
+        let script = embedded_script("https://example.test", "fake", None);
+        assert!(script.contains("cloudcli:embedded-workspace"));
+        let command = tab_script("https://example.test", "/cloud/session/s1", "git");
+        assert!(command.contains("window.location.pathname"));
+        assert!(command.contains("cloudcli:workspace-tab"));
+        assert!(!command.contains("location.reload"));
     }
     #[test]
     fn labels_are_owner_scoped_and_cannot_target_main() {

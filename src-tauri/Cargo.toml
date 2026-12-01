@@ -19,7 +19,8 @@ name = "lingmiao_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
-# Experimental, explicitly enabled only for real desktop acceptance builds.
+# Default macOS workspace; non-macOS builds retain explicit fallback.
+default = ["embedded-cloudcli"]
 embedded-cloudcli = ["tauri/unstable"]
 
 [build-dependencies]
