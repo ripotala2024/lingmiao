@@ -142,17 +142,22 @@ async fn read_projects(
     base_url: &str,
     token: &str,
 ) -> Result<Vec<WorkspaceProject>, String> {
-    let url = format!(
-        "{}/api/projects?skipSynchronization=1&sessionsLimit=20",
-        base_url.trim_end_matches('/')
-    );
+    read_projects_mode(client, base_url, token, false).await
+}
+
+async fn read_projects_mode(client: &Client, base_url: &str, token: &str, synchronize: bool)
+    -> Result<Vec<WorkspaceProject>, String> {
+    let url = format!("{}/api/projects?skipSynchronization={}&sessionsLimit=20",
+        base_url.trim_end_matches('/'), if synchronize { "0" } else { "1" });
     let response = client
         .get(url)
         .bearer_auth(token)
-        .timeout(REQUEST_TIMEOUT)
+        .timeout(if synchronize { std::time::Duration::from_secs(120) } else { REQUEST_TIMEOUT })
         .send()
         .await
-        .map_err(|_| "cloudcli.workspace.unreachable".to_string())?;
+        .map_err(|error| if synchronize && error.is_timeout() {
+            "cloudcli.startup.scanTimeout".to_string()
+        } else { "cloudcli.workspace.unreachable".to_string() })?;
 
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
         return Err("cloudcli.workspace.unauthorized".to_string());
@@ -219,6 +224,62 @@ pub async fn cloudcli_workspace_snapshot(
         projects,
         matched_project_id,
         fetched_at: Utc::now().to_rfc3339(),
+    })
+}
+
+/// Startup discovery uses the authoritative server synchronizer. The additional
+/// maps contain only verified existing local directories, never remote paths.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupDiscovery {
+    #[serde(flatten)]
+    snapshot: WorkspaceSnapshot,
+    canonical_project_paths: std::collections::BTreeMap<String, String>,
+    discovered_paths: std::collections::BTreeMap<String, String>,
+}
+
+fn existing_directory(path: &str) -> Option<String> {
+    let path = std::path::Path::new(path);
+    if !path.is_absolute() { return None; }
+    let real = std::fs::canonicalize(path).ok()?;
+    if real.parent().is_none() || !real.is_dir() { return None; }
+    real.to_str().map(str::to_owned)
+}
+
+fn verified_project_directory(project: &WorkspaceProject) -> Option<String> {
+    let paths = [project.path.as_deref(), Some(project.full_path.as_str())]
+        .into_iter().flatten().filter(|p| !p.trim().is_empty()).collect::<Vec<_>>();
+    let first = existing_directory(paths.first()?)?;
+    if paths.iter().all(|p| existing_directory(p).as_deref() == Some(first.as_str())) { Some(first) }
+    else { None }
+}
+
+#[tauri::command]
+pub async fn cloudcli_startup_scan(synchronize: bool) -> Result<StartupDiscovery, String> {
+    super::service::require_native_home()?;
+    let target = "local";
+    let config = target_config(target)?;
+    let base_url = config.base_url.clone();
+    session_url(&base_url, "probe", true, false)?;
+    if !allows_local_path_match(&base_url) { return Err("cloudcli.startup.localAddressRequired".into()); }
+    let client = Client::builder().timeout(REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none()).build()
+        .map_err(|_| "cloudcli.workspace.failed".to_string())?;
+    let token = super::fetch_token_uncached(&client, &config).await?;
+    let projects = read_projects_mode(&client, &base_url, &token, synchronize).await?;
+    require_current(target, &config)?;
+    let canonical_project_paths = crate::storage::load_projects()?.into_iter()
+        .filter_map(|p| existing_directory(&p.path).map(|path| (p.id, path))).collect();
+    let discovered_paths = projects.iter().filter(|p|
+        projects.iter().filter(|other| other.project_id == p.project_id).count() == 1)
+        .filter_map(|p| verified_project_directory(p).map(|path| (p.project_id.clone(), path))).collect();
+    Ok(StartupDiscovery {
+        snapshot: WorkspaceSnapshot {
+            target: target.into(), base_url, account_username: config.local_username().to_string(),
+            projects, matched_project_id: None, fetched_at: Utc::now().to_rfc3339(),
+            embedded_available: super::embedded::available(), embedded_layout_available: false,
+        },
+        canonical_project_paths, discovered_paths,
     })
 }
 

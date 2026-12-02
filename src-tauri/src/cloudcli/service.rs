@@ -379,18 +379,121 @@ fn our_service_pid() -> Option<u32> {
     }
 }
 
-async fn fetch_health_version(url: &str) -> Option<String> {
-    #[derive(Deserialize)]
-    struct Health {
-        version: Option<String>,
+/// macOS launchd belongs to the real login account, not an overridden HOME.
+/// Never register a persistent job from a disposable preview/test environment.
+#[cfg(target_os = "macos")]
+fn login_home() -> Option<PathBuf> {
+    use std::{ffi::CStr, os::unix::ffi::OsStrExt};
+    let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut result = std::ptr::null_mut();
+    let mut buffer = vec![0u8; 64 * 1024];
+    let code = unsafe { libc::getpwuid_r(libc::geteuid(), entry.as_mut_ptr(),
+        buffer.as_mut_ptr().cast(), buffer.len(), &mut result) };
+    if code != 0 || result.is_null() { return None; }
+    let entry = unsafe { entry.assume_init() };
+    if entry.pw_dir.is_null() { return None; }
+    let bytes = unsafe { CStr::from_ptr(entry.pw_dir) }.to_bytes();
+    if bytes.is_empty() { return None; }
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+}
+#[cfg(not(target_os = "macos"))]
+fn login_home() -> Option<PathBuf> { crate::platform::home_dir() }
+
+pub(super) fn home_is_native() -> bool {
+    match (crate::platform::home_dir(), login_home()) {
+        (Some(actual), Some(expected)) => {
+            match (std::fs::canonicalize(actual), std::fs::canonicalize(expected)) {
+                (Ok(actual), Ok(expected)) => actual == expected,
+                _ => false,
+            }
+        }
+        _ => false,
     }
-    let resp = reqwest::Client::new()
-        .get(format!("{}/health", url.trim_end_matches('/')))
-        .timeout(super::REQUEST_TIMEOUT)
-        .send()
-        .await
-        .ok()?;
-    resp.json::<Health>().await.ok()?.version
+}
+
+pub(super) fn require_native_home() -> Result<(), String> {
+    if home_is_native() { Ok(()) } else { Err("cloudcli.startup.isolatedHome".into()) }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupContext {
+    data_dir: String,
+    login_home: Option<String>,
+    native_home: bool,
+    credentials_saved: bool,
+    base_url: String,
+    account_username: Option<String>,
+}
+
+#[tauri::command]
+pub fn cloudcli_startup_context() -> Result<StartupContext, String> {
+    let cfg = super::load_config();
+    Ok(StartupContext {
+        data_dir: crate::storage::lingmiao_dir()?.to_string_lossy().into_owned(),
+        login_home: login_home().map(|path| path.to_string_lossy().into_owned()),
+        native_home: home_is_native(),
+        credentials_saved: cfg.is_some(),
+        base_url: super::resolve_base_url(cfg.as_ref()),
+        account_username: cfg.as_ref().map(|c| c.local_username().to_string()),
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CloudCliHealth {
+    status: String,
+    version: String,
+    install_mode: String,
+}
+
+fn health_identity(body: CloudCliHealth) -> Option<String> {
+    (body.status == "ok" && !body.version.trim().is_empty()
+        && !body.install_mode.trim().is_empty()).then_some(body.version)
+}
+
+async fn fetch_health_version(url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") || !parsed.username().is_empty()
+        || parsed.password().is_some() || parsed.query().is_some() || parsed.fragment().is_some() { return None; }
+    let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(2)).build().ok()?;
+    let resp = client.get(format!("{}/health", url.trim_end_matches('/'))).send().await.ok()?;
+    if !resp.status().is_success() { return None; }
+    health_identity(resp.json::<CloudCliHealth>().await.ok()?)
+}
+
+/// A listener without a recognized CloudCLI health response is still a port
+/// conflict. Never start a competing server or reset its potentially live DB.
+pub(super) async fn local_port_occupied(port: u16) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || {
+        use std::net::{SocketAddr, TcpStream};
+        [SocketAddr::from(([127, 0, 0, 1], port)), SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], port))]
+            .iter().any(|addr| TcpStream::connect_timeout(addr, std::time::Duration::from_millis(300)).is_ok())
+    }).await.map_err(|e| e.to_string())
+}
+
+fn selected_port(port: Option<u16>) -> u16 {
+    port.or_else(|| ["SERVER_PORT", "PORT"].iter().find_map(|key|
+        std::env::var(key).ok().and_then(|v| v.parse::<u16>().ok())))
+        .filter(|p| *p > 0).unwrap_or(3001)
+}
+
+fn observed_external(port: u16, host: &str, version: String) -> CloudCliServiceStatus {
+    CloudCliServiceStatus {
+        running: true, pid: None, host: Some(host.to_string()), port: Some(port),
+        url: Some(format!("http://{host}:{port}")), lan_urls: Vec::new(),
+        owned_by_us: false, supervised: false, version: Some(version),
+    }
+}
+
+async fn probe_local_service(port: u16) -> Option<CloudCliServiceStatus> {
+    for host in ["127.0.0.1", "[::1]"] {
+        if let Some(version) = fetch_health_version(&format!("http://{host}:{port}")).await {
+            return Some(observed_external(port, host, version));
+        }
+    }
+    None
 }
 
 /// 要注入给服务进程的 claude 可执行路径：应用设置优先，空则回退全局探测。
@@ -444,15 +547,26 @@ pub async fn cloudcli_service_status() -> Result<CloudCliServiceStatus, String> 
         }
     }
     #[cfg(target_os = "macos")]
-    {
-        let job = tokio::task::spawn_blocking(launchd::inspect).await.map_err(|e| e.to_string())??;
-        status.supervised = job.registered;
-        if job.loaded && job.pid.is_some() && job.pid == status.pid {
-            status.owned_by_us = true;
+    if home_is_native() {
+        // A foreign or inaccessible launchd job must not conceal a reachable
+        // server. Do not grant ownership when inspection failed.
+        if let Ok(Ok(job)) = tokio::task::spawn_blocking(launchd::inspect).await {
+            status.supervised = job.registered;
+            if job.loaded && job.pid.is_some() && job.pid == status.pid {
+                status.owned_by_us = true;
+            }
         }
     }
     if let (true, Some(url)) = (status.running, status.url.clone()) {
         status.version = fetch_health_version(&url).await;
+    }
+    if !status.running {
+        if let Some(external) = probe_local_service(selected_port(None)).await {
+            return Ok(external);
+        }
+        if selected_port(None) != 3001 {
+            if let Some(external) = probe_local_service(3001).await { return Ok(external); }
+        }
     }
     Ok(status)
 }
@@ -466,6 +580,14 @@ pub async fn cloudcli_service_status() -> Result<CloudCliServiceStatus, String> 
 #[tauri::command]
 pub async fn cloudcli_start_service(port: Option<u16>) -> Result<(), String> {
     let _guard = SERVICE_LIFECYCLE.lock().await;
+    require_native_home()?;
+    if read_marker().and_then(|m| m.pid).is_some_and(pid_alive)
+        || probe_local_service(selected_port(port)).await.is_some() {
+        return Err("cloudcli.service.externalRunning".into());
+    }
+    if local_port_occupied(selected_port(port)).await? {
+        return Err("cloudcli.service.portOccupied".into());
+    }
     #[cfg(target_os = "macos")]
     { return start_supervised(port, true).await; }
     #[cfg(not(target_os = "macos"))]
@@ -477,6 +599,10 @@ pub async fn cloudcli_ensure_service() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let _guard = SERVICE_LIFECYCLE.lock().await;
+        require_native_home()?;
+        if probe_local_service(selected_port(None)).await.is_some()
+            || (selected_port(None) != 3001 && probe_local_service(3001).await.is_some()) { return Ok(()); }
+        if local_port_occupied(selected_port(None)).await? { return Err("cloudcli.service.portOccupied".into()); }
         if tokio::task::spawn_blocking(launchd::paused).await.map_err(|e| e.to_string())?? { return Ok(()); }
         if read_marker().and_then(|marker| marker.pid).is_some_and(pid_alive) { return Ok(()); }
         return start_supervised(None, false).await;
@@ -700,6 +826,9 @@ async fn terminate_service_pid(pid: u32, grace_ms: u64) -> Result<(), String> {
 #[tauri::command]
 pub async fn cloudcli_stop_service() -> Result<(), String> {
     let _guard = SERVICE_LIFECYCLE.lock().await;
+    require_native_home()?;
+    let status = cloudcli_service_status().await?;
+    if status.running && !status.owned_by_us { return Err("cloudcli.service.notOurs".into()); }
     #[cfg(target_os = "macos")]
     {
         if tokio::task::spawn_blocking(launchd::stop).await.map_err(|e| e.to_string())?? {
@@ -766,7 +895,9 @@ pub(super) async fn wait_service_gone(timeout_ms: u64) -> bool {
 
 /// marker 里的 `url`，供 `resolve_base_url` 的第二级回退使用。
 pub(super) fn marker_base_url() -> Option<String> {
-    read_marker()?.url.filter(|u| !u.trim().is_empty())
+    let marker = read_marker()?;
+    if !marker.pid.is_some_and(pid_alive) { return None; }
+    marker.url.filter(|u| !u.trim().is_empty())
 }
 
 /// `~/.cloudcli/auth.db` 的路径。
@@ -806,6 +937,19 @@ mod tests {
         assert!(!st.owned_by_us);
         assert!(st.pid.is_none());
         assert!(st.lan_urls.is_empty());
+    }
+
+    #[test]
+    fn markerless_health_is_read_only_and_rejects_generic_health() {
+        assert!(serde_json::from_str::<CloudCliHealth>(r#"{"status":"ok","version":"1"}"#).is_err());
+        let health: CloudCliHealth = serde_json::from_str(r#"{"status":"ok","version":"1.37.8.2","installMode":"local"}"#).unwrap();
+        let version = health_identity(health).unwrap();
+        let status = observed_external(3001, "127.0.0.1", version);
+        assert!(status.running);
+        assert!(!status.owned_by_us);
+        assert!(!status.supervised);
+        assert_eq!(status.pid, None);
+        assert_eq!(status.url.as_deref(), Some("http://127.0.0.1:3001"));
     }
 
     #[test]
