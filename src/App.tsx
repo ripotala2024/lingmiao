@@ -51,7 +51,8 @@ import { ProjectAppearanceProvider } from "./hooks/useProjectAppearance";
 import { useHandoffReconciliation } from "./hooks/useHandoffReconciliation";
 import { CLOUDCLI_ENABLED } from "./featureFlags";
 import { isCloudCliManagedProject } from "./cloudcliOwnership";
-import { planStartupAssociations, type StartupSnapshot } from "./cloudcliStartup";
+import { CLOUDCLI_RESCAN_EVENT, CLOUDCLI_CONNECTION_SAVED_EVENT, planStartupAssociations, startupScope, type StartupSnapshot, type StartupContext, type StartupRecovery } from "./cloudcliStartup";
+import { StartupRecoveryPanel } from "./components/welcome/StartupRecoveryPanel";
 import { useCloudCliRailActivity } from "./hooks/useCloudCliRailActivity";
 import { CloudCliOverview } from "./components/welcome/CloudCliOverview";
 import { normalizeProjectAvatar } from "./projectAvatar";
@@ -303,7 +304,12 @@ function App() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [initializing, setInitializing] = useState(true);
   const [startupError, setStartupError] = useState<string | null>(null);
-  const startupStarted = useRef(false);
+  const [startupRun, setStartupRun] = useState(0);
+  const startupStarted = useRef(-1);
+  const [recovery, setRecovery] = useState<StartupRecovery>({ stage: "read" });
+  const [rescanPending, setRescanPending] = useState(false);
+  const forceScan = useRef(false);
+  const retryCount = useRef(0);
   const cloudActivity = useCloudCliRailActivity(projects, CLOUDCLI_ENABLED);
   const [activeProject, setActiveProject] = useState<Project | null>(null);
   const [projectViews, setProjectViews] = useState<Record<string, ProjectViewState>>({});
@@ -315,6 +321,11 @@ function App() {
   const [handBackBlocked, setHandBackBlocked] = useState<Record<string, string>>({});
   const [showKanban, setShowKanban] = useState(false);
   const [gitImportOpen, setGitImportOpen] = useState(false);
+  const requestRescan = useCallback((force: boolean) => {
+    forceScan.current ||= force;
+    if (force) retryCount.current = 0;
+    setRescanPending(true);
+  }, []);
 
   const tm = useTerminalManager();
   const pendingResumeStartsRef = useRef<Record<string, () => void>>({});
@@ -523,8 +534,43 @@ function App() {
   }, [darkThemeMode, lightThemeMode, systemPrefersDark]);
 
   useEffect(() => {
-    if (startupStarted.current) return;
-    startupStarted.current = true;
+    if (!CLOUDCLI_ENABLED) return;
+    const manual = () => {
+      requestRescan(true);
+      if (activeProject) showToast(t("cloudcli.startup.queued"), "warning");
+    };
+    const connected = () => requestRescan(false);
+    window.addEventListener(CLOUDCLI_RESCAN_EVENT, manual);
+    window.addEventListener(CLOUDCLI_CONNECTION_SAVED_EVENT, connected);
+    return () => {
+      window.removeEventListener(CLOUDCLI_RESCAN_EVENT, manual);
+      window.removeEventListener(CLOUDCLI_CONNECTION_SAVED_EVENT, connected);
+    };
+  }, [requestRescan, activeProject, showToast, t]);
+
+  // Re-scan only at the welcome screen. Do not destroy a user's active chat
+  // WebView or local maintenance terminal just because settings changed.
+  useEffect(() => {
+    if (!rescanPending || initializing || startupError || activeProject || gitImportOpen) return;
+    setRescanPending(false);
+    setInitializing(true);
+    setStartupRun((previous) => previous + 1);
+  }, [rescanPending, initializing, startupError, activeProject, gitImportOpen]);
+
+  useEffect(() => {
+    if (!CLOUDCLI_ENABLED || initializing || activeProject || !recovery.error || retryCount.current >= 2 ||
+        !["cloudcli.workspace.unreachable", "cloudcli.login.unreachable", "cloudcli.startup.scanTimeout",
+          "cloudcli.startup.serviceUnavailable"].includes(recovery.error)) return;
+    const timer = window.setTimeout(() => { retryCount.current++; requestRescan(false); }, retryCount.current === 0 ? 20_000 : 60_000);
+    return () => window.clearTimeout(timer);
+  }, [initializing, activeProject, recovery.error, requestRescan]);
+
+  useEffect(() => {
+    if (startupStarted.current === startupRun) return;
+    startupStarted.current = startupRun;
+    const forced = forceScan.current;
+    forceScan.current = false;
+    setRecovery({ stage: "read" });
     async function init() {
       // Load projects from ~/.lingmiao/projects.json
       const loadedProjects = await invoke<Project[]>("load_projects");
@@ -562,31 +608,71 @@ function App() {
         activeTaskIds,
       );
       setTasks(loadedTasks);
+      let report: StartupRecovery = { stage: "read" };
+      let scanKey: string | undefined;
+      let scanCompleted = false;
       if (CLOUDCLI_ENABLED) {
+        const stage = (next: Partial<StartupRecovery>) => {
+          report = { ...report, ...next };
+          setRecovery(report);
+        };
         try {
-          await invoke("cloudcli_ensure_service");
-        } catch (cause) {
-          console.warn("[cloudcli] startup service:", cause);
-          showToast(t(cause instanceof Error ? cause.message : String(cause)), "warning");
-        }
-        try {
-          if (projectsForState.some((project) => !project.cloudCliAssociation)) {
-            const snapshot = await invoke<StartupSnapshot>("cloudcli_workspace_snapshot", {});
-            projectsForState = planStartupAssociations(projectsForState, snapshot, loadedTasks, activeTaskIds, taskPersistBlockedProjectIds);
+          stage({ stage: "service" });
+          let context = await invoke<StartupContext>("cloudcli_startup_context");
+          stage({ context });
+          let service = await invoke<NonNullable<StartupRecovery["service"]>>("cloudcli_service_status");
+          stage({ service });
+          if (!context.nativeHome) throw new Error("cloudcli.startup.isolatedHome");
+          if (!service.running) {
+            try { await invoke("cloudcli_ensure_service"); }
+            catch (cause) { stage({ serviceError: cause instanceof Error ? cause.message : String(cause) }); }
+            service = await invoke<NonNullable<StartupRecovery["service"]>>("cloudcli_service_status");
+            context = await invoke<StartupContext>("cloudcli_startup_context");
+            stage({ service, context });
           }
+          stage({ stage: "auth" });
+          if (!context.credentialsSaved) throw new Error("cloudcli.credentials.missing");
+          // The saved address can be different from the marker. The backend
+          // verifies its exact local scope; never copy a remote project here.
+          scanKey = startupScope(context);
+          let fullScan = true;
+          try { fullScan = forced || localStorage.getItem(scanKey) !== "1"; } catch { /* retry on next launch */ }
+          stage({ stage: "scan", fullScan });
+          const snapshot = await invoke<StartupSnapshot>("cloudcli_startup_scan", { synchronize: fullScan });
+          if (!snapshot || !Array.isArray(snapshot.projects) || !snapshot.discoveredPaths || !snapshot.canonicalProjectPaths ||
+              snapshot.target !== "local" || snapshot.accountUsername !== context.accountUsername ||
+              snapshot.baseUrl.replace(/\\/+$/, "") !== context.baseUrl.trim().replace(/\\/+$/, "")) {
+            throw new Error("cloudcli.workspace.reassociationRequired");
+          }
+          stage({ stage: "associate", discovered: snapshot.projects.length });
+          projectsForState = planStartupAssociations(projectsForState, snapshot, loadedTasks, activeTaskIds,
+            taskPersistBlockedProjectIds, { importMissing: fullScan });
+          scanCompleted = true;
         } catch (cause) {
-          console.warn("[cloudcli] startup association pending:", cause);
+          stage({ error: cause instanceof Error ? cause.message : String(cause) });
         }
       } else {
         changedProjectIds.forEach((projectId) => persistProjectTasksQuietly(projectId, loadedTasks));
       }
       if (projectsForState !== loadedProjects) {
         const saved = await persistProjects(projectsForState, showToast, formatSaveProjectsError);
-        if (!saved) projectsForState = loadedProjects;
+        if (!saved) {
+          projectsForState = loadedProjects;
+          scanCompleted = false;
+          report = { ...report, error: "cloudcli.startup.saveFailed" };
+        }
         else if (!alreadyOrdered) localStorage.setItem(RAIL_PROJECTS_ORDERED_KEY, "1");
       } else if (!alreadyOrdered) localStorage.setItem(RAIL_PROJECTS_ORDERED_KEY, "1");
+      if (scanCompleted && scanKey) {
+        try { localStorage.setItem(scanKey, "1"); } catch { /* no durable completion marker */ }
+      }
       projectsRef.current = projectsForState;
       setProjects(projectsForState);
+      setRecovery({ ...report, stage: "done",
+        linked: projectsForState.filter((p) => !!p.cloudCliAssociation).length,
+        unlinked: projectsForState.filter((p) => !p.cloudCliAssociation).length,
+        added: Math.max(0, projectsForState.length - loadedProjects.length),
+      });
     }
 
     void init().catch((cause: unknown) => {
@@ -594,7 +680,7 @@ function App() {
       setStartupError(String(cause));
     }).finally(() => setInitializing(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [startupRun]);
 
   // Tauri event listeners (agent-output is handled inside useTerminalManager)
   useEffect(() => {
@@ -1802,7 +1888,8 @@ function App() {
   }
 
   if (initializing || startupError) return <div style={{ padding: 32 }} role={startupError ? "alert" : "status"}>
-    {startupError ? t("cloudcli.workspace.startupFailed") : t("cloudcli.workspace.startupPreparing")}
+    <h2>{startupError ? t("cloudcli.workspace.startupFailed") : t("cloudcli.workspace.startupPreparing")}</h2>
+    {CLOUDCLI_ENABLED && <StartupRecoveryPanel recovery={recovery} />}
     {startupError && <><p>{startupError}</p><button type="button" style={s.modalCancelBtn} onClick={() => window.location.reload()}>{t("cloudcli.workspace.refresh")}</button></>}
   </div>;
 
@@ -1916,6 +2003,8 @@ function App() {
         <div style={s.appWelcomeLayer}>
           <WelcomePage
             projects={visibleProjectsForWelcome}
+            recovery={CLOUDCLI_ENABLED ? recovery : undefined}
+            onRescan={() => requestRescan(true)}
             allProjects={sortedProjects}
             tasks={tasks}
             onOpen={handleOpen}

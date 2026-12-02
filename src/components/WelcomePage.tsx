@@ -2,6 +2,8 @@ import { useState, useMemo } from "react";
 import { Search, FolderOpen, GitBranch, Layers, Plus, Clock, Activity, Cpu } from "lucide-react";
 import { EnvironmentPanel } from "./app-settings/EnvironmentPanel";
 import { CloudCliOverview } from "./welcome/CloudCliOverview";
+import { StartupRecoveryPanel } from "./welcome/StartupRecoveryPanel";
+import type { StartupRecovery } from "../cloudcliStartup";
 import { CLOUDCLI_ENABLED } from "../featureFlags";
 import type {
   Project,
@@ -89,6 +91,8 @@ function WelcomeEmpty({
 export function WelcomePage({
   projects,
   allProjects,
+  recovery,
+  onRescan,
   tasks,
   onOpen,
   onImportGit,
@@ -119,6 +123,8 @@ export function WelcomePage({
 }: {
   projects: Project[];
   allProjects: Project[];
+  recovery?: StartupRecovery;
+  onRescan?: () => void;
   tasks: Task[];
   onOpen: () => void;
   onImportGit: () => void;
@@ -228,10 +234,14 @@ export function WelcomePage({
 
         {view === "environment" ? (
           <div style={{ ...s.welcomePane, overflow: "auto", padding: 20 }}>
+            {recovery && <StartupRecoveryPanel recovery={recovery} onRescan={onRescan} />}
             <EnvironmentPanel onContinue={() => setView("projects")} />
           </div>
         ) : view === "cloudcli" || (CLOUDCLI_ENABLED && view === "timeline") ? (
-          <CloudCliOverview projects={allProjects} onProjectClick={onProjectClick} />
+          <div style={{ ...s.welcomePane, overflow: "auto" }}>
+            {recovery && <StartupRecoveryPanel recovery={recovery} onRescan={onRescan} />}
+            <CloudCliOverview projects={allProjects} onProjectClick={onProjectClick} />
+          </div>
         ) : view === "timeline" ? (
           <TimelineView
             projects={allProjects}
@@ -272,6 +282,7 @@ export function WelcomePage({
               </div>
             </div>
 
+            {recovery && <StartupRecoveryPanel recovery={recovery} onRescan={onRescan} />}
             <div style={s.projectSectionHeader}>
               <div>
                 <div style={s.projectSectionTitle}>{t("welcome.projects")}</div>
