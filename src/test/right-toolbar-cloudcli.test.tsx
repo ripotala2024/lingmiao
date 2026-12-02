@@ -117,6 +117,14 @@ describe("右栏工具条上的 CloudCLI 入口", () => {
     expect(screen.getByTitle("settings.title")).toBeTruthy();
   });
 
+  it("主工作区不重复显示独立窗口入口，浏览器及独立窗口动作归会话顶部", () => {
+    renderToolbar({ activePanel: "cloudcli" });
+    expect(screen.queryByTitle(/cloudcli.launch.serviceDown/)).toBeNull();
+    expect(screen.getByTitle("cloudcli.workspace.filesTool")).toBeTruthy();
+    expect(screen.getByTitle("cloudcli.workspace.gitTool")).toBeTruthy();
+    expect(screen.getByTitle("cloudcli.workspace.localTerminal")).toBeTruthy();
+  });
+
   it("CLOUDCLI_ENABLED 为 false 时整个入口消失", () => {
     // 门控点此前只有 AppSettingsDialog::visibleNavItems，本批次多一处。
     renderToolbar({ enabled: false });

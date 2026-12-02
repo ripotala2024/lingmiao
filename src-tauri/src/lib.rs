@@ -494,6 +494,7 @@ pub fn run() {
                 cloudcli::workspace::cloudcli_workspace_overview,
                 cloudcli::workspace::cloudcli_workspace_project_sessions,
                 cloudcli::workspace::cloudcli_workspace_session_history,
+                cloudcli::workspace::cloudcli_workspace_session_url,
                 cloudcli::workspace::cloudcli_workspace_create_session,
                 cloudcli::discover::cloudcli_discover_sessions,
                 analytics::read_session_metrics,
@@ -583,6 +584,7 @@ pub fn run() {
                 config::get_script_command,
                 cloudcli::embedded::cloudcli_embedded_open,
                 cloudcli::embedded::cloudcli_embedded_layout,
+                cloudcli::embedded::cloudcli_embedded_switch_tab,
                 cloudcli::embedded::cloudcli_embedded_close,
             ];
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {

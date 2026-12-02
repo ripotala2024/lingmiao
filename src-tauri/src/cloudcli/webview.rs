@@ -37,6 +37,7 @@ fn is_remote_cloudcli_window(label: &str, id: &str) -> bool {
 
 pub(super) fn revoke_remote_windows(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
     use tauri::Manager;
+    super::embedded::revoke_target(app, id)?;
     for (label, window) in app.webview_windows() {
         if is_remote_cloudcli_window(&label, id) {
             window.destroy().map_err(|_| "cloudcli.workspace.closeBeforeAccountChangeFailed".to_string())?;
@@ -57,7 +58,7 @@ fn is_local_cloudcli_window(label: &str) -> bool {
 /// Called under LOCAL_WINDOW_GATE before local credential mutations.
 pub(super) fn revoke_local_windows(app: &tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
-    super::embedded::revoke_all(app)?;
+    super::embedded::revoke_target(app, "local")?;
     for (label, window) in app.webview_windows() {
         if is_local_cloudcli_window(&label) {
             window.destroy().map_err(|_| "cloudcli.workspace.closeBeforeAccountChangeFailed".to_string())?;
@@ -182,7 +183,7 @@ pub enum WorkspaceTool {
 }
 
 impl WorkspaceTool {
-    fn tab(self) -> &'static str {
+    pub(super) fn tab(self) -> &'static str {
         match self { Self::Files => "files", Self::Git => "git", Self::Shell => "shell" }
     }
 }

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "../../i18n";
-import type { CloudCliProjectAssociation, CloudCliWorkspaceTool } from "../../types";
+import type { CloudCliProjectAssociation, CloudCliToolHandler } from "../../types";
 import s from "../../styles";
 
 type Bounds = { x: number; y: number; width: number; height: number };
@@ -32,20 +33,26 @@ function measure(host: HTMLElement): Bounds | null {
   return { x, y, width, height };
 }
 
-export function CloudCliEmbeddedSession({ association, sessionId, tool, onBack }: {
+export function CloudCliEmbeddedSession({ association, sessionId, compactLayout, toolHandlerRef, onBack, onPreview }: {
   association: CloudCliProjectAssociation;
   sessionId: string;
-  tool?: CloudCliWorkspaceTool;
+  compactLayout: boolean;
+  toolHandlerRef?: RefObject<CloudCliToolHandler | null>;
   onBack: () => void;
+  onPreview: () => void;
 }) {
   const { t } = useI18n();
   const host = useRef<HTMLDivElement>(null);
+  const ownerRef = useRef<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
 
   useEffect(() => {
     const owner = crypto.randomUUID();
+    ownerRef.current = owner;
     let active = true, frame = 0, pending = false;
     let previous: string | undefined;
     let closed = false;
@@ -79,7 +86,7 @@ export function CloudCliEmbeddedSession({ association, sessionId, tool, onBack }
     };
     void serial(async () => {
       if (!active) return;
-      await invoke("cloudcli_embedded_open", { association, sessionId, owner, ...(tool ? { tool } : {}) });
+      await invoke("cloudcli_embedded_open", { association, sessionId, owner });
       if (!active) return;
       setReady(true);
       sync();
@@ -95,31 +102,61 @@ export function CloudCliEmbeddedSession({ association, sessionId, tool, onBack }
     document.addEventListener("visibilitychange", visibility);
     return () => {
       active = false;
+      if (ownerRef.current === owner) ownerRef.current = null;
       document.removeEventListener("visibilitychange", visibility);
       cancelAnimationFrame(frame);
       close();
     };
-  }, [association, sessionId, tool]);
+  }, [association, sessionId, attempt]);
 
-  const openSeparate = async () => {
+  useEffect(() => {
+    if (!toolHandlerRef) return;
+    const handler: CloudCliToolHandler = async (tool) => {
+      if (!ready || error || !ownerRef.current) throw new Error("cloudcli.workspace.embedNotReady");
+      if (!compactLayout) throw new Error("cloudcli.workspace.embedToolsUnavailable");
+      const owner = ownerRef.current;
+      await serial(() => invoke("cloudcli_embedded_switch_tab", { owner, tool }));
+    };
+    toolHandlerRef.current = handler;
+    return () => { if (toolHandlerRef.current === handler) toolHandlerRef.current = null; };
+  }, [toolHandlerRef, ready, error, compactLayout]);
+
+  const openExternal = async (browser: boolean) => {
     setOpening(true);
+    setActionError(null);
     try {
-      if (tool) await invoke("cloudcli_open_workspace_tool", { association, sessionId, tool });
-      else await invoke("cloudcli_open_workspace_session", { association, sessionId });
-    }
-    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+      if (browser) {
+        const url = await invoke<string>("cloudcli_workspace_session_url", { association, sessionId });
+        await openUrl(url);
+      } else {
+        await invoke("cloudcli_open_workspace_session", { association, sessionId });
+      }
+    } catch (cause) { setActionError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setOpening(false); }
   };
 
   return <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--bg-primary)" }}>
-    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: 10 }}>
+    <header style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "8px 12px",
+      borderBottom: "1px solid var(--border-dim)", flexShrink: 0 }}>
       <button type="button" style={s.modalCancelBtn} onClick={onBack}>{t("cloudcli.workspace.embedBack")}</button>
-      <strong>{t("cloudcli.workspace.embedTitle")}</strong>
-      <button type="button" style={s.modalCancelBtn} disabled={opening} onClick={() => void openSeparate()}>
+      <div style={{ flex: 1, minWidth: 100 }}>
+        <strong>{t("cloudcli.workspace.embedTitle")}</strong>
+        <div style={{ ...s.hooksPanelHint, overflowWrap: "anywhere" }}>{association.target === "local" ?
+          t("cloudcli.workspace.localInstance") : association.baseUrl} · {association.accountUsername}</div>
+      </div>
+      <button type="button" style={s.modalCancelBtn} title={t("cloudcli.workspace.browserAccountHint")}
+        disabled={opening} onClick={() => void openExternal(true)}>{t("cloudcli.workspace.openSessionBrowser")}</button>
+      <button type="button" style={s.modalCancelBtn} disabled={opening} onClick={() => void openExternal(false)}>
         {t("cloudcli.workspace.openSessionNative")}
       </button>
-    </div>
+      {error && <>
+        <button type="button" style={s.modalCancelBtn} onClick={() => setAttempt((value) => value + 1)}>{t("cloudcli.workspace.refresh")}</button>
+        <button type="button" style={s.modalCancelBtn} onClick={onPreview}>{t("cloudcli.workspace.previewSession")}</button>
+      </>}
+    </header>
+    {!compactLayout && !error && <p style={{ ...s.hooksPanelHint, margin: "6px 12px" }}>{t("cloudcli.workspace.embedCompatibility")}</p>}
     {error && <div role="alert" style={s.hooksPanelHint}>{t(error)}</div>}
+    {actionError && <div role="alert" style={s.hooksPanelHint}>{t(actionError)}</div>}
     {!ready && !error && <p style={s.hooksPanelHint}>{t("cloudcli.workspace.loading")}</p>}
     <div ref={host} style={{ flex: 1, minHeight: 0, minWidth: 0 }} data-cloudcli-embedded-host />
   </div>;
