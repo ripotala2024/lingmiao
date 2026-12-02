@@ -98,10 +98,21 @@ export function CloudCliEmbeddedSession({ association, sessionId, compactLayout,
         if (active && !closed) await invoke("cloudcli_embedded_layout", { owner, bounds: null });
       }).catch(fail);
     };
+    const resize = () => {
+      // The native runtime may resize children proportionally before the DOM
+      // layout settles. Hide first, then force a fresh measured placement.
+      previous = undefined;
+      if (!active || closed) return;
+      void serial(async () => {
+        if (active && !closed) await invoke("cloudcli_embedded_layout", { owner, bounds: null });
+      }).catch(fail);
+    };
+    window.addEventListener("resize", resize);
     document.addEventListener("visibilitychange", visibility);
     return () => {
       active = false;
       if (ownerRef.current === owner) ownerRef.current = null;
+      window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", visibility);
       cancelAnimationFrame(frame);
       close();

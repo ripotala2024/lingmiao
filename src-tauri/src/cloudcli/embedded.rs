@@ -9,11 +9,14 @@ pub(super) fn available() -> bool {
 
 #[cfg_attr(not(any(test, all(feature = "embedded-cloudcli", target_os = "macos"))), allow(dead_code))]
 #[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EmbedBounds {
     x: f64,
     y: f64,
     width: f64,
     height: f64,
+    viewport_width: f64,
+    viewport_height: f64,
 }
 
 #[cfg(any(test, all(feature = "embedded-cloudcli", target_os = "macos")))]
@@ -21,6 +24,78 @@ fn valid_bounds(b: EmbedBounds, width: f64, height: f64) -> bool {
     [b.x, b.y, b.width, b.height, width, height].iter().all(|v| v.is_finite())
         && b.x >= 0.0 && b.y >= 0.0 && b.width >= 32.0 && b.height >= 32.0
         && b.x + b.width <= width + 1.0 && b.y + b.height <= height + 1.0
+}
+
+#[cfg(any(test, all(feature = "embedded-cloudcli", target_os = "macos")))]
+#[derive(Clone, Copy, Debug)]
+struct NativeHostGeometry {
+    // Same parent-relative top-left coordinate space as Wry set_bounds.
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    parent_width: f64,
+    parent_height: f64,
+}
+
+#[cfg(any(test, all(feature = "embedded-cloudcli", target_os = "macos")))]
+fn map_host_bounds(b: EmbedBounds, host: NativeHostGeometry) -> Option<(f64, f64, f64, f64)> {
+    if !valid_bounds(b, b.viewport_width, b.viewport_height)
+        || b.viewport_width <= 0.0 || b.viewport_height <= 0.0
+        || ![host.x, host.y, host.width, host.height, host.parent_width, host.parent_height]
+            .iter().all(|v| v.is_finite())
+        || host.x < -0.5 || host.y < -0.5 || host.width <= 0.0 || host.height <= 0.0
+        || host.x + host.width > host.parent_width + 0.5
+        || host.y + host.height > host.parent_height + 0.5 {
+        return None;
+    }
+    let sx = host.width / b.viewport_width;
+    let sy = host.height / b.viewport_height;
+    // Round inward: never cover the adjacent APP header, footer or sidebar.
+    let x = (host.x + b.x * sx).ceil();
+    let y = (host.y + b.y * sy).ceil();
+    let right = (host.x + (b.x + b.width) * sx).floor().min(host.parent_width.floor());
+    let bottom = (host.y + (b.y + b.height) * sy).floor().min(host.parent_height.floor());
+    let w = right - x;
+    let h = bottom - y;
+    (x >= 0.0 && y >= 0.0 && w >= 32.0 && h >= 32.0).then_some((x, y, w, h))
+}
+
+/// Read the actual WKWebView frame on the native main thread. Do not use
+/// Webview::position() for the top-level main view (it is screen-relative),
+/// or Wry 0.54's bounds getter, which misreports flipped-parent Y.
+#[cfg(all(feature = "embedded-cloudcli", target_os = "macos"))]
+async fn native_host_geometry(main: &tauri::Webview, child: &tauri::Webview) -> Option<NativeHostGeometry> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    main.with_webview(move |handle| {
+        let geometry = (|| {
+            let ptr = handle.inner().cast::<objc2_app_kit::NSView>();
+            // WKWebView is an NSView subclass; Tauri supplies a live view
+            // for this callback on the AppKit main thread.
+            let view = unsafe { ptr.as_ref() }?;
+            let parent = view.superview()?;
+            let frame = view.frame();
+            let parent_frame = parent.frame();
+            let y = if parent.isFlipped() { frame.origin.y }
+                else { parent_frame.size.height - frame.origin.y - frame.size.height };
+            Some((NativeHostGeometry {
+                x: frame.origin.x, y, width: frame.size.width, height: frame.size.height,
+                parent_width: parent_frame.size.width, parent_height: parent_frame.size.height,
+            }, (&*parent as *const objc2_app_kit::NSView) as usize))
+        })();
+        let _ = tx.send(geometry);
+    }).ok()?;
+    let (geometry, parent_id) = rx.await.ok()??;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    child.with_webview(move |handle| {
+        let same_parent = (|| {
+            let view = unsafe { handle.inner().cast::<objc2_app_kit::NSView>().as_ref() }?;
+            let parent = view.superview()?;
+            Some((&*parent as *const objc2_app_kit::NSView) as usize == parent_id)
+        })().unwrap_or(false);
+        let _ = tx.send(same_parent);
+    }).ok()?;
+    if rx.await.ok()? { Some(geometry) } else { None }
 }
 
 #[cfg(any(test, all(feature = "embedded-cloudcli", target_os = "macos")))]
@@ -180,16 +255,18 @@ pub async fn cloudcli_embedded_layout(
         use tauri::{Manager, LogicalPosition, LogicalSize, Rect};
         let _guard = super::webview::LOCAL_WINDOW_GATE.lock().await;
         let view = app.get_webview(&label(&owner)?).ok_or_else(|| "cloudcli.workspace.embedClosed".to_string())?;
-        let window = view.window();
         let error = || "cloudcli.workspace.embedFailed".to_string();
-        let size = window.inner_size().map_err(|_| error())?
-            .to_logical::<f64>(window.scale_factor().map_err(|_| error())?);
-        let Some(b) = bounds.filter(|b| valid_bounds(*b, size.width, size.height)) else {
+        let Some(b) = bounds else { return view.hide().map_err(|_| error()); };
+        let Some(main) = app.get_webview("main") else { return view.hide().map_err(|_| error()); };
+        let Some(host) = native_host_geometry(&main, &view).await else {
+            return view.hide().map_err(|_| error());
+        };
+        let Some((x, y, width, height)) = map_host_bounds(b, host) else {
             return view.hide().map_err(|_| error());
         };
         if view.set_bounds(Rect {
-            position: LogicalPosition::new(b.x, b.y).into(),
-            size: LogicalSize::new(b.width, b.height).into(),
+            position: LogicalPosition::new(x, y).into(),
+            size: LogicalSize::new(width, height).into(),
         }).is_err() {
             let _ = view.hide();
             return Err(error());
@@ -227,11 +304,20 @@ mod tests {
     use super::*;
     #[test]
     fn geometry_rejects_invalid_and_offscreen_rectangles() {
-        let good = EmbedBounds { x: 120.0, y: 80.0, width: 400.0, height: 300.0 };
+        let good = EmbedBounds { x: 120.0, y: 80.0, width: 400.0, height: 300.0, viewport_width: 900.0, viewport_height: 700.0 };
         assert!(valid_bounds(good, 900.0, 700.0));
         assert!(!valid_bounds(EmbedBounds { x: -1.0, ..good }, 900.0, 700.0));
         assert!(!valid_bounds(EmbedBounds { width: f64::NAN, ..good }, 900.0, 700.0));
         assert!(!valid_bounds(EmbedBounds { height: 900.0, ..good }, 900.0, 700.0));
+    }
+    #[test]
+    fn maps_css_viewport_into_native_host_with_offset_and_scale() {
+        let b = EmbedBounds { x: 200.0, y: 40.0, width: 600.0, height: 560.0, viewport_width: 800.0, viewport_height: 600.0 };
+        let host = NativeHostGeometry { x: 10.0, y: 26.0, width: 1000.0, height: 750.0, parent_width: 1010.0, parent_height: 776.0 };
+        assert_eq!(map_host_bounds(b, host), Some((260.0, 76.0, 750.0, 700.0)));
+        assert!(map_host_bounds(EmbedBounds { viewport_width: 0.0, ..b }, host).is_none());
+        assert!(map_host_bounds(b, NativeHostGeometry { y: -20.0, ..host }).is_none());
+        assert!(map_host_bounds(b, NativeHostGeometry { parent_height: 700.0, ..host }).is_none());
     }
     #[test]
     fn compact_contract_is_origin_and_session_scoped() {

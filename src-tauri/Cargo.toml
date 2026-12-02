@@ -57,6 +57,9 @@ rusqlite = { version = "0.41.0", features = ["bundled"] }
 
 # 仅 Windows:关闭到托盘后进程常驻,需单实例守卫防止再次打开图标时启动重复后端
 # (两套 watcher/hook 抢写同一批 ~/.lingmiao 文件)。
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSView"] }
+
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-single-instance = "2"
 # `cloudcli::service::pid_alive` 要真查进程(OpenProcess + GetExitCodeProcess)。
