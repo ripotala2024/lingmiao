@@ -10,7 +10,7 @@ export function StartupRecoveryPanel({ recovery, onRescan }: { recovery: Startup
   return <section style={{ padding: 12, borderBottom: "1px solid var(--border-dim)", display: "grid", gap: 6 }}>
     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
       <strong style={{ flex: 1 }}>{t("cloudcli.startup.title")}</strong>
-      {onRescan && <button type="button" style={s.modalCancelBtn} onClick={onRescan} disabled={!done}>
+      {onRescan && <button type="button" style={s.modalCancelBtn} onClick={onRescan} disabled={!done || context?.nativeHome === false}>
         {t("cloudcli.startup.rescan")}
       </button>}
     </div>

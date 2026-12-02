@@ -4,6 +4,8 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useI18n } from "../../i18n";
 import { CLOUDCLI_ENABLED } from "../../featureFlags";
 import type { NavKey } from "./types";
+import type { StartupContext } from "../../cloudcliStartup";
+import { CLOUDCLI_RESCAN_EVENT } from "../../cloudcliStartup";
 import { ReleaseEvidencePanel } from "./ReleaseEvidencePanel";
 import { RuntimeStagingPanel } from "./RuntimeStagingPanel";
 import s from "../../styles";
@@ -55,6 +57,7 @@ export function EnvironmentPanel({ onNavigate, onContinue }: {
 }) {
   const { t } = useI18n();
   const [registry, setRegistry] = useState<Registry | null>(null);
+  const [startupContext, setStartupContext] = useState<StartupContext | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [linkError, setLinkError] = useState(false);
@@ -78,6 +81,15 @@ export function EnvironmentPanel({ onNavigate, onContinue }: {
     void refresh();
     return () => { sequenceRef.current++; };
   }, [refresh]);
+  useEffect(() => {
+    // The welcome environment view already receives live startup diagnostics.
+    if (!CLOUDCLI_ENABLED || onContinue) return;
+    let active = true;
+    void invoke<StartupContext>("cloudcli_startup_context").then((context) => {
+      if (active && context && typeof context.dataDir === "string" && typeof context.nativeHome === "boolean") setStartupContext(context);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [onContinue]);
   const docs = async (url: string) => {
     setLinkError(false);
     try { await openUrl(url); } catch { setLinkError(true); }
@@ -89,6 +101,12 @@ export function EnvironmentPanel({ onNavigate, onContinue }: {
       <button type="button" style={s.modalSaveBtn} disabled={loading} onClick={() => void refresh()}>{t("environment.refresh")}</button>
     </div>
     <p style={s.hooksPanelHint}>{t("environment.hint")}</p>
+    {startupContext && <section style={{ borderBottom: "1px solid var(--border-dim)", paddingBottom: 8 }}>
+      <strong>{t("cloudcli.startup.dataDir")}</strong>
+      <div style={{ overflowWrap: "anywhere" }}>{startupContext.dataDir}</div>
+      {!startupContext.nativeHome && <p role="alert">{t("cloudcli.startup.isolatedHome")}</p>}
+      <button type="button" style={s.modalCancelBtn} disabled={!startupContext.nativeHome} onClick={() => window.dispatchEvent(new Event(CLOUDCLI_RESCAN_EVENT))}>{t("cloudcli.startup.rescan")}</button>
+    </section>}
     {loading && <p role="status">{t("environment.loading")}</p>}
     {error && <p role="alert">{t("environment.failed")}</p>}
     {registry && <section style={{ display: "grid", gap: 8 }}>

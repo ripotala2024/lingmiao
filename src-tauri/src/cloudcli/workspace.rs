@@ -769,6 +769,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn startup_discovery_accepts_only_existing_unambiguous_directories() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let first_path = first.path().to_str().unwrap().to_string();
+        let second_path = second.path().to_str().unwrap().to_string();
+        let project = WorkspaceProject { path: Some(first_path.clone()), full_path: first_path.clone(), ..Default::default() };
+        assert!(verified_project_directory(&project).is_some());
+        let conflicting = WorkspaceProject { full_path: second_path, ..project.clone() };
+        assert!(verified_project_directory(&conflicting).is_none());
+        let missing = WorkspaceProject { full_path: format!("{first_path}/missing"), ..Default::default() };
+        assert!(verified_project_directory(&missing).is_none());
+        assert!(existing_directory("relative/path").is_none());
+    }
+
+    #[test]
     fn overview_groups_only_linked_projects_and_does_not_guess_missing_owners() {
         let projects = vec![WorkspaceProject {
             project_id: "p1".into(),

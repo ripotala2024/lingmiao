@@ -28,5 +28,8 @@ jobs:
       - run: pnpm build
       - run: cargo check --manifest-path src-tauri/Cargo.toml --locked
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib cloudcli::embedded::tests
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib cloudcli::service::tests::markerless
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib cloudcli::service::tests::startup_context
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib cloudcli::workspace::tests::startup_discovery
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib cloudcli::service::launchd::tests
       - run: cargo check --manifest-path src-tauri/Cargo.toml --locked --no-default-features

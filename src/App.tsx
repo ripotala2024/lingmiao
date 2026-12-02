@@ -90,13 +90,17 @@ function deriveProjectName(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
+// Serialize navigation writes so startup recovery cannot race a preceding edit.
+let projectWriteQueue: Promise<unknown> = Promise.resolve();
 async function persistProjects(
   projects: Project[],
   onError: (msg: string) => void,
   formatError: (error: string) => string,
 ): Promise<boolean> {
   try {
-    await invoke("save_projects", { projects });
+    const write = projectWriteQueue.then(() => invoke("save_projects", { projects }));
+    projectWriteQueue = write.catch(() => undefined);
+    await write;
     return true;
   } catch (e: unknown) {
     console.error(e);
@@ -321,6 +325,7 @@ function App() {
   const [handBackBlocked, setHandBackBlocked] = useState<Record<string, string>>({});
   const [showKanban, setShowKanban] = useState(false);
   const [gitImportOpen, setGitImportOpen] = useState(false);
+  const [projectDialogOpen, setProjectDialogOpen] = useState(false);
   const requestRescan = useCallback((force: boolean) => {
     forceScan.current ||= force;
     if (force) retryCount.current = 0;
@@ -551,11 +556,11 @@ function App() {
   // Re-scan only at the welcome screen. Do not destroy a user's active chat
   // WebView or local maintenance terminal just because settings changed.
   useEffect(() => {
-    if (!rescanPending || initializing || startupError || activeProject || gitImportOpen) return;
+    if (!rescanPending || initializing || startupError || activeProject || gitImportOpen || projectDialogOpen) return;
     setRescanPending(false);
     setInitializing(true);
     setStartupRun((previous) => previous + 1);
-  }, [rescanPending, initializing, startupError, activeProject, gitImportOpen]);
+  }, [rescanPending, initializing, startupError, activeProject, gitImportOpen, projectDialogOpen]);
 
   useEffect(() => {
     if (!CLOUDCLI_ENABLED || initializing || activeProject || !recovery.error || retryCount.current >= 2 ||
@@ -573,6 +578,7 @@ function App() {
     setRecovery({ stage: "read" });
     async function init() {
       // Load projects from ~/.lingmiao/projects.json
+      await projectWriteQueue;
       const loadedProjects = await invoke<Project[]>("load_projects");
 
       // 仅在首次升级到拖拽版本时做一次性顺序迁移:若 projects.json 不是
@@ -636,7 +642,10 @@ function App() {
           // verifies its exact local scope; never copy a remote project here.
           scanKey = startupScope(context);
           let fullScan = true;
-          try { fullScan = forced || localStorage.getItem(scanKey) !== "1"; } catch { /* retry on next launch */ }
+          try {
+            if (forced) localStorage.removeItem(scanKey);
+            fullScan = forced || localStorage.getItem(scanKey) !== "1";
+          } catch { /* retry on next launch */ }
           stage({ stage: "scan", fullScan });
           const snapshot = await invoke<StartupSnapshot>("cloudcli_startup_scan", { synchronize: fullScan });
           if (!snapshot || !Array.isArray(snapshot.projects) || !snapshot.discoveredPaths || !snapshot.canonicalProjectPaths ||
@@ -748,9 +757,12 @@ function App() {
   }
 
   async function handleOpen() {
-    const selected = await openDialog({ directory: true, multiple: false });
-    if (!selected) return;
-    importProjectByPath(selected as string);
+    setProjectDialogOpen(true);
+    try {
+      const selected = await openDialog({ directory: true, multiple: false });
+      if (!selected) return;
+      importProjectByPath(selected as string);
+    } finally { setProjectDialogOpen(false); }
   }
 
   function handleProjectClick(project: Project) {

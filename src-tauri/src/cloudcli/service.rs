@@ -434,9 +434,22 @@ pub fn cloudcli_startup_context() -> Result<StartupContext, String> {
         login_home: login_home().map(|path| path.to_string_lossy().into_owned()),
         native_home: home_is_native(),
         credentials_saved: cfg.is_some(),
-        base_url: super::resolve_base_url(cfg.as_ref()),
+        base_url: safe_diagnostic_address(&super::resolve_base_url(cfg.as_ref())),
         account_username: cfg.as_ref().map(|c| c.local_username().to_string()),
     })
+}
+
+fn safe_diagnostic_address(raw: &str) -> String {
+    reqwest::Url::parse(raw).ok().filter(|url| matches!(url.scheme(), "http" | "https") &&
+        url.host_str().is_some() && url.username().is_empty() && url.password().is_none() &&
+        url.query().is_none() && url.fragment().is_none())
+        .map(|url| url.to_string().trim_end_matches('/').to_string()).unwrap_or_else(|| "—".into())
+}
+
+pub(super) async fn verify_supervisor_before_reset() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    { tokio::task::spawn_blocking(launchd::inspect).await.map_err(|e| e.to_string())??; }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -560,7 +573,7 @@ pub async fn cloudcli_service_status() -> Result<CloudCliServiceStatus, String> 
     if let (true, Some(url)) = (status.running, status.url.clone()) {
         status.version = fetch_health_version(&url).await;
     }
-    if !status.running {
+    if !status.running || (!status.owned_by_us && status.version.is_none()) {
         if let Some(external) = probe_local_service(selected_port(None)).await {
             return Ok(external);
         }
@@ -937,6 +950,36 @@ mod tests {
         assert!(!st.owned_by_us);
         assert!(st.pid.is_none());
         assert!(st.lan_urls.is_empty());
+    }
+
+    #[test]
+    fn startup_context_never_displays_credentials_in_address() {
+        assert_eq!(safe_diagnostic_address("http://alice:secret@127.0.0.1:3001"), "—");
+        assert_eq!(safe_diagnostic_address("http://127.0.0.1:3001/?token=secret"), "—");
+        assert_eq!(safe_diagnostic_address("http://127.0.0.1:3001/"), "http://127.0.0.1:3001");
+    }
+
+    #[tokio::test]
+    async fn markerless_listener_is_discovered_without_process_ownership() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
+            let mut buffer = [0u8; 4096];
+            let size = stream.read(&mut buffer).unwrap();
+            let request = String::from_utf8_lossy(&buffer[..size]);
+            assert!(request.starts_with("GET /health "));
+            let body = r#"{"status":"ok","version":"1.37.8.2","installMode":"local"}"#;
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+        });
+        let observed = probe_local_service(port).await.unwrap();
+        server.join().unwrap();
+        assert!(observed.running);
+        assert!(!observed.owned_by_us);
+        assert_eq!(observed.pid, None);
+        assert_eq!(observed.port, Some(port));
     }
 
     #[test]

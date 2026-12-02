@@ -967,6 +967,7 @@ pub async fn cloudcli_reset(app: tauri::AppHandle) -> Result<String, String> {
 }
 
 async fn cloudcli_reset_impl() -> Result<String, String> {
+    service::verify_supervisor_before_reset().await?;
     // 服务在跑且不是我们的 → 拒绝。我们停不了别人的进程，带着占用去删库等于埋坑。
     let status = service::cloudcli_service_status().await?;
     if status.running && !status.owned_by_us {
