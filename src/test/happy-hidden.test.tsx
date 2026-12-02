@@ -45,21 +45,15 @@ describe("happy 下线开关", () => {
     expect(keys).toContain("codex");
   });
 
-  it("CloudCLI 模式右栏不调用本机文件、Git 或搜索入口", () => {
-    const onToggle = vi.fn(), onOpenSearch = vi.fn(), onToggleTerminal = vi.fn(), onOpenCloudTool = vi.fn();
-    render(<RightToolbar activePanel="cloudcli" onToggle={onToggle}
-      terminalActive={false} onToggleTerminal={onToggleTerminal} onOpenCloudTool={onOpenCloudTool}
+  it("CloudCLI 模式完全移除旧右栏，不触发任何本机工具", () => {
+    const onToggle = vi.fn(), onOpenSearch = vi.fn(), onToggleTerminal = vi.fn();
+    const { container } = render(<RightToolbar activePanel="cloudcli" onToggle={onToggle}
+      terminalActive={false} onToggleTerminal={onToggleTerminal}
       onOpenSearch={onOpenSearch} onOpenSettings={() => {}} visible />);
-    fireEvent.click(screen.getByTitle("cloudcli.workspace.filesTool"));
-    fireEvent.click(screen.getByTitle("cloudcli.workspace.gitTool"));
-    fireEvent.click(screen.getByTitle("cloudcli.workspace.filesSearchTool"));
-    fireEvent.click(screen.getByTitle("cloudcli.workspace.shellTool"));
-    expect(onOpenCloudTool.mock.calls).toEqual([["files"], ["git"], ["files"], ["shell"]]);
+    expect(container.firstChild).toBeNull();
     expect(onToggle).not.toHaveBeenCalled();
     expect(onOpenSearch).not.toHaveBeenCalled();
-    expect(screen.queryByTitle("toolbar.gitHistory")).toBeNull();
-    fireEvent.click(screen.getByTitle("cloudcli.workspace.localTerminal"));
-    expect(onToggleTerminal).toHaveBeenCalledOnce();
+    expect(onToggleTerminal).not.toHaveBeenCalled();
   });
 
   it("右栏只保留项目文件、Git、终端和 CloudCLI 入口", () => {

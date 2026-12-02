@@ -20,7 +20,7 @@ describe("CloudCLI local maintenance controls", () => {
       tasks: [], cloudTaskMode: true, localExecutionRetired: true,
       themeVariant: "light", collapsed,
       onToggleLocalTerminal: terminal, localTerminalOpen: true, onOpenProjectSettings: settings,
-    } as ComponentProps<typeof TaskPanel>;
+    } as unknown as ComponentProps<typeof TaskPanel>; // Unrelated legacy props are not used in this isolated CloudCLI-mode fixture.
     render(<TaskPanel {...props} />);
     const button = screen.getByRole("button", { name: "cloudcli.workspace.localTerminal" });
     expect(button.getAttribute("aria-pressed")).toBe("true");
