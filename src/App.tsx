@@ -650,7 +650,7 @@ function App() {
           const snapshot = await invoke<StartupSnapshot>("cloudcli_startup_scan", { synchronize: fullScan });
           if (!snapshot || !Array.isArray(snapshot.projects) || !snapshot.discoveredPaths || !snapshot.canonicalProjectPaths ||
               snapshot.target !== "local" || snapshot.accountUsername !== context.accountUsername ||
-              snapshot.baseUrl.replace(/\\/+$/, "") !== context.baseUrl.trim().replace(/\\/+$/, "")) {
+              new URL(snapshot.baseUrl).href !== new URL(context.baseUrl).href) {
             throw new Error("cloudcli.workspace.reassociationRequired");
           }
           stage({ stage: "associate", discovered: snapshot.projects.length });
