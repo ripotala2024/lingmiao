@@ -9,6 +9,8 @@ import {
   Moon,
   Sun,
   Cloud,
+  Terminal,
+  Settings,
 } from "lucide-react";
 import type {
   Project,
@@ -41,6 +43,9 @@ export function TaskPanel({
   cloudTaskMode = false,
   localExecutionRetired = false,
   cloudTaskHostRef,
+  onToggleLocalTerminal,
+  localTerminalOpen = false,
+  onOpenProjectSettings,
   onToggleCloudTaskMode,
   selectedId,
   isNewTask,
@@ -89,6 +94,9 @@ export function TaskPanel({
   cloudTaskMode?: boolean;
   localExecutionRetired?: boolean;
   cloudTaskHostRef?: (node: HTMLDivElement | null) => void;
+  onToggleLocalTerminal?: () => void;
+  localTerminalOpen?: boolean;
+  onOpenProjectSettings?: () => void;
   onToggleCloudTaskMode?: () => void;
   selectedId: string | null;
   isNewTask: boolean;
@@ -134,6 +142,18 @@ export function TaskPanel({
       t.status === "interrupted",
   );
 
+  const localActions = (compact: boolean) => <>
+    {onToggleLocalTerminal && <button type="button" style={compact ? s.taskPanelCollapsedSmallBtn : s.sidebarIconBtn}
+      title={t("cloudcli.workspace.localTerminal")} aria-label={t("cloudcli.workspace.localTerminal")}
+      aria-pressed={localTerminalOpen} onClick={onToggleLocalTerminal}>
+      <Terminal size={14} color={localTerminalOpen ? "var(--accent-primary)" : "var(--text-hint)"} />
+    </button>}
+    {onOpenProjectSettings && <button type="button" style={compact ? s.taskPanelCollapsedSmallBtn : s.sidebarIconBtn}
+      title={t("settings.title")} aria-label={t("settings.title")} onClick={onOpenProjectSettings}>
+      <Settings size={14} color="var(--text-hint)" />
+    </button>}
+  </>;
+
   if (collapsed) {
     return (
       <div style={s.taskPanelCollapsedRoot}>
@@ -162,6 +182,7 @@ export function TaskPanel({
           </button>}
         </div>
         <div style={s.taskPanelCollapsedFooter}>
+          {localActions(true)}
           <button
             type="button"
             style={s.taskPanelCollapsedSmallBtn}
@@ -270,6 +291,7 @@ export function TaskPanel({
       <div style={s.taskPanelFooter}>
         <SidebarFooterActions
           projectId={project.id}
+          extraActions={localActions(false)}
           themeVariant={themeVariant}
           themeMode={themeMode}
           systemPrefersDark={systemPrefersDark}

@@ -33,6 +33,8 @@ export function RightToolbar({
 }) {
   const { t } = useI18n();
   const cloudMode = activePanel === "cloudcli";
+  // CloudCLI already owns the native workspace tabs and command panel.
+  if (cloudMode) return null;
   const buttons: Array<{
     key: Exclude<RightPanel, null>;
     icon: ReactNode;

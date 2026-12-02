@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Settings, Moon, Sun } from "lucide-react";
 import type {
   ThemeMode,
@@ -21,6 +21,7 @@ import s from "../styles";
 
 export function SidebarFooterActions({
   projectId,
+  extraActions,
   themeVariant,
   themeMode,
   systemPrefersDark,
@@ -46,6 +47,7 @@ export function SidebarFooterActions({
    * 避免多个同时挂载的 ProjectPage 各开一个设置对话框（见 OpenAppSettingsDetail）。
    */
   projectId?: string;
+  extraActions?: ReactNode;
   themeVariant: ThemeVariant;
   themeMode: ThemeMode;
   systemPrefersDark: boolean;
@@ -108,6 +110,7 @@ export function SidebarFooterActions({
             <Moon size={14} strokeWidth={1.8} color="var(--text-hint)" />
           )}
         </button>
+        {extraActions}
         {ENABLE_LINGMIAO_USAGE ? <UsagePopover projectId={projectId} /> : null}
       </div>
 

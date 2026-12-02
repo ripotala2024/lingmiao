@@ -357,7 +357,6 @@ export function CloudCliWorkspacePanel({
       sessionId={embeddedSessionId}
       compactLayout={snapshot.embeddedLayoutAvailable === true}
       toolHandlerRef={embeddedToolHandler}
-      onBack={() => { setEmbeddedSessionId(null); setSelectedSessionId(null); }}
       onPreview={() => { setSelectedSessionId(embeddedSessionId); setEmbeddedSessionId(null); }}
     /></>;
   }

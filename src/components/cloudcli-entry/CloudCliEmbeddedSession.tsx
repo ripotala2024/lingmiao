@@ -5,7 +5,7 @@ import { useI18n } from "../../i18n";
 import type { CloudCliProjectAssociation, CloudCliToolHandler } from "../../types";
 import s from "../../styles";
 
-type Bounds = { x: number; y: number; width: number; height: number };
+type Bounds = { x: number; y: number; width: number; height: number; viewportWidth: number; viewportHeight: number };
 
 // A native child is not a DOM node. Coordinate lifetimes across StrictMode,
 // project switches and delayed login so cleanup cannot close a newer owner.
@@ -30,15 +30,14 @@ function measure(host: HTMLElement): Bounds | null {
     [x + 1, y + height - 1], [x + width - 1, y + height - 1],
     [x + width / 2, y + height / 2]];
   if (points.some(([px, py]) => !host.contains(document.elementFromPoint(px, py)))) return null;
-  return { x, y, width, height };
+  return { x, y, width, height, viewportWidth: window.innerWidth, viewportHeight: window.innerHeight };
 }
 
-export function CloudCliEmbeddedSession({ association, sessionId, compactLayout, toolHandlerRef, onBack, onPreview }: {
+export function CloudCliEmbeddedSession({ association, sessionId, compactLayout, toolHandlerRef, onPreview }: {
   association: CloudCliProjectAssociation;
   sessionId: string;
   compactLayout: boolean;
   toolHandlerRef?: RefObject<CloudCliToolHandler | null>;
-  onBack: () => void;
   onPreview: () => void;
 }) {
   const { t } = useI18n();
@@ -136,14 +135,12 @@ export function CloudCliEmbeddedSession({ association, sessionId, compactLayout,
   };
 
   return <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--bg-primary)" }}>
-    <header style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "8px 12px",
+    <header data-cloudcli-top-actions style={{ display: "flex", flexWrap: "wrap", alignItems: "center",
+      justifyContent: "flex-end", gap: 6, padding: "5px 10px",
       borderBottom: "1px solid var(--border-dim)", flexShrink: 0 }}>
-      <button type="button" style={s.modalCancelBtn} onClick={onBack}>{t("cloudcli.workspace.embedBack")}</button>
-      <div style={{ flex: 1, minWidth: 100 }}>
-        <strong>{t("cloudcli.workspace.embedTitle")}</strong>
-        <div style={{ ...s.hooksPanelHint, overflowWrap: "anywhere" }}>{association.target === "local" ?
-          t("cloudcli.workspace.localInstance") : association.baseUrl} · {association.accountUsername}</div>
-      </div>
+      <span style={{ ...s.hooksPanelHint, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", margin: 0 }}
+        title={association.baseUrl + " · " + association.accountUsername}>{association.target === "local" ?
+          t("cloudcli.workspace.localInstance") : association.baseUrl}</span>
       <button type="button" style={s.modalCancelBtn} title={t("cloudcli.workspace.browserAccountHint")}
         disabled={opening} onClick={() => void openExternal(true)}>{t("cloudcli.workspace.openSessionBrowser")}</button>
       <button type="button" style={s.modalCancelBtn} disabled={opening} onClick={() => void openExternal(false)}>
