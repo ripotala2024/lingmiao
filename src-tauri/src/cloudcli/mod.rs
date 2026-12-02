@@ -960,12 +960,14 @@ fn reset_auth_db(db: &std::path::Path, now_ms: i64) -> Result<String, String> {
 /// `~/.claude/projects/` 下的 transcript 本体不受影响。
 #[tauri::command]
 pub async fn cloudcli_reset(app: tauri::AppHandle) -> Result<String, String> {
+    service::require_native_home()?;
     let _guard = webview::LOCAL_WINDOW_GATE.lock().await;
     webview::revoke_local_windows(&app)?;
     cloudcli_reset_impl().await
 }
 
 async fn cloudcli_reset_impl() -> Result<String, String> {
+    service::verify_supervisor_before_reset().await?;
     // 服务在跑且不是我们的 → 拒绝。我们停不了别人的进程，带着占用去删库等于埋坑。
     let status = service::cloudcli_service_status().await?;
     if status.running && !status.owned_by_us {
@@ -978,6 +980,10 @@ async fn cloudcli_reset_impl() -> Result<String, String> {
         }
     }
 
+    if service::local_port_occupied(3001).await? || match status.port {
+        Some(port) if port != 3001 => service::local_port_occupied(port).await?,
+        _ => false,
+    } { return Err("cloudcli.reset.externalRunning".into()); }
     let db = service::auth_db_path().ok_or_else(|| "cloudcli.reset.noHome".to_string())?;
     let now_ms = chrono::Utc::now().timestamp_millis();
     let backup = tokio::task::spawn_blocking(move || reset_auth_db(&db, now_ms))

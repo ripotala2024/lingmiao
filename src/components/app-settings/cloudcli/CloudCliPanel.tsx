@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "../../../i18n";
 import s from "../../../styles";
 import { APP_SETTINGS_CHANGED_EVENT } from "../types";
+import { CLOUDCLI_RESCAN_EVENT, CLOUDCLI_CONNECTION_SAVED_EVENT } from "../../../cloudcliStartup";
 import { AccountCard, type HandFillInput } from "./AccountCard";
 import { NameSyncCard } from "./NameSyncCard";
 import { OpenModeCard } from "./OpenModeCard";
@@ -92,7 +93,7 @@ export function CloudCliPanel() {
   // 成功时清掉上一次的错误，否则那条失败会一直留在卡片上。
   const startService = useCallback(() => {
     setServiceError("");
-    run(() => invoke("cloudcli_start_service", { port: null })).catch((e) =>
+    run(() => invoke("cloudcli_start_service", { port: null })).then(() => window.dispatchEvent(new Event(CLOUDCLI_CONNECTION_SAVED_EVENT))).catch((e) =>
       setServiceError(String(e)),
     );
   }, [run]);
@@ -111,7 +112,7 @@ export function CloudCliPanel() {
           username: input.username,
           password: input.password,
         }),
-      ),
+      ).then(() => { window.dispatchEvent(new Event(CLOUDCLI_CONNECTION_SAVED_EVENT)); }),
     [run],
   );
 
@@ -125,7 +126,7 @@ export function CloudCliPanel() {
           username: input.username,
           password: input.password,
         }),
-      ),
+      ).then(() => { window.dispatchEvent(new Event(CLOUDCLI_CONNECTION_SAVED_EVENT)); }),
     [run],
   );
 
@@ -141,6 +142,11 @@ export function CloudCliPanel() {
       <div>
         <label style={s.hooksPanelLabel}>{t("appSettings.cloudcli")}</label>
         <p style={s.hooksPanelHint}>{t("appSettings.cloudcli.description")}</p>
+      </div>
+
+      <div style={s.hooksPanelCard}>
+        <button type="button" style={s.hooksPanelSecondaryBtn} disabled={busy} onClick={() => window.dispatchEvent(new Event(CLOUDCLI_RESCAN_EVENT))}>{t("cloudcli.startup.rescan")}</button>
+        <p style={s.hooksPanelHint}>{t("cloudcli.startup.rescanHint")}</p>
       </div>
 
       <ServiceCard
