@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { IconButton } from "./IconButton";
 import { Folder, Search, GitBranch, History, Settings, Terminal, Cloud } from "lucide-react";
-import type { CloudCliWorkspaceTool } from "../types";
 import { useI18n } from "../i18n";
 import type { RightPanel } from "../hooks/useProjectPanels";
 import { CLOUDCLI_ENABLED } from "../featureFlags";
@@ -13,7 +12,6 @@ export function RightToolbar({
   onToggle,
   terminalActive,
   onToggleTerminal,
-  onOpenCloudTool,
   onOpenSearch,
   onOpenSettings,
   visible,
@@ -22,7 +20,6 @@ export function RightToolbar({
   onToggle: (panel: Exclude<RightPanel, null>) => void;
   terminalActive: boolean;
   onToggleTerminal: () => void;
-  onOpenCloudTool?: (tool: CloudCliWorkspaceTool) => void;
   onOpenSearch: () => void;
   onOpenSettings: () => void;
   /**
@@ -32,9 +29,8 @@ export function RightToolbar({
   visible: boolean;
 }) {
   const { t } = useI18n();
-  const cloudMode = activePanel === "cloudcli";
   // CloudCLI already owns the native workspace tabs and command panel.
-  if (cloudMode) return null;
+  if (activePanel === "cloudcli") return null;
   const buttons: Array<{
     key: Exclude<RightPanel, null>;
     icon: ReactNode;
@@ -52,32 +48,19 @@ export function RightToolbar({
 
   return (
     <div style={s.rightToolbar}>
-      {buttons.filter((btn) => (btn.key !== "cloudcli" || CLOUDCLI_ENABLED)
-        && (!cloudMode || btn.key !== "git-history")).map((btn) => (
+      {buttons.filter((btn) => btn.key !== "cloudcli" || CLOUDCLI_ENABLED).map((btn) => (
         <IconButton
           key={btn.key}
           icon={btn.icon}
-          title={cloudMode && btn.key === "files" ? t("cloudcli.workspace.filesTool")
-            : cloudMode && btn.key === "git-changes" ? t("cloudcli.workspace.gitTool") : btn.title}
+          title={btn.title}
           active={activePanel === btn.key}
-          onClick={() => {
-            if (cloudMode && btn.key !== "cloudcli") {
-              onOpenCloudTool?.(btn.key === "files" ? "files" : "git");
-              return;
-            }
-            onToggle(btn.key);
-          }}
+          onClick={() => onToggle(btn.key)}
         />
       ))}
 
-      {cloudMode && <IconButton
-        icon={<Terminal size={17} />}
-        title={t("cloudcli.workspace.shellTool")}
-        onClick={() => onOpenCloudTool?.("shell")}
-      />}
       <IconButton
         icon={<Terminal size={17} />}
-        title={t(cloudMode ? "cloudcli.workspace.localTerminal" : "terminal.title")}
+        title={t("terminal.title")}
         active={terminalActive}
         onClick={onToggleTerminal}
       />
@@ -86,7 +69,7 @@ export function RightToolbar({
 
       {/* CloudCLI 入口单独成组：点击是开独立窗口、不切换右栏内容（Spec A §5.2），
           混进上面的面板开关组会让用户预期点了会换右栏。 */}
-      {CLOUDCLI_ENABLED && !cloudMode && (
+      {CLOUDCLI_ENABLED && (
         <>
           <CloudCliLaunchButton visible={visible} />
           <div style={s.rightToolbarDivider} data-toolbar-divider />
@@ -94,8 +77,8 @@ export function RightToolbar({
       )}
 
       <IconButton icon={<Search size={17} />}
-        title={t(cloudMode ? "cloudcli.workspace.filesSearchTool" : "toolbar.search")}
-        onClick={cloudMode ? () => onOpenCloudTool?.("files") : onOpenSearch} />
+        title={t("toolbar.search")}
+        onClick={onOpenSearch} />
 
       <div style={s.rightToolbarSpacer} />
 

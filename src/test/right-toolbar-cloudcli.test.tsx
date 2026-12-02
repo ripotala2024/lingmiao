@@ -117,12 +117,12 @@ describe("右栏工具条上的 CloudCLI 入口", () => {
     expect(screen.getByTitle("settings.title")).toBeTruthy();
   });
 
-  it("主工作区不重复显示独立窗口入口，浏览器及独立窗口动作归会话顶部", () => {
-    renderToolbar({ activePanel: "cloudcli" });
-    expect(screen.queryByTitle(/cloudcli.launch.serviceDown/)).toBeNull();
-    expect(screen.getByTitle("cloudcli.workspace.filesTool")).toBeTruthy();
-    expect(screen.getByTitle("cloudcli.workspace.gitTool")).toBeTruthy();
-    expect(screen.getByTitle("cloudcli.workspace.localTerminal")).toBeTruthy();
+  it("CloudCLI 主工作区彻底隐藏旧右侧工具条", () => {
+    const { container } = renderToolbar({ activePanel: "cloudcli" });
+    expect(container.firstChild).toBeNull();
+    expect(screen.queryByTitle("cloudcli.workspace.filesTool")).toBeNull();
+    expect(screen.queryByTitle("cloudcli.workspace.localTerminal")).toBeNull();
+    expect(screen.queryByTitle("settings.title")).toBeNull();
   });
 
   it("CLOUDCLI_ENABLED 为 false 时整个入口消失", () => {

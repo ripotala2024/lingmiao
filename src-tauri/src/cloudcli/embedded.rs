@@ -54,8 +54,8 @@ fn map_host_bounds(b: EmbedBounds, host: NativeHostGeometry) -> Option<(f64, f64
     // Round inward: never cover the adjacent APP header, footer or sidebar.
     let x = (host.x + b.x * sx).ceil();
     let y = (host.y + b.y * sy).ceil();
-    let right = (host.x + (b.x + b.width) * sx).floor().min(host.parent_width.floor());
-    let bottom = (host.y + (b.y + b.height) * sy).floor().min(host.parent_height.floor());
+    let right = (host.x + (b.x + b.width) * sx).floor().min((host.x + host.width).floor()).min(host.parent_width.floor());
+    let bottom = (host.y + (b.y + b.height) * sy).floor().min((host.y + host.height).floor()).min(host.parent_height.floor());
     let w = right - x;
     let h = bottom - y;
     (x >= 0.0 && y >= 0.0 && w >= 32.0 && h >= 32.0).then_some((x, y, w, h))
@@ -85,7 +85,7 @@ async fn native_host_geometry(main: &tauri::Webview, child: &tauri::Webview) -> 
         })();
         let _ = tx.send(geometry);
     }).ok()?;
-    let (geometry, parent_id) = rx.await.ok()??;
+    let (geometry, parent_id) = tokio::time::timeout(std::time::Duration::from_secs(2), rx).await.ok()?.ok()??;
     let (tx, rx) = tokio::sync::oneshot::channel();
     child.with_webview(move |handle| {
         let same_parent = (|| {
@@ -95,7 +95,7 @@ async fn native_host_geometry(main: &tauri::Webview, child: &tauri::Webview) -> 
         })().unwrap_or(false);
         let _ = tx.send(same_parent);
     }).ok()?;
-    if rx.await.ok()? { Some(geometry) } else { None }
+    if tokio::time::timeout(std::time::Duration::from_secs(2), rx).await.ok()?.ok()? { Some(geometry) } else { None }
 }
 
 #[cfg(any(test, all(feature = "embedded-cloudcli", target_os = "macos")))]
@@ -259,7 +259,8 @@ pub async fn cloudcli_embedded_layout(
         let Some(b) = bounds else { return view.hide().map_err(|_| error()); };
         let Some(main) = app.get_webview("main") else { return view.hide().map_err(|_| error()); };
         let Some(host) = native_host_geometry(&main, &view).await else {
-            return view.hide().map_err(|_| error());
+            let _ = view.hide();
+            return Err(error());
         };
         let Some((x, y, width, height)) = map_host_bounds(b, host) else {
             return view.hide().map_err(|_| error());

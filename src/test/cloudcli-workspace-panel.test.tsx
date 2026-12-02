@@ -168,13 +168,15 @@ describe("CloudCliWorkspacePanel", () => {
     invokeMock.mockImplementation((command: string) => Promise.resolve(
       command === "cloudcli_workspace_snapshot" ? snapshot({ embeddedAvailable: true }) : undefined,
     ));
-    render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association} onAssociate={vi.fn()} />);
+    const view = render(<CloudCliWorkspacePanel projectPath="/workspace/agent-os" association={association} onAssociate={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "cloudcli.workspace.embedSession" }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("cloudcli_embedded_open", {
       association, sessionId: "s1", owner: expect.any(String),
     }));
     const owner = invokeMock.mock.calls.find(([name]) => name === "cloudcli_embedded_open")?.[1]?.owner;
-    fireEvent.click(screen.getByRole("button", { name: "cloudcli.workspace.embedBack" }));
+    expect(screen.queryByRole("button", { name: "cloudcli.workspace.embedBack" })).toBeNull();
+    expect(screen.queryByText("cloudcli.workspace.embedTitle")).toBeNull();
+    view.unmount();
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("cloudcli_embedded_close", { owner }));
     expect(screen.queryByText("cloudcli.workspace.embedTitle")).toBeNull();
   });
