@@ -73,7 +73,9 @@ async fn native_host_geometry(main: &tauri::Webview, child: &tauri::Webview) -> 
             // WKWebView is an NSView subclass; Tauri supplies a live view
             // for this callback on the AppKit main thread.
             let view = unsafe { ptr.as_ref() }?;
-            let parent = view.superview()?;
+            // SAFETY: with_webview runs on the main thread. The window owns the
+            // attached view hierarchy during this synchronous lookup; a detached view returns nil.
+            let parent = unsafe { view.superview() }?;
             let frame = view.frame();
             let parent_frame = parent.frame();
             let y = if parent.isFlipped() { frame.origin.y }
@@ -90,7 +92,9 @@ async fn native_host_geometry(main: &tauri::Webview, child: &tauri::Webview) -> 
     child.with_webview(move |handle| {
         let same_parent = (|| {
             let view = unsafe { handle.inner().cast::<objc2_app_kit::NSView>().as_ref() }?;
-            let parent = view.superview()?;
+            // SAFETY: with_webview runs on the main thread. The window owns the
+            // attached view hierarchy during this synchronous lookup; a detached view returns nil.
+            let parent = unsafe { view.superview() }?;
             Some((&*parent as *const objc2_app_kit::NSView) as usize == parent_id)
         })().unwrap_or(false);
         let _ = tx.send(same_parent);
