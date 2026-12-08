@@ -1,0 +1,7 @@
+target/
+node_modules/
+.DS_Store
+*.log
+*.local.json
+apps/dingtalk/.mini-ide/
+artifacts/
