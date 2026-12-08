@@ -102,10 +102,18 @@ async fn panel(webview: Webview, app: AppHandle, open: bool) -> Result<(), Strin
     trusted(&webview)?;
     let state = app.state::<Host>();
     let _gate = state.gate.lock().await;
-    state.layout.lock().map_err(error)?.panel = open;
+    let active = {
+        let mut layout = state.layout.lock().map_err(error)?;
+        layout.panel = open;
+        layout.active.clone()
+    };
     let window = app.get_window("main").ok_or("窗口不存在")?;
     layout(&window, &app).map_err(error)?;
-    if open { let _ = webview.set_focus(); }
+    if open {
+        webview.set_focus().map_err(error)?;
+    } else if let Some(workspace) = active.and_then(|id| app.get_webview(&id)) {
+        workspace.set_focus().map_err(error)?;
+    }
     Ok(())
 }
 fn local_candidates(app: &AppHandle) -> Vec<Url> {
@@ -286,7 +294,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![health, connect, panel, discover, start_local, stop_owned, cloudcli_status, cloudcli_latest, cloudcli_install])
         .setup(|app| {
             let window = tauri::window::WindowBuilder::new(app, "main")
-                .title("Lingmiao").inner_size(1200.0, 800.0).min_inner_size(650.0, 450.0).build()?;
+                .title("Lingmiao").inner_size(1200.0, 800.0).min_inner_size(650.0, 450.0);
+            #[cfg(target_os = "macos")]
+            let window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+            let window = window.build()?;
             let size = dimensions(&window)?;
             let builder = WebviewBuilder::new(SHELL, WebviewUrl::App("index.html".into()))
                 .on_navigation(|url| url.scheme() == "tauri" ||

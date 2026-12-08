@@ -1,10 +1,14 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lingmiao</title><link rel="stylesheet" href="style.css"><script defer src="main.js"></script></head>
 <body>
-<header class="bar"><strong>Lingmiao</strong><button id="current" class="connection"><span id="dot"></span><span id="currentName">选择连接</span> ▾</button><span id="status" role="status">未连接</span><button id="settings" aria-label="设置">设置</button></header>
+<header class="bar" data-tauri-drag-region="deep">
+  <strong class="brand">Lingmiao</strong>
+  <button id="current" class="connection" aria-controls="panel" aria-expanded="true"><span id="currentName">选择工作环境</span><span aria-hidden="true">▾</span></button>
+  <div class="bar-actions"><span class="connection-status"><span id="dot"></span><span id="status" role="status">未连接</span></span><button id="settings" aria-label="灵妙设置" aria-controls="panel">设置</button></div>
+</header>
 <main id="panel">
   <div class="content">
-    <div class="row"><div><p class="eyebrow">LINGMIAO · CLOUDCLI</p><h1 id="heading">选择你的工作环境</h1><p class="muted">连接本机或远程 CloudCLI，继续已有项目和会话。</p></div><button id="back" hidden>返回工作区</button></div>
+    <div class="row"><div><p class="eyebrow">LINGMIAO · CLOUDCLI</p><h1 id="heading" tabindex="-1">选择你的工作环境</h1><p class="muted">连接本机或远程 CloudCLI，继续已有项目和会话。</p></div><button id="back" hidden>返回工作区</button></div>
     <div id="notice" role="status"></div>
     <section class="card"><h2>本地 CloudCLI</h2><p class="muted">发现已有服务，或从灵妙 OSS 安装正式版。</p><div class="row actions"><button id="discover">发现本机服务</button><button id="start" class="primary">启动本机</button><button id="stop" hidden>停止本应用启动的服务</button></div><p id="localInfo" class="muted"></p>
       <p id="installedVersion" class="muted">本机安装版本 · 正在检查</p>

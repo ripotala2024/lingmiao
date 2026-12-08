@@ -4,6 +4,7 @@ const invoke = (cmd, args={}) => {
   if (!window.__TAURI__?.core) return Promise.reject(new Error('请从 Tauri 客户端运行，而不是普通浏览器'));
   return window.__TAURI__.core.invoke(cmd,args);
 };
+if (navigator.platform.startsWith('Mac')) document.documentElement.classList.add('mac');
 const KEY = 'lingmiao.shell.connections.v1';
 function load() {
   try {
@@ -38,6 +39,8 @@ function render(){
   }
   if(!state.items.length){const p=document.createElement('p');p.className='muted';p.textContent='尚无远程连接。点击添加连接。';root.append(p);}
   $('back').hidden=!active;
+  $('current').setAttribute('aria-expanded',String(expanded && panelMode==='connect'));
+  $('settings').setAttribute('aria-expanded',String(expanded && panelMode==='settings'));
   for(const id of ['discover','start','stop','test','new','reconnect','back','current','settings','cancel','checkRelease','installRelease'])$(id).disabled=busy;
   if(cloudcli && !cloudcli.installedVersion && !cloudcli.externalDetected && !cloudcli.running) $('start').disabled=true;
   $('editor').querySelector('button[type=submit]').disabled=busy;
@@ -50,9 +53,11 @@ async function run(fn){
 async function showPanel(mode){
   panelMode=mode;await invoke('panel',{open:true});expanded=true;
   $('panel').hidden=false;$('heading').textContent=mode==='settings'?'灵妙设置':'选择你的工作环境';$('preferences').hidden=mode!=='settings';render();
+  window.scrollTo(0,0);
+  $('heading').focus();
   await refreshCloudcli();
 }
-async function closePanel(){if(!active)return;await invoke('panel',{open:false});expanded=false;$('panel').hidden=true;}
+async function closePanel(){if(!active)return;await invoke('panel',{open:false});expanded=false;$('panel').hidden=true;render();}
 async function connect(item){
   const url=normalize(item.url);
   status('连接中');
@@ -131,6 +136,12 @@ async function local(cmd){
 $('current').onclick=()=>run(()=>showPanel('connect'));
 $('settings').onclick=()=>run(()=>showPanel('settings'));
 $('back').onclick=()=>run(closePanel);
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape' && expanded && active && !busy){
+    event.preventDefault();
+    run(closePanel);
+  }
+});
 $('discover').onclick=()=>run(()=>local('discover'));
 $('start').onclick=()=>run(()=>local('start_local'));
 $('stop').onclick=()=>run(async()=>{if(!confirm('停止本应用启动的 CloudCLI 可能中断正在执行的任务，确定停止？'))return;await invoke('stop_owned');$('stop').hidden=true;$('localInfo').textContent='已停止本应用启动的进程';notice('服务已停止');await refreshCloudcli();if(active?.id==='local')status('已停止');});
