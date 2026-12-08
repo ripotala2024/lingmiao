@@ -175,7 +175,7 @@ pub fn installed(root: &Path) -> Result<Option<Installed>, String> {
     }
 }
 
-pub fn executable(name: &str, home: &Path) -> Option<PathBuf> {
+fn executable_paths(name: &str, home: &Path) -> Vec<PathBuf> {
     let inherited = env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<_> = env::split_paths(&inherited)
         .filter(|p| p.is_absolute())
@@ -193,12 +193,45 @@ pub fn executable(name: &str, home: &Path) -> Option<PathBuf> {
         }
         dirs.push(home.join("AppData/Roaming/npm"));
     }
+    #[cfg(unix)]
+    {
+        for prefix in ["/opt/homebrew", "/usr/local"] {
+            dirs.extend(
+                [22, 24, 26].map(|major| PathBuf::from(format!("{prefix}/opt/node@{major}/bin"))),
+            );
+        }
+        // A Finder-launched app does not inherit the Node path selected by nvm.
+        let nvm = env::var_os("NVM_DIR")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| home.join(".nvm"));
+        if let Ok(entries) = fs::read_dir(nvm.join("versions/node")) {
+            let mut versions: Vec<_> = entries
+                .flatten()
+                .filter_map(|entry| {
+                    let name = entry.file_name();
+                    let version = version_parts(name.to_str()?.strip_prefix('v')?)?;
+                    Some((version, entry.path().join("bin")))
+                })
+                .collect();
+            versions.sort_by(|a, b| b.0.cmp(&a.0));
+            dirs.extend(versions.into_iter().map(|(_, path)| path));
+        }
+    }
     let name = if cfg!(windows) && name == "node" {
         "node.exe"
     } else {
         name
     };
-    dirs.into_iter().map(|p| p.join(name)).find(|p| p.is_file())
+    let mut seen = std::collections::HashSet::new();
+    dirs.into_iter()
+        .map(|p| p.join(name))
+        .filter(|p| p.is_file() && seen.insert(p.canonicalize().unwrap_or_else(|_| p.clone())))
+        .collect()
+}
+
+pub fn executable(name: &str, home: &Path) -> Option<PathBuf> {
+    executable_paths(name, home).into_iter().next()
 }
 
 pub async fn external_version(mut command: Command) -> Option<String> {
@@ -209,16 +242,78 @@ pub async fn external_version(mut command: Command) -> Option<String> {
         .filter(|v| version_parts(v).is_some())
 }
 
-pub fn node_command(home: &Path) -> Result<Command, String> {
-    let node = executable("node", home).ok_or("请先安装 Node.js 22 LTS 和 npm，再重试")?;
+const MIN_NODE_MAJOR: u64 = 22;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeStatus {
+    node_version: Option<String>,
+    problem: Option<String>,
+}
+
+impl RuntimeStatus {
+    fn problem(node_version: Option<String>, message: impl Into<String>) -> Self {
+        Self {
+            node_version,
+            problem: Some(message.into()),
+        }
+    }
+
+    fn into_error(self) -> String {
+        self.problem.unwrap_or_else(|| "Node.js 环境不可用".into())
+    }
+}
+
+async fn detected_node(home: &Path) -> Result<(PathBuf, String), RuntimeStatus> {
+    detected_node_from(executable_paths("node", home)).await
+}
+
+async fn detected_node_from(paths: Vec<PathBuf>) -> Result<(PathBuf, String), RuntimeStatus> {
+    let mut old = None;
+    for path in &paths {
+        let mut command = Command::new(path);
+        command.arg("--version");
+        if let Ok(version) = run(command, Duration::from_secs(3), "检测 Node.js").await {
+            if let Some(parts) = version_parts(version.trim_start_matches('v')) {
+                if parts[0] >= MIN_NODE_MAJOR {
+                    return Ok((path.clone(), version));
+                }
+                if old.is_none() {
+                    old = Some(version);
+                }
+            }
+        }
+    }
+    if let Some(version) = old {
+        return Err(RuntimeStatus::problem(
+            Some(version.clone()),
+            format!("当前 Node.js 为 {version}，需要 Node.js {MIN_NODE_MAJOR} 或更新版本。"),
+        ));
+    }
+    let message = if paths.is_empty() {
+        "未检测到 Node.js。"
+    } else {
+        "检测到 Node.js，但无法运行。"
+    };
+    Err(RuntimeStatus::problem(None, message))
+}
+
+fn command_for_node(node: &Path) -> Result<Command, String> {
     let parent = node.parent().ok_or("Node.js 路径无效")?;
-    let mut command = Command::new(&node);
+    let mut command = Command::new(node);
     let inherited = env::var_os("PATH").unwrap_or_default();
     let path =
         env::join_paths(std::iter::once(parent.to_owned()).chain(env::split_paths(&inherited)))
             .map_err(|_| "系统 PATH 无效")?;
     command.env("PATH", path);
     Ok(command)
+}
+
+pub async fn node_command(home: &Path) -> Result<Command, String> {
+    let (node, _) = detected_node(home)
+        .await
+        .map_err(RuntimeStatus::into_error)?;
+    command_for_node(&node)
 }
 
 async fn run(command: Command, timeout: Duration, step: &str) -> Result<String, String> {
@@ -246,26 +341,63 @@ async fn run(command: Command, timeout: Duration, step: &str) -> Result<String, 
     Ok(String::from_utf8_lossy(&result.stdout).trim().to_owned())
 }
 
-fn npm_command(home: &Path) -> Result<Command, String> {
+fn npm_command(node: &Path, home: &Path) -> Result<Command, String> {
+    let mut node_command = command_for_node(node)?;
     if cfg!(windows) {
-        let mut node = node_command(home)?;
-        let cli = Path::new(node.get_program())
+        let cli = node
             .with_file_name("node_modules")
             .join("npm/bin/npm-cli.js");
         if !cli.is_file() {
-            return Err("未找到 npm，请使用随 Node.js 22 LTS 安装的 npm".into());
+            return Err("未检测到 npm。".into());
         }
-        node.arg(cli);
-        return Ok(node);
+        node_command.arg(cli);
+        return Ok(node_command);
     }
-    let npm = executable("npm", home).ok_or("未找到 npm，请安装 Node.js 22 LTS 和 npm")?;
-    let node = node_command(home)?;
+    let sibling = node.with_file_name("npm");
+    let npm = if sibling.is_file() {
+        Some(sibling)
+    } else {
+        executable("npm", home)
+    }
+    .ok_or("未检测到 npm。")?;
     let mut command = Command::new(npm);
     command.envs(
-        node.get_envs()
+        node_command
+            .get_envs()
             .filter_map(|(key, value)| value.map(|value| (key, value))),
     );
     Ok(command)
+}
+
+async fn installation_runtime(home: &Path) -> Result<(PathBuf, String), RuntimeStatus> {
+    installation_runtime_from(home, executable_paths("node", home)).await
+}
+
+async fn installation_runtime_from(
+    home: &Path,
+    paths: Vec<PathBuf>,
+) -> Result<(PathBuf, String), RuntimeStatus> {
+    let (node, version) = detected_node_from(paths).await?;
+    let mut npm = npm_command(&node, home)
+        .map_err(|message| RuntimeStatus::problem(Some(version.clone()), message))?;
+    npm.arg("--version");
+    if run(npm, Duration::from_secs(4), "检测 npm").await.is_err() {
+        return Err(RuntimeStatus::problem(
+            Some(version),
+            "检测到 npm，但无法运行。",
+        ));
+    }
+    Ok((node, version))
+}
+
+pub async fn runtime_status(home: &Path) -> RuntimeStatus {
+    match installation_runtime(home).await {
+        Ok((_, version)) => RuntimeStatus {
+            node_version: Some(version),
+            problem: None,
+        },
+        Err(status) => status,
+    }
 }
 
 async fn download(release: &Release, file: &mut fs::File) -> Result<(), String> {
@@ -299,8 +431,8 @@ async fn download(release: &Release, file: &mut fs::File) -> Result<(), String> 
     Ok(())
 }
 
-fn isolated_node(home: &Path, probe_home: &Path) -> Result<Command, String> {
-    let node = node_command(home)?;
+fn isolated_node(executable: &Path, probe_home: &Path) -> Result<Command, String> {
+    let node = command_for_node(executable)?;
     let mut command = Command::new(node.get_program());
     command
         .env_clear()
@@ -323,12 +455,12 @@ fn isolated_node(home: &Path, probe_home: &Path) -> Result<Command, String> {
 }
 
 async fn validate_candidate(
-    home: &Path,
+    executable: &Path,
     probe_home: &Path,
     entry: &Path,
     version: &str,
 ) -> Result<(), String> {
-    let mut node = isolated_node(home, probe_home)?;
+    let mut node = isolated_node(executable, probe_home)?;
     node.arg(entry).arg("--version");
     if run(node, Duration::from_secs(30), "验证 CloudCLI").await? != version {
         return Err("CloudCLI 可执行版本与 OSS 版本不一致".into());
@@ -338,7 +470,7 @@ async fn validate_candidate(
     let port = socket.local_addr().map_err(crate::error)?.port();
     drop(socket);
     let target = crate::connection::normalize(&format!("http://127.0.0.1:{port}/"))?;
-    let mut node = isolated_node(home, probe_home)?;
+    let mut node = isolated_node(executable, probe_home)?;
     node.arg(entry)
         .arg("start")
         .env("HOST", "127.0.0.1")
@@ -413,13 +545,10 @@ pub async fn install(root: &Path, home: &Path, expected: &str) -> Result<Install
             return Ok(active);
         }
     }
-    let mut node = node_command(home)?;
-    node.arg("--version");
-    let runtime = run(node, Duration::from_secs(10), "检测 Node.js").await?;
-    if !version_parts(runtime.trim_start_matches('v')).is_some_and(|v| v[0] >= 22) {
-        return Err("CloudCLI 需要 Node.js 22 或更新版本，请更新 Node.js 后重试".into());
-    }
-    let mut npm = npm_command(home)?;
+    let (node, _) = installation_runtime(home)
+        .await
+        .map_err(RuntimeStatus::into_error)?;
+    let mut npm = npm_command(&node, home)?;
     let mut archive = tempfile::Builder::new()
         .suffix(".tgz")
         .tempfile_in(root)
@@ -437,7 +566,7 @@ pub async fn install(root: &Path, home: &Path, expected: &str) -> Result<Install
     run(npm, Duration::from_secs(600), "安装 CloudCLI").await?;
     let entry = verify_package(stage.path(), &release.version)?;
     let probe_home = tempfile::tempdir_in(root).map_err(crate::error)?;
-    validate_candidate(home, probe_home.path(), &entry, &release.version).await?;
+    validate_candidate(&node, probe_home.path(), &entry, &release.version).await?;
     let active = Installed {
         version: release.version,
         directory: stage
@@ -464,6 +593,47 @@ pub async fn install(root: &Path, home: &Path, expected: &str) -> Result<Install
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[cfg(unix)]
+    #[test]
+    fn distinguishes_missing_old_and_ready_node_installations() {
+        use std::os::unix::fs::PermissionsExt;
+
+        fn fixture(root: &Path, name: &str, result: &str) -> PathBuf {
+            let path = root.join(name);
+            fs::write(&path, format!("#!/bin/sh\n{result}\n")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        }
+
+        tauri::async_runtime::block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path();
+            let missing = detected_node_from(vec![]).await.unwrap_err();
+            assert!(missing.problem.unwrap().contains("未检测到 Node.js"));
+
+            let old = fixture(root, "old-node", "echo v20.19.0");
+            let outdated = detected_node_from(vec![old.clone()]).await.unwrap_err();
+            assert_eq!(outdated.node_version.as_deref(), Some("v20.19.0"));
+
+            let current = fixture(root, "node", "echo v22.12.0");
+            fixture(root, "npm", "exit 1");
+            let broken_npm = installation_runtime_from(root, vec![old.clone(), current.clone()])
+                .await
+                .unwrap_err();
+            assert!(broken_npm
+                .problem
+                .unwrap()
+                .contains("检测到 npm，但无法运行"));
+
+            fixture(root, "npm", "echo 10.9.0");
+            let (node, version) = installation_runtime_from(root, vec![old, current.clone()])
+                .await
+                .unwrap();
+            assert_eq!(node, current);
+            assert_eq!(version, "v22.12.0");
+        });
+    }
 
     #[test]
     fn selects_only_stable_pinned_oss_package() {

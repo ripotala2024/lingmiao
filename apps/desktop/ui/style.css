@@ -96,6 +96,11 @@ h2 { font-size: 15px; line-height: 1.45; }
 .version-grid > div { background: var(--subtle); border-radius: 8px; padding: 9px 12px; }
 .version-label { display: block; color: var(--muted); font-size: 11px; margin-bottom: 4px; }
 .version-grid p { font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.runtime-guide {
+  margin-top: 10px; padding: 12px; border: 1px solid var(--selected);
+  background: var(--wash); border-radius: 8px;
+}
+.runtime-guide .detail:not(:empty) { margin-top: 4px; }
 .service-note { color: var(--muted); margin-top: 8px; font-size: 12px; }
 .detail:not(:empty) { margin-top: 8px; font-size: 12px; }
 #connections > .muted { padding-top: 12px; }

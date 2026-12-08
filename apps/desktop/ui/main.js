@@ -46,8 +46,9 @@ function render(){
   $('back').hidden=!active;
   $('current').setAttribute('aria-expanded',String(expanded && panelMode==='connect'));
   $('settings').setAttribute('aria-expanded',String(expanded && panelMode==='settings'));
-  for(const id of ['discover','start','test','new','reconnect','back','current','settings','cancel','checkRelease','installRelease'])$(id).disabled=busy;
+  for(const id of ['discover','start','test','new','reconnect','back','current','settings','cancel','checkRelease','installRelease','get-node','recheck-runtime'])$(id).disabled=busy;
   if(cloudcli && !cloudcli.installedVersion && !cloudcli.externalDetected && !cloudcli.running) $('start').disabled=true;
+  if(cloudcli?.runtime.problem) $('installRelease').disabled=true;
   $('editor').querySelector('button[type=submit]').disabled=busy;
 }
 async function run(fn){
@@ -87,10 +88,14 @@ function startPoll(){
 function edit(item){editing=item?.id??null;$('name').value=item?.name||'';$('url').value=item?.url||'';$('editor').hidden=false;$('name').focus();}
 function showCloudcli(){
   if(!cloudcli)return;
-  const {installedVersion,externalDetected,externalVersion,running}=cloudcli;
+  const {installedVersion,externalDetected,externalVersion,running,runtime}=cloudcli;
   $('installedVersion').textContent=(installedVersion || (externalDetected?(externalVersion||'版本未知')+' · 已有安装':'尚未安装'));
   $('runningVersion').textContent=(running ? (running.health.version||'版本未知')+' · '+running.url : '未发现服务');
+  $('runtime-guide').hidden=!runtime.problem;
+  $('runtime-problem').textContent=runtime.problem||'';
+  $('start').textContent=running?'连接本机':'启动本机';
   $('installRelease').hidden=!candidate;
+  $('installRelease').disabled=Boolean(runtime.problem)||busy;
   $('installRelease').textContent=candidate?(installedVersion?'更新至 '+candidate:'安装 '+candidate):'安装 CloudCLI';
 }
 async function refreshCloudcli(){
@@ -119,8 +124,19 @@ async function checkRelease(refresh=true){
   }finally{showCloudcli();}
 }
 $('checkRelease').onclick=()=>run(()=>checkRelease());
+$('get-node').onclick=()=>run(()=>invoke('open_node_download'));
+$('recheck-runtime').onclick=()=>run(async()=>{
+  notice('');
+  await refreshCloudcli();
+  if(cloudcli.runtime.problem)return;
+  if(!cloudcli.installedVersion && !cloudcli.externalDetected && !cloudcli.running){
+    await checkRelease(false);
+  }else{
+    notice('Node.js '+cloudcli.runtime.nodeVersion+' 和 npm 已就绪。');
+  }
+});
 $('installRelease').onclick=()=>run(async()=>{
-  if(!candidate)return;
+  if(!candidate || cloudcli?.runtime.problem)return;
   notice('');
   $('releaseInfo').textContent='正在下载并安装 CloudCLI '+candidate+'，可能需要几分钟……';
   let version;
@@ -167,6 +183,9 @@ for(const theme of themes) theme.onchange=()=>{
 };
 $('reconnect').onclick=()=>run(async()=>{if(!active)throw Error('请先选择连接');await connect(active);});
 appearance();render();
+invoke('plugin:app|version').then(version=>{
+  $('app-version').textContent='灵妙 '+version+' · 开发预览';
+}).catch(error=>console.warn('无法读取应用版本',error));
 const last=state.items.find(x=>x.id===state.last);
 run(async()=>{
   if(last){
@@ -174,5 +193,5 @@ run(async()=>{
     catch(e){notice(e?.message||String(e),true);}
   }
   await refreshCloudcli();
-  if(!cloudcli.installedVersion && !cloudcli.externalDetected && !cloudcli.running) await checkRelease(false);
+  if(!cloudcli.installedVersion && !cloudcli.externalDetected && !cloudcli.running && !cloudcli.runtime.problem) await checkRelease(false);
 });

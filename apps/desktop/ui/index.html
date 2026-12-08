@@ -38,6 +38,12 @@
         <div><span class="version-label">本机运行</span><p id="runningVersion">正在检查</p></div>
       </div>
       <p class="service-note">CloudCLI 在后台独立运行，退出灵妙后仍可连接。</p>
+      <div id="runtime-guide" class="runtime-guide" hidden>
+        <strong>安装或更新需要 Node.js 和 npm</strong>
+        <p id="runtime-problem" class="detail" role="status"></p>
+        <p class="detail">从官网安装 Node.js 22 或更新版本的 LTS（含 npm），完成后回来重新检测。</p>
+        <div class="row actions"><button id="get-node">打开 Node.js 官网</button><button id="recheck-runtime">重新检测</button></div>
+      </div>
       <p id="releaseInfo" role="status" class="detail"></p>
       <div class="row actions service-actions">
         <button id="discover">发现本机服务</button><button id="start" class="primary">启动本机</button>
@@ -53,7 +59,7 @@
         <div class="row actions"><button type="button" id="test">测试连接</button><button class="primary" type="submit">保存并连接</button><button type="button" id="cancel">取消</button></div>
       </form>
     </section>
-    <div class="row footer" id="client-actions" hidden><span>灵妙 0.1.0 · 开发预览</span><button id="reconnect">重新连接当前实例</button></div>
+    <div class="row footer" id="client-actions" hidden><span id="app-version">灵妙 · 开发预览</span><button id="reconnect">重新连接当前实例</button></div>
   </div>
 </main>
 </body>
