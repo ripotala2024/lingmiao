@@ -18,7 +18,12 @@ let cloudcli=null, candidate=null;
 function save(){localStorage.setItem(KEY,JSON.stringify(state));}
 function notice(msg,err=false){$('notice').textContent=String(msg||'');$('notice').dataset.error=String(err);}
 function status(text,ok=false){$('status').textContent=text;$('dot').dataset.ok=String(ok);}
-function appearance(){ if(state.theme==='system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme=state.theme; $('theme').value=state.theme; }
+const themes=document.querySelectorAll('input[name="theme"]');
+function appearance(){
+  if(state.theme==='system') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme=state.theme;
+  for(const theme of themes) theme.checked=theme.value===state.theme;
+}
 function normalize(raw){
   const u=new URL(raw.trim());
   if(!u.hostname||u.username||u.password||u.search||u.hash||['tauri.localhost','ipc.localhost','asset.localhost','app.localhost'].includes(u.hostname)||!(u.protocol==='https:'||u.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(u.hostname))) throw Error('远程需 HTTPS；本地 HTTP 仅允许回环地址；地址不得包含凭证、查询参数或片段');
@@ -37,7 +42,7 @@ function render(){
     }
     root.append(row);
   }
-  if(!state.items.length){const p=document.createElement('p');p.className='muted';p.textContent='尚无远程连接。点击添加连接。';root.append(p);}
+  if(!state.items.length){const p=document.createElement('p');p.className='muted';p.textContent='还没有保存的连接。';root.append(p);}
   $('back').hidden=!active;
   $('current').setAttribute('aria-expanded',String(expanded && panelMode==='connect'));
   $('settings').setAttribute('aria-expanded',String(expanded && panelMode==='settings'));
@@ -52,7 +57,10 @@ async function run(fn){
 }
 async function showPanel(mode){
   panelMode=mode;await invoke('panel',{open:true});expanded=true;
-  $('panel').hidden=false;$('heading').textContent=mode==='settings'?'灵妙设置':'选择你的工作环境';$('preferences').hidden=mode!=='settings';render();
+  $('panel').hidden=false;$('heading').textContent=mode==='settings'?'灵妙设置':'选择你的工作环境';$('preferences').hidden=mode!=='settings';
+  $('client-actions').hidden=mode!=='settings';
+  $('intro').hidden=mode==='settings';
+  render();
   window.scrollTo(0,0);
   $('heading').focus();
   await refreshCloudcli();
@@ -80,8 +88,8 @@ function edit(item){editing=item?.id??null;$('name').value=item?.name||'';$('url
 function showCloudcli(){
   if(!cloudcli)return;
   const {installedVersion,externalDetected,externalVersion,running}=cloudcli;
-  $('installedVersion').textContent='本机安装版本 · '+(installedVersion || (externalDetected?(externalVersion||'版本未知')+' · 已有安装':'尚未安装'));
-  $('runningVersion').textContent='本机运行版本 · '+(running ? (running.health.version||'版本未知')+' · '+running.url : '未发现服务');
+  $('installedVersion').textContent=(installedVersion || (externalDetected?(externalVersion||'版本未知')+' · 已有安装':'尚未安装'));
+  $('runningVersion').textContent=(running ? (running.health.version||'版本未知')+' · '+running.url : '未发现服务');
   $('installRelease').hidden=!candidate;
   $('installRelease').textContent=candidate?(installedVersion?'更新至 '+candidate:'安装 '+candidate):'安装 CloudCLI';
 }
@@ -127,7 +135,7 @@ $('installRelease').onclick=()=>run(async()=>{
 async function local(cmd){
   notice(cmd==='start_local'?'正在启动本机服务……':'正在查找本机实例……');
   const found=await invoke(cmd);if(!found)throw Error('未发现本机 CloudCLI');
-  $('localInfo').textContent=found.url+' · '+(found.health.version||'版本未知')+(found.owned?' · 本应用启动':' · 已有服务');
+  $('localInfo').textContent=found.owned?'此服务由灵妙启动。':'';
   $('stop').hidden=!found.owned;
   if(cloudcli){cloudcli.running=found;showCloudcli();}
   const item={id:'local',name:'本地 CloudCLI',url:normalize(found.url)};
@@ -155,7 +163,11 @@ $('editor').onsubmit=e=>{e.preventDefault();run(async()=>{
   await invoke('health',{url});
   state.items=state.items.filter(x=>x.id!==item.id);state.items.push(item);save();await connect(item);
 });};
-$('theme').onchange=()=>{state.theme=$('theme').value;save();appearance();};
+for(const theme of themes) theme.onchange=()=>{
+  state.theme=theme.value;
+  save();
+  appearance();
+};
 $('reconnect').onclick=()=>run(async()=>{if(!active)throw Error('请先选择连接');await connect(active);});
 appearance();render();
 const last=state.items.find(x=>x.id===state.last);

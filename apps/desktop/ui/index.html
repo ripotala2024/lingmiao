@@ -1,25 +1,60 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lingmiao</title><link rel="stylesheet" href="style.css"><script defer src="main.js"></script></head>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>灵妙</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="main.js"></script>
+</head>
 <body>
 <header class="bar" data-tauri-drag-region="deep">
-  <strong class="brand">Lingmiao</strong>
+  <strong class="brand">灵妙</strong>
   <button id="current" class="connection" aria-controls="panel" aria-expanded="true"><span id="currentName">选择工作环境</span><span aria-hidden="true">▾</span></button>
-  <div class="bar-actions"><span class="connection-status"><span id="dot"></span><span id="status" role="status">未连接</span></span><button id="settings" aria-label="灵妙设置" aria-controls="panel">设置</button></div>
+  <div class="bar-actions">
+    <span class="connection-status"><span id="dot"></span><span id="status" role="status">未连接</span></span>
+    <button id="settings" aria-label="灵妙设置" aria-controls="panel">设置</button>
+  </div>
 </header>
 <main id="panel">
   <div class="content">
-    <div class="row"><div><p class="eyebrow">LINGMIAO · CLOUDCLI</p><h1 id="heading" tabindex="-1">选择你的工作环境</h1><p class="muted">连接本机或远程 CloudCLI，继续已有项目和会话。</p></div><button id="back" hidden>返回工作区</button></div>
+    <div class="row page-heading">
+      <div><h1 id="heading" tabindex="-1">选择你的工作环境</h1><p id="intro" class="muted">连接本机或远程 CloudCLI，继续已有项目和会话。</p></div>
+      <button id="back" hidden>返回工作区</button>
+    </div>
     <div id="notice" role="status"></div>
-    <section class="card"><h2>本地 CloudCLI</h2><p class="muted">发现已有服务，或从灵妙 OSS 安装正式版。</p><div class="row actions"><button id="discover">发现本机服务</button><button id="start" class="primary">启动本机</button><button id="stop" hidden>停止本应用启动的服务</button></div><p id="localInfo" class="muted"></p>
-      <p id="installedVersion" class="muted">本机安装版本 · 正在检查</p>
-      <p id="runningVersion" class="muted">本机运行版本 · 正在检查</p>
-      <div class="row actions"><button id="checkRelease">检查正式版</button><button id="installRelease" class="primary" hidden>安装 CloudCLI</button></div>
-      <p id="releaseInfo" role="status" class="muted"></p></section>
-    <section class="card"><div class="row"><h2>远程连接</h2><button id="new">＋ 添加连接</button></div><div id="connections"></div>
-      <form id="editor" hidden><label>连接名称<input id="name" maxlength="60" required placeholder="开发服务器"></label><label>服务地址<input id="url" required placeholder="https://cloudcli.example.com/" autocomplete="off"></label><div class="row actions"><button type="button" id="test">测试连接</button><button class="primary" type="submit">保存并连接</button><button type="button" id="cancel">取消</button></div></form>
+    <section class="card" id="preferences" hidden>
+      <h2 id="appearance-heading">外观</h2>
+      <div class="theme-picker" role="radiogroup" aria-labelledby="appearance-heading">
+        <label class="theme-option"><input type="radio" name="theme" value="system"><span><i class="theme-icon monitor" aria-hidden="true"></i>跟随系统</span></label>
+        <label class="theme-option"><input type="radio" name="theme" value="light"><span><i class="theme-icon sun" aria-hidden="true">☼</i>浅色</span></label>
+        <label class="theme-option"><input type="radio" name="theme" value="dark"><span><i class="theme-icon moon" aria-hidden="true"></i>深色</span></label>
+      </div>
     </section>
-    <section class="card" id="preferences" hidden><h2>客户端设置</h2><label>外观<select id="theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><p class="muted">关闭窗口时隐藏至托盘；退出客户端不会主动停止 CloudCLI。Agent、模型、Skills 等配置在 CloudCLI 中管理。</p><button id="reconnect">重新连接当前实例</button><p class="muted">Lingmiao 0.1.0 · 开发预览 · CloudCLI 认证由目标实例处理</p></section>
-    <p class="muted footer">连接仅保存名称和地址，不保存密码或 Token。远程实例必须使用 HTTPS。</p>
+    <section class="card">
+      <div class="row card-heading"><h2>本地 CloudCLI</h2><button id="checkRelease">检查正式版</button></div>
+      <div class="version-grid">
+        <div><span class="version-label">本机安装</span><p id="installedVersion">正在检查</p></div>
+        <div><span class="version-label">本机运行</span><p id="runningVersion">正在检查</p></div>
+      </div>
+      <p id="localInfo" class="detail"></p>
+      <p id="releaseInfo" role="status" class="detail"></p>
+      <div class="row actions service-actions">
+        <button id="discover">发现本机服务</button><button id="start" class="primary">启动本机</button>
+        <button id="installRelease" class="primary" hidden>安装 CloudCLI</button><button id="stop" class="danger" hidden>停止服务</button>
+      </div>
+    </section>
+    <section class="card">
+      <div class="row card-heading"><h2>连接</h2><button id="new">＋ 添加连接</button></div>
+      <div id="connections"></div>
+      <form id="editor" hidden>
+        <label>连接名称<input id="name" maxlength="60" required placeholder="开发服务器"></label>
+        <label>服务地址<input id="url" required placeholder="https://cloudcli.example.com/" autocomplete="off"></label>
+        <div class="row actions"><button type="button" id="test">测试连接</button><button class="primary" type="submit">保存并连接</button><button type="button" id="cancel">取消</button></div>
+      </form>
+    </section>
+    <div class="row footer" id="client-actions" hidden><span>灵妙 0.1.0 · 开发预览</span><button id="reconnect">重新连接当前实例</button></div>
   </div>
 </main>
-</body></html>
+</body>
+</html>

@@ -294,7 +294,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![health, connect, panel, discover, start_local, stop_owned, cloudcli_status, cloudcli_latest, cloudcli_install])
         .setup(|app| {
             let window = tauri::window::WindowBuilder::new(app, "main")
-                .title("Lingmiao").inner_size(1200.0, 800.0).min_inner_size(650.0, 450.0);
+                .title("灵妙").inner_size(1200.0, 800.0).min_inner_size(650.0, 450.0);
             #[cfg(target_os = "macos")]
             let window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
             let window = window.build()?;
@@ -322,7 +322,7 @@ fn main() {
                 rgba.extend_from_slice(&[35, 99, 215, if visible {255} else {0}]);
             }}
             TrayIconBuilder::new().icon(tauri::image::Image::new_owned(rgba, 16, 16))
-                .menu(&menu).tooltip("Lingmiao")
+                .menu(&menu).tooltip("灵妙")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => { if let Some(w) = app.get_window("main") { let _ = w.show(); let _ = w.set_focus(); } }
                     "quit" => app.exit(0),
