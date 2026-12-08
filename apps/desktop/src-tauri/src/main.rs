@@ -177,6 +177,57 @@ fn activate_workspace(window: &Window, app: &AppHandle, url: Url, view: &Webview
     Ok(())
 }
 
+#[derive(Clone, Copy, serde::Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Appearance { Dark, Light, System }
+
+#[derive(serde::Deserialize, Serialize)]
+struct WorkspaceTheme {
+    mode: Appearance,
+    dark: bool,
+}
+
+#[tauri::command]
+async fn workspace_theme(
+    webview: Webview,
+    app: AppHandle,
+    desired: Option<Appearance>,
+) -> Result<Option<WorkspaceTheme>, String> {
+    trusted(&webview)?;
+    let state = app.state::<Host>();
+    let active = {
+        let layout = state.layout.lock().map_err(error)?;
+        layout.workspaces.iter()
+            .find(|workspace| Some(&workspace.label) == layout.active.as_ref())
+            .cloned()
+    };
+    let Some(workspace) = active else { return Ok(None); };
+    let Some(view) = app.get_webview(&workspace.label) else { return Ok(None); };
+    let parameters = serde_json::json!({
+        "origin": workspace.url.origin().ascii_serialization(),
+        "path": workspace.url.path(),
+        "desired": desired,
+    });
+    let script = format!("({})({parameters})", include_str!("workspace_theme.js").trim());
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let sender = Mutex::new(Some(sender));
+    view.eval_with_callback(script, move |result| {
+        if let Ok(mut sender) = sender.lock() {
+            if let Some(sender) = sender.take() {
+                let _ = sender.send(result);
+            }
+        }
+    }).map_err(error)?;
+
+    let Ok(Ok(response)) = tokio::time::timeout(Duration::from_secs(1), receiver).await else {
+        return Ok(None);
+    };
+    if state.layout.lock().map_err(error)?.active.as_ref() != Some(&workspace.label) {
+        return Ok(None);
+    }
+    Ok(serde_json::from_str::<WorkspaceTheme>(&response).ok())
+}
+
 #[tauri::command]
 async fn switcher(webview: Webview, app: AppHandle, open: bool) -> Result<(), String> {
     trusted(&webview)?;
@@ -415,7 +466,7 @@ async fn start_local(webview: Webview, app: AppHandle) -> Result<Local, String> 
 
 fn main() {
     tauri::Builder::default().manage(Host::default())
-        .invoke_handler(tauri::generate_handler![health, check_connection, connect, switcher, panel, discover, start_local, cloudcli_status, open_node_download, cloudcli_latest, cloudcli_install])
+        .invoke_handler(tauri::generate_handler![health, check_connection, connect, workspace_theme, switcher, panel, discover, start_local, cloudcli_status, open_node_download, cloudcli_latest, cloudcli_install])
         .setup(|app| {
             let window = tauri::window::WindowBuilder::new(app, "main")
                 .title("灵妙").inner_size(1200.0, 800.0).min_inner_size(650.0, 450.0);

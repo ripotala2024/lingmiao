@@ -9,8 +9,8 @@ const KEY = 'lingmiao.shell.connections.v1';
 function load() {
   try {
     const data = JSON.parse(localStorage.getItem(KEY) || '{}');
-    return {items:Array.isArray(data.items)?data.items.filter(x=>x&&typeof x.id==='string'&&typeof x.name==='string'&&typeof x.url==='string'):[],last:typeof data.last==='string'?data.last:null,theme:['light','dark','system'].includes(data.theme)?data.theme:'system'};
-  } catch { return {items:[],last:null,theme:'system'}; }
+    return {items:Array.isArray(data.items)?data.items.filter(x=>x&&typeof x.id==='string'&&typeof x.name==='string'&&typeof x.url==='string'):[],last:typeof data.last==='string'?data.last:null,theme:['light','dark','system'].includes(data.theme)?data.theme:'dark'};
+  } catch { return {items:[],last:null,theme:'dark'}; }
 }
 const state=load();
 let active=null, editing=null, busy=false, poll=null, expanded=true, panelMode='connect';
@@ -20,11 +20,41 @@ function save(){localStorage.setItem(KEY,JSON.stringify(state));}
 function notice(msg,err=false){$('notice').textContent=String(msg||'');$('notice').dataset.error=String(err);}
 function status(text,ok=false){$('status').textContent=text;$('dot').dataset.ok=String(ok);}
 const themes=document.querySelectorAll('input[name="theme"]');
+const systemAppearance=window.matchMedia('(prefers-color-scheme: dark)');
+let observedTheme=null, themeRevision=0, themeInFlight=false;
 function appearance(){
   if(state.theme==='system') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme=state.theme;
   for(const theme of themes) theme.checked=theme.value===state.theme;
 }
+function requestThemeSync(){
+  observedTheme=null;
+  themeRevision++;
+  void syncWorkspaceTheme();
+}
+async function syncWorkspaceTheme(){
+  if(!active || themeInFlight)return;
+  const current=active, revision=themeRevision;
+  themeInFlight=true;
+  try{
+    const desired=observedTheme===null?state.theme:null;
+    const result=await invoke('workspace_theme',{desired});
+    if(!result || active!==current || themeRevision!==revision)return;
+    if(desired===null && result.mode!==observedTheme){
+      state.theme=result.mode;
+      appearance();
+      save();
+    }
+    observedTheme=result.mode;
+    const dark=state.theme==='dark' || (state.theme==='system' && systemAppearance.matches);
+    if(result.dark!==dark)observedTheme=null;
+  }catch{
+    // A workspace can be navigating or waiting for sign-in. Retry while it is active.
+  }finally{
+    themeInFlight=false;
+  }
+}
+
 function normalize(raw){
   let u;
   try{u=new URL(raw.trim());}
@@ -142,7 +172,7 @@ async function connect(item, saveConnection=false, credentials=null, reload=fals
     expanded=false;$('panel').hidden=true;
     hideQuickSwitcher();
     if(connectionDialog.open)connectionDialog.close();
-    notice('');startPoll();
+    notice('');startPoll();requestThemeSync();
   }catch(e){status(active?'旧工作区保留':'连接失败');if(!expanded && !switcherOpen)await showPanel(panelMode);throw e;}
 }
 async function refreshActiveHealth(){
@@ -307,9 +337,14 @@ for(const theme of themes) theme.onchange=()=>{
   state.theme=theme.value;
   save();
   appearance();
+  requestThemeSync();
 };
 $('reconnect').onclick=()=>run(async()=>{if(!active)throw Error('请先选择连接');await connect(active,false,null,true);});
 appearance();render();
+setInterval(syncWorkspaceTheme,500);
+systemAppearance.addEventListener('change',()=>{
+  if(state.theme==='system')requestThemeSync();
+});
 invoke('plugin:app|version').then(version=>{
   $('app-version').textContent='灵妙 '+version+' · 开发预览';
 }).catch(error=>console.warn('无法读取应用版本',error));
