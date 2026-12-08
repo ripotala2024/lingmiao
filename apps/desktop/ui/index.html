@@ -6,7 +6,11 @@
   <div class="content">
     <div class="row"><div><p class="eyebrow">LINGMIAO · CLOUDCLI</p><h1 id="heading">选择你的工作环境</h1><p class="muted">连接本机或远程 CloudCLI，继续已有项目和会话。</p></div><button id="back" hidden>返回工作区</button></div>
     <div id="notice" role="status"></div>
-    <section class="card"><h2>本地 CloudCLI</h2><p class="muted">发现已有服务，或启动已经安装的 CloudCLI。不会覆盖现有配置。</p><div class="row actions"><button id="discover">发现本机服务</button><button id="start" class="primary">启动本机</button><button id="stop" hidden>停止本应用启动的服务</button></div><p id="localInfo" class="muted"></p></section>
+    <section class="card"><h2>本地 CloudCLI</h2><p class="muted">发现已有服务，或从灵妙 OSS 安装正式版。</p><div class="row actions"><button id="discover">发现本机服务</button><button id="start" class="primary">启动本机</button><button id="stop" hidden>停止本应用启动的服务</button></div><p id="localInfo" class="muted"></p>
+      <p id="installedVersion" class="muted">本机安装版本 · 正在检查</p>
+      <p id="runningVersion" class="muted">本机运行版本 · 正在检查</p>
+      <div class="row actions"><button id="checkRelease">检查正式版</button><button id="installRelease" class="primary" hidden>安装 CloudCLI</button></div>
+      <p id="releaseInfo" role="status" class="muted"></p></section>
     <section class="card"><div class="row"><h2>远程连接</h2><button id="new">＋ 添加连接</button></div><div id="connections"></div>
       <form id="editor" hidden><label>连接名称<input id="name" maxlength="60" required placeholder="开发服务器"></label><label>服务地址<input id="url" required placeholder="https://cloudcli.example.com/" autocomplete="off"></label><div class="row actions"><button type="button" id="test">测试连接</button><button class="primary" type="submit">保存并连接</button><button type="button" id="cancel">取消</button></div></form>
     </section>

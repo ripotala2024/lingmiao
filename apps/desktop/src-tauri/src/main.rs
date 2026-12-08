@@ -1,8 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod connection;
+mod release;
 use connection::{normalize, probe, is_loopback, Health};
 use serde::Serialize;
-use std::{path::PathBuf, process::{Child, Command, Stdio}, sync::{Mutex, atomic::{AtomicU64, Ordering}}, time::Duration};
+use std::{path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::{Mutex, atomic::{AtomicU64, Ordering}}, time::Duration};
 use tauri::{AppHandle, Manager, LogicalPosition, LogicalSize, Webview, WebviewUrl, Window, WindowEvent};
 use tauri::webview::{WebviewBuilder, NewWindowResponse};
 use tauri::menu::{Menu, MenuItem};
@@ -17,6 +18,7 @@ struct Layout { active: Option<String>, panel: bool }
 struct Host {
     layout: Mutex<Layout>,
     gate: tokio::sync::Mutex<()>,
+    install: tokio::sync::Mutex<()>,
     owned: tokio::sync::Mutex<Option<Child>>,
     next: AtomicU64,
 }
@@ -134,6 +136,7 @@ struct Local { url: String, health: Health, owned: bool }
 async fn discover_impl(app: &AppHandle, owned: bool) -> Option<Local> {
     for url in local_candidates(app) {
         if let Ok(health) = probe(&url).await {
+            let owned = owned && url.as_str() == "http://127.0.0.1:3001/";
             return Some(Local { url: url.to_string(), health, owned });
         }
     }
@@ -151,18 +154,76 @@ async fn discover(webview: Webview, app: AppHandle) -> Result<Option<Local>, Str
     if !own { *guard = None; }
     discover_impl(&app, own).await.ok_or_else(|| "未发现本地 CloudCLI".to_string()).map(Some)
 }
-fn launcher() -> Result<PathBuf, String> {
+fn install_root(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_local_data_dir().map_err(error)?.join("cloudcli"))
+}
+
+fn external_launcher(home: &Path) -> Result<Option<Command>, String> {
     if let Some(raw) = std::env::var_os("CLOUDCLI_BIN") {
-        let p = PathBuf::from(raw);
-        if p.is_absolute() && p.is_file() { return Ok(p); }
+        let path = PathBuf::from(raw);
+        if path.is_absolute() && path.is_file() {
+            return Ok(Some(Command::new(path)));
+        }
         return Err("CLOUDCLI_BIN 必须是有效的绝对路径".into());
     }
-    #[cfg(target_os = "macos")]
-    for p in ["/opt/homebrew/bin/cloudcli", "/usr/local/bin/cloudcli"] {
-        if std::path::Path::new(p).is_file() { return Ok(p.into()); }
+    if cfg!(windows) {
+        if let Some(shim) = release::executable("cloudcli.cmd", home) {
+            let entry = shim.with_file_name("node_modules/@cloudcli-ai/cloudcli/dist-server/server/modules/cli/cli.js");
+            if entry.is_file() {
+                let mut command = release::node_command(home)?;
+                command.arg(entry);
+                return Ok(Some(command));
+            }
+        }
+        return Ok(None);
     }
-    Ok("cloudcli".into())
+    Ok(release::executable("cloudcli", home).map(Command::new))
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CloudcliStatus {
+    installed_version: Option<String>,
+    external_detected: bool,
+    external_version: Option<String>,
+    running: Option<Local>,
+}
+
+#[tauri::command]
+async fn cloudcli_status(webview: Webview, app: AppHandle) -> Result<CloudcliStatus, String> {
+    trusted(&webview)?;
+    let home = app.path().home_dir().map_err(error)?;
+    let installed = release::installed(&install_root(&app)?)?;
+    let external = if installed.is_none() { external_launcher(&home).ok().flatten() } else { None };
+    let external_detected = external.is_some();
+    let external_version = match external {
+        Some(command) => release::external_version(command).await,
+        None => None,
+    };
+    Ok(CloudcliStatus {
+        external_detected,
+        external_version,
+        installed_version: installed.map(|active| active.version),
+        running: discover_impl(&app, false).await,
+    })
+}
+
+#[tauri::command]
+async fn cloudcli_latest(webview: Webview) -> Result<release::Release, String> {
+    trusted(&webview)?;
+    release::latest().await
+}
+
+#[tauri::command]
+async fn cloudcli_install(webview: Webview, app: AppHandle, version: String) -> Result<String, String> {
+    trusted(&webview)?;
+    let state = app.state::<Host>();
+    let _guard = state.install.try_lock().map_err(|_| "CloudCLI 正在安装，请稍候")?;
+    let root = install_root(&app)?;
+    let home = app.path().home_dir().map_err(error)?;
+    Ok(release::install(&root, &home, &version).await?.version)
+}
+
 #[tauri::command]
 async fn start_local(webview: Webview, app: AppHandle) -> Result<Local, String> {
     trusted(&webview)?;
@@ -175,14 +236,23 @@ async fn start_local(webview: Webview, app: AppHandle) -> Result<Local, String> 
     // Never displace another service or mutate the user's CloudCLI configuration.
     let socket = std::net::TcpListener::bind(("127.0.0.1", 3001))
         .map_err(|_| "3001 端口已被占用，且不是已识别的 CloudCLI；请手动启动或连接".to_string())?;
-    let executable = launcher()?;
+    let home = app.path().home_dir().map_err(error)?;
+    let root = install_root(&app)?;
+    let mut command = if std::env::var_os("CLOUDCLI_BIN").is_some() {
+        external_launcher(&home)?.ok_or("未找到 CLOUDCLI_BIN")?
+    } else if let Some(active) = release::installed(&root)? {
+        let mut command = release::node_command(&home)?;
+        command.arg(active.entry(&root)?);
+        command
+    } else {
+        external_launcher(&home)?.ok_or("未检测到 CloudCLI，请先从灵妙 OSS 安装")?
+    };
     drop(socket);
-    let mut command = Command::new(executable);
     command.arg("start").env("HOST", "127.0.0.1").env("SERVER_PORT", "3001").env("PORT", "3001")
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    if let Ok(home) = app.path().home_dir() { command.current_dir(home); }
+    command.current_dir(home);
     // Do not launch a shell or perform automatic npm installs.
-    *child = Some(command.spawn().map_err(|_| "CloudCLI 未安装或 GUI PATH 不可用；请安装后重试，或设置 CLOUDCLI_BIN".to_string())?);
+    *child = Some(command.spawn().map_err(|_| "无法启动 CloudCLI，请检查 Node.js 和安装状态".to_string())?);
     let target = normalize("http://127.0.0.1:3001/")?;
     for _ in 0..30 {
         if let Some(process) = child.as_mut() {
@@ -213,7 +283,7 @@ async fn stop_owned(webview: Webview, app: AppHandle) -> Result<(), String> {
 }
 fn main() {
     tauri::Builder::default().manage(Host::default())
-        .invoke_handler(tauri::generate_handler![health, connect, panel, discover, start_local, stop_owned])
+        .invoke_handler(tauri::generate_handler![health, connect, panel, discover, start_local, stop_owned, cloudcli_status, cloudcli_latest, cloudcli_install])
         .setup(|app| {
             let window = tauri::window::WindowBuilder::new(app, "main")
                 .title("Lingmiao").inner_size(1200.0, 800.0).min_inner_size(650.0, 450.0).build()?;

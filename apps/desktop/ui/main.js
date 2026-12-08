@@ -13,6 +13,7 @@ function load() {
 }
 const state=load();
 let active=null, editing=null, busy=false, poll=null, expanded=true, panelMode='connect';
+let cloudcli=null, candidate=null;
 function save(){localStorage.setItem(KEY,JSON.stringify(state));}
 function notice(msg,err=false){$('notice').textContent=String(msg||'');$('notice').dataset.error=String(err);}
 function status(text,ok=false){$('status').textContent=text;$('dot').dataset.ok=String(ok);}
@@ -37,7 +38,8 @@ function render(){
   }
   if(!state.items.length){const p=document.createElement('p');p.className='muted';p.textContent='尚无远程连接。点击添加连接。';root.append(p);}
   $('back').hidden=!active;
-  for(const id of ['discover','start','stop','test','new','reconnect','back','current','settings','cancel'])$(id).disabled=busy;
+  for(const id of ['discover','start','stop','test','new','reconnect','back','current','settings','cancel','checkRelease','installRelease'])$(id).disabled=busy;
+  if(cloudcli && !cloudcli.installedVersion && !cloudcli.externalDetected && !cloudcli.running) $('start').disabled=true;
   $('editor').querySelector('button[type=submit]').disabled=busy;
 }
 async function run(fn){
@@ -48,6 +50,7 @@ async function run(fn){
 async function showPanel(mode){
   panelMode=mode;await invoke('panel',{open:true});expanded=true;
   $('panel').hidden=false;$('heading').textContent=mode==='settings'?'灵妙设置':'选择你的工作环境';$('preferences').hidden=mode!=='settings';render();
+  await refreshCloudcli();
 }
 async function closePanel(){if(!active)return;await invoke('panel',{open:false});expanded=false;$('panel').hidden=true;}
 async function connect(item){
@@ -69,11 +72,59 @@ function startPoll(){
   },15000);
 }
 function edit(item){editing=item?.id??null;$('name').value=item?.name||'';$('url').value=item?.url||'';$('editor').hidden=false;$('name').focus();}
+function showCloudcli(){
+  if(!cloudcli)return;
+  const {installedVersion,externalDetected,externalVersion,running}=cloudcli;
+  $('installedVersion').textContent='本机安装版本 · '+(installedVersion || (externalDetected?(externalVersion||'版本未知')+' · 已有安装':'尚未安装'));
+  $('runningVersion').textContent='本机运行版本 · '+(running ? (running.health.version||'版本未知')+' · '+running.url : '未发现服务');
+  $('installRelease').hidden=!candidate;
+  $('installRelease').textContent=candidate?(installedVersion?'更新至 '+candidate:'安装 '+candidate):'安装 CloudCLI';
+}
+async function refreshCloudcli(){
+  cloudcli=await invoke('cloudcli_status');
+  showCloudcli();
+}
+function newer(version,current){
+  const a=version.split('.').map(BigInt),b=current.split('.').map(BigInt);
+  for(let i=0;i<4;i++){
+    const x=a[i]??0n,y=b[i]??0n;
+    if(x!==y)return x>y;
+  }
+  return false;
+}
+async function checkRelease(refresh=true){
+  candidate=null;showCloudcli();
+  $('releaseInfo').textContent='正在检查灵妙 OSS 正式版……';
+  try{
+    if(refresh)await refreshCloudcli();
+    const {version}=await invoke('cloudcli_latest');
+    if(!cloudcli.installedVersion || newer(version,cloudcli.installedVersion))candidate=version;
+    $('releaseInfo').textContent=candidate?'OSS 正式版 '+version:'已安装版本已达到 OSS 正式版 '+version;
+  }catch(e){
+    $('releaseInfo').textContent='检查失败，可以重新检查。';
+    throw e;
+  }finally{showCloudcli();}
+}
+$('checkRelease').onclick=()=>run(()=>checkRelease());
+$('installRelease').onclick=()=>run(async()=>{
+  if(!candidate)return;
+  notice('');
+  $('releaseInfo').textContent='正在下载并安装 CloudCLI '+candidate+'，可能需要几分钟……';
+  let version;
+  try{version=await invoke('cloudcli_install',{version:candidate});}
+  catch(e){$('releaseInfo').textContent='安装失败。可重试安装，或重新检查正式版。';throw e;}
+  candidate=null;
+  cloudcli={...cloudcli,installedVersion:version};
+  showCloudcli();
+  $('releaseInfo').textContent='已安装 '+version+'。新版本将在下次从灵妙安装目录启动时使用。';
+  await refreshCloudcli();
+});
 async function local(cmd){
   notice(cmd==='start_local'?'正在启动本机服务……':'正在查找本机实例……');
   const found=await invoke(cmd);if(!found)throw Error('未发现本机 CloudCLI');
   $('localInfo').textContent=found.url+' · '+(found.health.version||'版本未知')+(found.owned?' · 本应用启动':' · 已有服务');
   $('stop').hidden=!found.owned;
+  if(cloudcli){cloudcli.running=found;showCloudcli();}
   const item={id:'local',name:'本地 CloudCLI',url:normalize(found.url)};
   state.items=state.items.filter(x=>x.id!=='local');state.items.unshift(item);save();await connect(item);
 }
@@ -82,7 +133,7 @@ $('settings').onclick=()=>run(()=>showPanel('settings'));
 $('back').onclick=()=>run(closePanel);
 $('discover').onclick=()=>run(()=>local('discover'));
 $('start').onclick=()=>run(()=>local('start_local'));
-$('stop').onclick=()=>run(async()=>{if(!confirm('停止本应用启动的 CloudCLI 可能中断正在执行的任务，确定停止？'))return;await invoke('stop_owned');$('stop').hidden=true;$('localInfo').textContent='已停止本应用启动的进程';notice('服务已停止；外部实例不受影响');if(active?.id==='local')status('已停止');});
+$('stop').onclick=()=>run(async()=>{if(!confirm('停止本应用启动的 CloudCLI 可能中断正在执行的任务，确定停止？'))return;await invoke('stop_owned');$('stop').hidden=true;$('localInfo').textContent='已停止本应用启动的进程';notice('服务已停止');await refreshCloudcli();if(active?.id==='local')status('已停止');});
 $('new').onclick=()=>edit(null);
 $('cancel').onclick=()=>{$('editor').hidden=true;editing=null;};
 $('test').onclick=()=>run(async()=>{const h=await invoke('health',{url:normalize($('url').value)});notice('健康检查通过 · '+(h.version||'版本未知')+'；登录权限由 CloudCLI 验证');});
@@ -97,4 +148,11 @@ $('theme').onchange=()=>{state.theme=$('theme').value;save();appearance();};
 $('reconnect').onclick=()=>run(async()=>{if(!active)throw Error('请先选择连接');await connect(active);});
 appearance();render();
 const last=state.items.find(x=>x.id===state.last);
-if(last)run(()=>connect(last));
+run(async()=>{
+  if(last){
+    try{await connect(last);return;}
+    catch(e){notice(e?.message||String(e),true);}
+  }
+  await refreshCloudcli();
+  if(!cloudcli.installedVersion && !cloudcli.externalDetected && !cloudcli.running) await checkRelease(false);
+});

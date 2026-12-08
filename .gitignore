@@ -5,3 +5,4 @@ node_modules/
 *.local.json
 apps/dingtalk/.mini-ide/
 artifacts/
+apps/desktop/src-tauri/gen/
