@@ -14,7 +14,7 @@ function load() {
 }
 const state=load();
 let active=null, editing=null, busy=false, poll=null, expanded=true, panelMode='connect';
-let cloudcli=null, candidate=null;
+let cloudcli=null, candidate=null, switcherOpen=false;
 const connectionDialog=$('connection-dialog');
 function save(){localStorage.setItem(KEY,JSON.stringify(state));}
 function notice(msg,err=false){$('notice').textContent=String(msg||'');$('notice').dataset.error=String(err);}
@@ -47,7 +47,7 @@ function render(){
   }
   if(!state.items.length){const p=document.createElement('p');p.className='muted';p.textContent='还没有保存的连接。';root.append(p);}
   $('back').hidden=!active;
-  $('current').setAttribute('aria-expanded',String(expanded && panelMode==='connect'));
+  $('current').setAttribute('aria-expanded',String(switcherOpen));
   $('settings').setAttribute('aria-expanded',String(expanded && panelMode==='settings'));
   for(const id of ['discover','start','test','new','reconnect','back','current','settings','cancel','checkRelease','installRelease','get-node','recheck-runtime'])$(id).disabled=busy;
   if(cloudcli && !cloudcli.installedVersion && !cloudcli.externalDetected && !cloudcli.running) $('start').disabled=true;
@@ -60,6 +60,7 @@ async function run(fn){
   try{await fn();}catch(e){
     const message=e?.message||String(e);
     if(connectionDialog.open) connectionFeedback(message,true);
+    else if(switcherOpen) $('quick-notice').textContent=message;
     else notice(message,true);
     if(!active)status('未连接');
   }
@@ -67,6 +68,7 @@ async function run(fn){
 }
 async function showPanel(mode){
   panelMode=mode;await invoke('panel',{open:true});expanded=true;
+  hideQuickSwitcher();
   $('panel').hidden=false;$('heading').textContent=mode==='settings'?'灵妙设置':'选择你的工作环境';$('preferences').hidden=mode!=='settings';
   $('client-actions').hidden=mode!=='settings';
   $('intro').hidden=mode==='settings';
@@ -75,12 +77,60 @@ async function showPanel(mode){
   $('heading').focus();
   await refreshCloudcli();
 }
-async function closePanel(){if(!active)return;await invoke('panel',{open:false});expanded=false;$('panel').hidden=true;render();}
-async function connect(item, saveConnection=false, credentials=null){
+async function closePanel(){
+  if(!active)return;
+  await invoke('panel',{open:false});
+  expanded=false;
+  hideQuickSwitcher();
+  $('panel').hidden=true;
+  render();
+}
+function hideQuickSwitcher(){
+  switcherOpen=false;
+  $('quick-switcher').hidden=true;
+  $('quick-notice').textContent='';
+}
+function quickRow(name, address, selected, action){
+  const button=document.createElement('button');
+  button.className='quick-row';
+  if(selected)button.setAttribute('aria-current','true');
+  const title=document.createElement('strong');
+  title.textContent=name;
+  const detail=document.createElement('small');
+  detail.textContent=address;
+  button.append(title,detail);
+  button.onclick=action;
+  return button;
+}
+async function toggleSwitcher(){
+  if(switcherOpen){
+    await invoke('switcher',{open:false});
+    hideQuickSwitcher();
+    $('current').focus();
+    return;
+  }
+  const list=$('quick-connections');
+  list.replaceChildren();
+  if(!state.items.some(item=>item.id==='local')){
+    list.append(quickRow('本地 CloudCLI','发现或启动本机服务',false,
+      ()=>run(()=>local('start_local'))));
+  }
+  for(const item of state.items){
+    const selected=active?.id===item.id;
+    list.append(quickRow(label(item),item.url,selected,
+      ()=>run(()=>selected && !expanded ? toggleSwitcher() : connect(item))));
+  }
+  await invoke('switcher',{open:true});
+  switcherOpen=true;
+  $('quick-switcher').hidden=false;
+  (list.querySelector('[aria-current]') || list.firstElementChild).focus();
+}
+async function connect(item, saveConnection=false, credentials=null, reload=false){
   const url=normalize(item.url);
-  status('连接中');
+  status('切换中');
+  if(switcherOpen)$('quick-notice').textContent='';
   try{
-    await invoke('connect',{url,credentials});
+    await invoke('connect',{url,credentials,reload});
     active={...item,url};
     if(saveConnection){
       const index=state.items.findIndex(saved=>saved.id===item.id);
@@ -88,19 +138,29 @@ async function connect(item, saveConnection=false, credentials=null){
       else state.items[index]=active;
     }
     state.last=active.id;save();
-    $('currentName').textContent=label(active);status('服务可达',true);
+    $('currentName').textContent=label(active);status('工作区已打开');
     expanded=false;$('panel').hidden=true;
+    hideQuickSwitcher();
     if(connectionDialog.open)connectionDialog.close();
     notice('');startPoll();
-  }catch(e){status(active?'旧工作区保留':'连接失败');if(!expanded)await showPanel(panelMode);throw e;}
+  }catch(e){status(active?'旧工作区保留':'连接失败');if(!expanded && !switcherOpen)await showPanel(panelMode);throw e;}
+}
+async function refreshActiveHealth(){
+  const current=active;
+  if(!current || busy)return;
+  try{
+    await invoke('health',{url:current.url});
+    if(active===current && !busy)status('服务可达',true);
+  }catch{
+    if(active===current && !busy)status('连接异常 · 可重试');
+  }
 }
 function startPoll(){
-  clearInterval(poll);poll=setInterval(async()=>{
-    const a=active;if(!a||busy)return;
-    try{await invoke('health',{url:a.url});if(active===a&&!busy)status('服务可达',true);}
-    catch{if(active===a&&!busy)status('连接异常 · 可重试');}
-  },15000);
+  clearInterval(poll);
+  setTimeout(refreshActiveHealth,0);
+  poll=setInterval(refreshActiveHealth,15000);
 }
+
 function connectionFeedback(message='', error=false){
   const feedback=$('connection-feedback');
   feedback.textContent=message;
@@ -194,11 +254,16 @@ async function local(cmd){
   const item={id:'local',name:'本地 CloudCLI',url:normalize(found.url)};
   state.items=state.items.filter(x=>x.id!=='local');state.items.unshift(item);save();await connect(item);
 }
-$('current').onclick=()=>run(()=>showPanel('connect'));
+$('current').onclick=()=>run(toggleSwitcher);
+$('manage-connections').onclick=()=>run(()=>showPanel('connect'));
 $('settings').onclick=()=>run(()=>showPanel('settings'));
 $('back').onclick=()=>run(closePanel);
 document.addEventListener('keydown',event=>{
-  if(event.key==='Escape' && !connectionDialog.open && expanded && active && !busy){
+  if(event.key!=='Escape' || connectionDialog.open || busy)return;
+  if(switcherOpen){
+    event.preventDefault();
+    run(toggleSwitcher);
+  }else if(expanded && active){
     event.preventDefault();
     run(closePanel);
   }
@@ -243,7 +308,7 @@ for(const theme of themes) theme.onchange=()=>{
   save();
   appearance();
 };
-$('reconnect').onclick=()=>run(async()=>{if(!active)throw Error('请先选择连接');await connect(active);});
+$('reconnect').onclick=()=>run(async()=>{if(!active)throw Error('请先选择连接');await connect(active,false,null,true);});
 appearance();render();
 invoke('plugin:app|version').then(version=>{
   $('app-version').textContent='灵妙 '+version+' · 开发预览';

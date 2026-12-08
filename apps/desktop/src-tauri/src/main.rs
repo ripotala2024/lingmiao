@@ -11,9 +11,33 @@ use tauri::tray::TrayIconBuilder;
 use url::Url;
 
 const BAR: f64 = 40.0;
+const SWITCHER_HEIGHT: f64 = 258.0;
+const WORKSPACE_LIMIT: usize = 4;
 const SHELL: &str = "shell";
-#[derive(Default)]
-struct Layout { active: Option<String>, panel: bool }
+#[derive(Clone)]
+struct Workspace { url: Url, label: String }
+
+#[derive(Clone, Default)]
+struct Layout {
+    active: Option<String>,
+    panel: bool,
+    switcher: bool,
+    workspaces: Vec<Workspace>,
+}
+
+impl Layout {
+    fn remember(&mut self, url: Url, label: String) -> Vec<Workspace> {
+        let (mut retired, mut retained): (Vec<_>, Vec<_>) = self.workspaces.drain(..)
+            .filter(|workspace| workspace.label != label)
+            .partition(|workspace| workspace.url == url);
+        retained.push(Workspace { url, label });
+        if retained.len() > WORKSPACE_LIMIT {
+            retired.push(retained.remove(0));
+        }
+        self.workspaces = retained;
+        retired
+    }
+}
 #[derive(Default)]
 struct Host {
     layout: Mutex<Layout>,
@@ -32,22 +56,23 @@ fn dimensions(window: &Window) -> tauri::Result<LogicalSize<f64>> {
 fn layout(window: &Window, app: &AppHandle) -> tauri::Result<()> {
     let state = app.state::<Host>();
     // Copy state before calling native methods: resize events may re-enter.
-    let (active, panel) = {
+    let (active, panel, switcher) = {
         let state = state.layout.lock().expect("layout");
-        (state.active.clone(), state.panel)
+        (state.active.clone(), state.panel, state.switcher)
     };
     let size = dimensions(window)?;
     let expanded = panel || active.is_none();
+    let shell_height = if expanded { size.height } else if switcher { SWITCHER_HEIGHT } else { BAR };
+    let shell_height = shell_height.clamp(1.0, size.height.max(1.0));
     if let Some(shell) = app.get_webview(SHELL) {
         shell.set_position(LogicalPosition::new(0.0, 0.0))?;
-        shell.set_size(LogicalSize::new(size.width.max(1.0),
-            if expanded { size.height.max(1.0) } else { BAR }))?;
+        shell.set_size(LogicalSize::new(size.width.max(1.0), shell_height))?;
     }
     if let Some(view) = active.and_then(|id| app.get_webview(&id)) {
         if expanded { view.hide()?; }
         else {
-            view.set_position(LogicalPosition::new(0.0, BAR))?;
-            view.set_size(LogicalSize::new(size.width.max(1.0), (size.height-BAR).max(1.0)))?;
+            view.set_position(LogicalPosition::new(0.0, shell_height))?;
+            view.set_size(LogicalSize::new(size.width.max(1.0), (size.height-shell_height).max(1.0)))?;
             view.show()?;
         }
     }
@@ -70,18 +95,27 @@ async fn connect(
     app: AppHandle,
     url: String,
     credentials: Option<connection::Credentials>,
-) -> Result<Health, String> {
+    reload: Option<bool>,
+) -> Result<(), String> {
     trusted(&webview)?;
     let state = app.state::<Host>();
     let _gate = state.gate.lock().await;
     let target = normalize(&url)?;
-    let result = probe(&target).await?;
+    let window = app.get_window("main").ok_or("窗口不存在")?;
+    if credentials.is_none() && !reload.unwrap_or(false) {
+        let cached = state.layout.lock().map_err(error)?.workspaces.iter()
+            .find(|workspace| workspace.url == target)
+            .map(|workspace| workspace.label.clone());
+        if let Some(view) = cached.and_then(|label| app.get_webview(&label)) {
+            return activate_workspace(&window, &app, target, &view);
+        }
+    }
+    probe(&target).await?;
     let token = match credentials {
         Some(credentials) => Some(connection::login(&target, credentials).await?),
         None => None,
     };
     let origin = target.origin();
-    let window = app.get_window("main").ok_or("窗口不存在")?;
     let size = dimensions(&window).map_err(error)?;
     let id = format!("workspace-{}", state.next.fetch_add(1, Ordering::Relaxed));
     // Workspace receives no capabilities and is never given native command access.
@@ -93,7 +127,7 @@ async fn connect(
     } else {
         None
     };
-    let mut builder = WebviewBuilder::new(&id, WebviewUrl::External(target))
+    let mut builder = WebviewBuilder::new(&id, WebviewUrl::External(target.clone()))
         .on_navigation(move |url| url.origin() == origin)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .disable_drag_drop_handler()
@@ -103,24 +137,57 @@ async fn connect(
     }
     let view = window.add_child(builder, LogicalPosition::new(0.0, BAR),
         LogicalSize::new(size.width.max(1.0), (size.height-BAR).max(1.0))).map_err(error)?;
-    let previous = {
-        let mut l = state.layout.lock().map_err(error)?;
-        l.panel = false;
-        l.active.replace(id.clone())
+    if let Err(err) = activate_workspace(&window, &app, target, &view) {
+        let _ = view.close();
+        return Err(err);
+    }
+    Ok(())
+}
+
+fn activate_workspace(window: &Window, app: &AppHandle, url: Url, view: &Webview) -> Result<(), String> {
+    let state = app.state::<Host>();
+    let previous = state.layout.lock().map_err(error)?.clone();
+    let label = view.label().to_owned();
+    if let Some(old) = previous.active.as_deref().filter(|id| *id != label)
+        .and_then(|id| app.get_webview(id))
+    {
+        old.hide().map_err(error)?;
+    }
+    let retired = {
+        let mut state = state.layout.lock().map_err(error)?;
+        state.active = Some(label.clone());
+        state.panel = false;
+        state.switcher = false;
+        state.remember(url, label)
     };
-    if let Some(previous) = previous.and_then(|id| app.get_webview(&id)) {
-        if let Err(e) = previous.close() {
-            let _ = view.close();
-            let mut l = state.layout.lock().map_err(error)?;
-            l.active = Some(previous.label().into());
-            l.panel = true;
-            return Err(error(e));
+    if let Err(err) = layout(window, app) {
+        let _ = view.hide();
+        *state.layout.lock().map_err(error)? = previous;
+        let _ = layout(window, app);
+        return Err(error(err));
+    }
+    for workspace in retired {
+        if let Some(old) = app.get_webview(&workspace.label) {
+            if let Err(err) = old.close() {
+                eprintln!("Unable to close cached workspace: {err}");
+            }
         }
     }
-    layout(&window, &app).map_err(error)?;
     let _ = view.set_focus();
-    Ok(result)
+    Ok(())
 }
+
+#[tauri::command]
+async fn switcher(webview: Webview, app: AppHandle, open: bool) -> Result<(), String> {
+    trusted(&webview)?;
+    let state = app.state::<Host>();
+    let _gate = state.gate.lock().await;
+    state.layout.lock().map_err(error)?.switcher = open;
+    let window = app.get_window("main").ok_or("窗口不存在")?;
+    layout(&window, &app).map_err(error)?;
+    webview.set_focus().map_err(error)
+}
+
 #[tauri::command]
 async fn panel(webview: Webview, app: AppHandle, open: bool) -> Result<(), String> {
     trusted(&webview)?;
@@ -129,6 +196,7 @@ async fn panel(webview: Webview, app: AppHandle, open: bool) -> Result<(), Strin
     let active = {
         let mut layout = state.layout.lock().map_err(error)?;
         layout.panel = open;
+        layout.switcher = false;
         layout.active.clone()
     };
     let window = app.get_window("main").ok_or("窗口不存在")?;
@@ -347,7 +415,7 @@ async fn start_local(webview: Webview, app: AppHandle) -> Result<Local, String> 
 
 fn main() {
     tauri::Builder::default().manage(Host::default())
-        .invoke_handler(tauri::generate_handler![health, check_connection, connect, panel, discover, start_local, cloudcli_status, open_node_download, cloudcli_latest, cloudcli_install])
+        .invoke_handler(tauri::generate_handler![health, check_connection, connect, switcher, panel, discover, start_local, cloudcli_status, open_node_download, cloudcli_latest, cloudcli_install])
         .setup(|app| {
             let window = tauri::window::WindowBuilder::new(app, "main")
                 .title("灵妙").inner_size(1200.0, 800.0).min_inner_size(650.0, 450.0);
@@ -423,4 +491,21 @@ mod tests {
         assert_eq!(session, pid, "background service must have its own live session");
         assert_eq!(stopped, 0, "background service must outlive its launcher");
     }
+    #[test]
+    fn keeps_recent_workspaces_and_replaces_reauthenticated_views() {
+        let mut layout = Layout::default();
+        let target = |number| normalize(&format!("https://machine-{number}.example/")).unwrap();
+        for number in 0..WORKSPACE_LIMIT {
+            assert!(layout.remember(target(number), number.to_string()).is_empty());
+        }
+        assert!(layout.remember(target(0), "0".into()).is_empty());
+        let retired = layout.remember(target(WORKSPACE_LIMIT), "new-machine".into());
+        assert_eq!(retired.iter().map(|item| item.label.as_str()).collect::<Vec<_>>(), ["1"]);
+
+        let retired = layout.remember(target(0), "signed-in-again".into());
+        assert_eq!(retired.iter().map(|item| item.label.as_str()).collect::<Vec<_>>(), ["0"]);
+        assert_eq!(layout.workspaces.last().unwrap().label, "signed-in-again");
+        assert_eq!(layout.workspaces.len(), WORKSPACE_LIMIT);
+    }
+
 }
