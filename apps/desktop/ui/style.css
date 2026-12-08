@@ -156,3 +156,10 @@ h2 { font-size: 15px; line-height: 1.45; }
 .quick-row small { color: var(--muted); font-weight: 400; }
 .manage-connections { text-align: start; border-color: transparent; }
 #quick-notice:not(:empty) { margin: 0; padding: 2px 8px; color: var(--danger); }
+
+.install-progress { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--subtle); }
+.install-progress progress { display: block; width: 100%; height: 8px; margin-top: 10px; accent-color: var(--solid); }
+.install-progress details { margin-top: 8px; color: var(--muted); }
+.install-progress summary { cursor: pointer; }
+.install-progress pre { max-height: 136px; overflow: auto; white-space: pre-wrap; font: 11px ui-monospace, monospace; }
+.install-progress[data-failed=true] strong { color: var(--danger); }

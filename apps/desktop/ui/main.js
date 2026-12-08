@@ -15,6 +15,8 @@ function load() {
 const state=load();
 let active=null, editing=null, busy=false, poll=null, expanded=true, panelMode='connect';
 let cloudcli=null, candidate=null, switcherOpen=false;
+let installSnapshot=null, installPollBusy=false, installRequested=false;
+const installLabels={checking:'检查环境与版本',downloading:'下载安装包',checksum:'校验安装包',dependencies:'安装依赖与原生模块',verifying:'验证版本及服务启动',activating:'激活已验证版本',complete:'安装完成',failed:'安装失败',fetching:'正在获取 npm 依赖',nativeModules:'正在准备原生模块',lifecycle:'正在执行安装脚本',npmError:'npm 报告错误，等待退出结果',processOutput:'安装进程有新输出'};
 const connectionDialog=$('connection-dialog');
 function save(){localStorage.setItem(KEY,JSON.stringify(state));}
 function notice(msg,err=false){$('notice').textContent=String(msg||'');$('notice').dataset.error=String(err);}
@@ -81,7 +83,7 @@ function render(){
   $('settings').setAttribute('aria-expanded',String(expanded && panelMode==='settings'));
   for(const id of ['discover','start','test','new','reconnect','back','current','settings','cancel','checkRelease','installRelease','get-node','recheck-runtime'])$(id).disabled=busy;
   if(cloudcli && !cloudcli.installedVersion && !cloudcli.externalDetected && !cloudcli.running) $('start').disabled=true;
-  if(cloudcli?.runtime.problem) $('installRelease').disabled=true;
+  if(cloudcli?.runtime.problem || installSnapshot?.running || installRequested) $('installRelease').disabled=true;
   for(const field of $('editor').elements) field.disabled=busy;
   connectionDialog.setAttribute('aria-busy',String(busy && connectionDialog.open));
 }
@@ -224,7 +226,7 @@ function showCloudcli(){
   $('runtime-problem').textContent=runtime.problem||'';
   $('start').textContent=running?'连接本机':'启动本机';
   $('installRelease').hidden=!candidate;
-  $('installRelease').disabled=Boolean(runtime.problem)||busy;
+  $('installRelease').disabled=Boolean(runtime.problem)||busy||Boolean(installSnapshot?.running)||installRequested;
   $('installRelease').textContent=candidate?(installedVersion?'更新至 '+candidate:'安装 '+candidate):'安装 CloudCLI';
 }
 async function refreshCloudcli(){
@@ -264,13 +266,49 @@ $('recheck-runtime').onclick=()=>run(async()=>{
     notice('Node.js '+cloudcli.runtime.nodeVersion+' 和 npm 已就绪。');
   }
 });
+function renderInstallProgress(p){
+  if(!p)return;
+  installSnapshot=p;
+  $('install-progress').hidden=false;
+  $('install-phase').textContent=(installLabels[p.phase]||'安装状态')+' · '+p.version;
+  const end=p.running?Date.now():p.updatedAt;
+  $('install-elapsed').textContent=Math.max(0,Math.floor((end-p.startedAt)/1000))+' 秒';
+  const bar=$('install-bar');
+  if(p.phase==='downloading' && p.totalBytes>0){
+    bar.value=Math.min(100,100*p.receivedBytes/p.totalBytes);
+  }else if(p.phase==='complete'){bar.value=100;}
+  else if(!p.running){bar.value=0;}
+  else{bar.removeAttribute('value');}
+  const quiet=Math.max(0,Math.floor((Date.now()-p.updatedAt)/1000));
+  $('install-detail').textContent=p.phase==='downloading'
+    ? (p.receivedBytes/1048576).toFixed(1)+' MB'+(p.totalBytes?' / '+(p.totalBytes/1048576).toFixed(1)+' MB':'')
+    : p.running?(quiet>=30?'最近 '+quiet+' 秒暂无新活动；仍在等待安装进程。':'正在执行当前阶段，依赖安装无法预估总量。')
+      : p.phase==='failed'?'安装未通过，保留上一次已激活版本；请检查下方活动和错误提示。':'已通过版本与服务检查。';
+  $('install-log').textContent=(p.activity||[]).map(e=>new Date(e.at).toLocaleTimeString()+'  '+(installLabels[e.kind]||'安装进程活动')).join('\n');
+  $('install-progress').dataset.failed=String(p.phase==='failed');
+  showCloudcli();
+}
+async function pollInstallProgress(){
+  if(installPollBusy)return;
+  installPollBusy=true;
+  try{const p=await invoke('cloudcli_install_progress');if(p)renderInstallProgress(p);}
+  catch{if(installRequested||installSnapshot?.running)$('install-detail').textContent='暂时无法读取安装状态，操作可能仍在运行。';}
+  finally{installPollBusy=false;}
+}
+setInterval(()=>{void pollInstallProgress();},1000);
+void pollInstallProgress();
 $('installRelease').onclick=()=>run(async()=>{
   if(!candidate || cloudcli?.runtime.problem)return;
   notice('');
   $('releaseInfo').textContent='正在下载并安装 CloudCLI '+candidate+'，可能需要几分钟……';
   let version;
+  installRequested=true;
+  $('install-progress').hidden=false;
+  $('install-phase').textContent='检查环境与版本';
+  $('install-bar').removeAttribute('value');
   try{version=await invoke('cloudcli_install',{version:candidate});}
-  catch(e){$('releaseInfo').textContent='安装失败。可重试安装，或重新检查正式版。';throw e;}
+  catch(e){$('releaseInfo').textContent='安装未通过，请查看进度和错误提示后重试。';throw e;}
+  finally{installRequested=false;await pollInstallProgress();}
   candidate=null;
   cloudcli={...cloudcli,installedVersion:version};
   showCloudcli();

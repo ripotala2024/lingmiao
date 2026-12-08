@@ -43,6 +43,7 @@ struct Host {
     layout: Mutex<Layout>,
     gate: tokio::sync::Mutex<()>,
     install: tokio::sync::Mutex<()>,
+    install_progress: release::InstallReporter,
     next: AtomicU64,
 }
 fn trusted(view: &Webview) -> Result<(), String> {
@@ -387,7 +388,19 @@ async fn cloudcli_install(webview: Webview, app: AppHandle, version: String) -> 
     let _guard = state.install.try_lock().map_err(|_| "CloudCLI 正在安装，请稍候")?;
     let root = install_root(&app)?;
     let home = app.path().home_dir().map_err(error)?;
-    Ok(release::install(&root, &home, &version).await?.version)
+    state.install_progress.begin(
+        format!("cloudcli-install-{}", state.next.fetch_add(1, Ordering::Relaxed)),
+        version.clone(),
+    );
+    let result = release::install_with_progress(&root, &home, &version, &state.install_progress).await;
+    state.install_progress.phase(if result.is_ok() { "complete" } else { "failed" });
+    result.map(|active| active.version)
+}
+
+#[tauri::command]
+fn cloudcli_install_progress(webview: Webview, app: AppHandle) -> Result<Option<release::InstallProgress>, String> {
+    trusted(&webview)?;
+    Ok(app.state::<Host>().install_progress.snapshot())
 }
 
 fn spawn_background(mut command: Command) -> std::io::Result<tokio::process::Child> {
@@ -466,7 +479,7 @@ async fn start_local(webview: Webview, app: AppHandle) -> Result<Local, String> 
 
 fn main() {
     tauri::Builder::default().manage(Host::default())
-        .invoke_handler(tauri::generate_handler![health, check_connection, connect, workspace_theme, switcher, panel, discover, start_local, cloudcli_status, open_node_download, cloudcli_latest, cloudcli_install])
+        .invoke_handler(tauri::generate_handler![health, check_connection, connect, workspace_theme, switcher, panel, discover, start_local, cloudcli_status, open_node_download, cloudcli_latest, cloudcli_install, cloudcli_install_progress])
         .setup(|app| {
             let window = tauri::window::WindowBuilder::new(app, "main")
                 .title("灵妙").inner_size(1200.0, 800.0).min_inner_size(650.0, 450.0);

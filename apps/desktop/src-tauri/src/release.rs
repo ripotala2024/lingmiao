@@ -400,8 +400,152 @@ pub async fn runtime_status(home: &Path) -> RuntimeStatus {
     }
 }
 
-async fn download(release: &Release, file: &mut fs::File) -> Result<(), String> {
+/// A bounded progress projection; never includes raw subprocess output,
+/// registry URLs, environment values, private filesystem paths or credentials.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallProgress {
+    pub operation_id: String,
+    pub version: String,
+    pub phase: &'static str,
+    pub running: bool,
+    pub started_at: u64,
+    pub updated_at: u64,
+    pub received_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub activity: Vec<InstallActivity>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallActivity {
+    pub at: u64,
+    pub kind: &'static str,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_millis().min(u64::MAX as u128) as u64
+}
+
+#[derive(Default)]
+pub struct InstallReporter(std::sync::Mutex<Option<InstallProgress>>);
+
+impl InstallReporter {
+    pub fn snapshot(&self) -> Option<InstallProgress> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn begin(&self, operation_id: String, version: String) {
+        let at = now_ms();
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(InstallProgress {
+            operation_id, version, phase: "checking", running: true,
+            started_at: at, updated_at: at, received_bytes: 0,
+            total_bytes: None, activity: Vec::new(),
+        });
+        self.phase("checking");
+    }
+
+    pub fn phase(&self, phase: &'static str) {
+        if let Some(p) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            p.phase = phase;
+            p.running = !matches!(phase, "complete" | "failed");
+            Self::append(p, phase);
+        }
+    }
+
+    fn append(p: &mut InstallProgress, kind: &'static str) {
+        p.updated_at = now_ms();
+        // Consecutive output of the same category is coalesced. No raw text.
+        if p.activity.last().is_some_and(|entry| entry.kind == kind) {
+            if let Some(entry) = p.activity.last_mut() { entry.at = p.updated_at; }
+            return;
+        }
+        p.activity.push(InstallActivity { at: p.updated_at, kind });
+        if p.activity.len() > 40 { p.activity.remove(0); }
+    }
+
+    fn download(&self, received: u64, total: Option<u64>) {
+        if let Some(p) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            p.received_bytes = received;
+            p.total_bytes = total.filter(|n| *n >= received && *n > 0);
+            p.updated_at = now_ms();
+        }
+    }
+
+    fn observe(&self, bytes: &[u8]) {
+        let kind = classify_install_output(bytes);
+        if let Some(p) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            Self::append(p, kind);
+        }
+    }
+}
+
+// Never copy text from npm, a registry, or a lifecycle script into UI logs.
+// A recognized event category is only an observation, not a completed stage.
+fn classify_install_output(bytes: &[u8]) -> &'static str {
+    let line = String::from_utf8_lossy(bytes).to_ascii_lowercase();
+    if line.contains("npm error") || line.contains("npm err!") { "npmError" }
+    else if line.contains("node-gyp") || line.contains("prebuild-install") || line.contains("gyp info") { "nativeModules" }
+    else if line.contains("npm http fetch") || line.contains("npm http cache") { "fetching" }
+    else if line.contains("npm info run") || line.contains("postinstall") { "lifecycle" }
+    else { "processOutput" }
+}
+
+async fn run_install(
+    command: Command, timeout: Duration, reporter: &InstallReporter,
+) -> Result<(), String> {
+    use tokio::io::AsyncReadExt;
+    let mut command = tokio::process::Command::from(command);
+    command.stdin(Stdio::null()).stdout(Stdio::piped())
+        .stderr(Stdio::piped()).kill_on_drop(true);
+    // On Unix, stop the entire npm group on timeout, including native builds.
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command.spawn().map_err(|_| "无法启动 npm 安装进程")?;
+    #[cfg(unix)]
+    let process_group = child.id();
+    let mut stdout = child.stdout.take().ok_or("无法读取 npm 标准输出")?;
+    let mut stderr = child.stderr.take().ok_or("无法读取 npm 错误输出")?;
+    let drain = |mut reader: tokio::process::ChildStdout| async move {
+        let mut buffer = [0u8; 4096];
+        while let Ok(n) = reader.read(&mut buffer).await {
+            if n == 0 { break; }
+            reporter.observe(&buffer[..n]);
+        }
+    };
+    let result = tokio::time::timeout(timeout, async {
+        let read_err = async {
+            let mut buffer = [0u8; 4096];
+            while let Ok(n) = stderr.read(&mut buffer).await {
+                if n == 0 { break; }
+                reporter.observe(&buffer[..n]);
+            }
+        };
+        let (status, _, _) = tokio::join!(child.wait(), drain(stdout), read_err);
+        status
+    }).await;
+    match result {
+        Ok(Ok(status)) if status.success() => Ok(()),
+        Ok(Ok(status)) => Err(format!("npm 安装失败（{status}），请检查网络、磁盘和安装权限后重试。")),
+        Ok(Err(_)) => Err("无法确认 npm 安装结果，请重试。".into()),
+        Err(_) => {
+            #[cfg(unix)]
+            if let Some(pid) = process_group {
+                // SAFETY: pid was obtained from our own isolated child process.
+                unsafe { libc::kill(-(pid as i32), libc::SIGKILL); }
+            }
+            let _ = child.kill().await;
+            Err("npm 安装超时，请检查网络与依赖下载后重试。".into())
+        }
+    }
+}
+
+async fn download(release: &Release, file: &mut fs::File, reporter: &InstallReporter) -> Result<(), String> {
     let mut response = request(release.url(), Duration::from_secs(120)).await?;
+    let total = response.content_length();
+    reporter.download(0, total);
     let mut hash = Sha256::new();
     let mut size = 0;
     while let Some(chunk) = response
@@ -414,9 +558,11 @@ async fn download(release: &Release, file: &mut fs::File) -> Result<(), String> 
             return Err("CloudCLI 安装包超过下载大小上限".into());
         }
         hash.update(&chunk);
+        reporter.download(size as u64, total);
         file.write_all(&chunk)
             .map_err(|e| format!("保存安装包失败：{e}"))?;
     }
+    reporter.phase("checksum");
     if size == 0
         || release.sha256.as_ref().is_some_and(|expected| {
             hash.finalize()
@@ -525,7 +671,7 @@ async fn validate_candidate(
     result.map_err(|_| "候选 CloudCLI 未在隔离环境中就绪，请检查 Node.js 和安装环境")?
 }
 
-pub async fn install(root: &Path, home: &Path, expected: &str) -> Result<Installed, String> {
+pub async fn install_with_progress(root: &Path, home: &Path, expected: &str, reporter: &InstallReporter) -> Result<Installed, String> {
     fs::create_dir_all(root).map_err(crate::error)?;
     // A second desktop process must not race activation.
     let lock = fs::OpenOptions::new()
@@ -553,20 +699,24 @@ pub async fn install(root: &Path, home: &Path, expected: &str) -> Result<Install
         .suffix(".tgz")
         .tempfile_in(root)
         .map_err(crate::error)?;
-    download(&release, archive.as_file_mut()).await?;
+    reporter.phase("downloading");
+    download(&release, archive.as_file_mut(), reporter).await?;
     let stage = tempfile::Builder::new()
         .prefix("package-")
         .tempdir_in(root)
         .map_err(crate::error)?;
     npm.args(["install", "--global", "--prefix"])
         .arg(stage.path())
-        .args(["--no-audit", "--no-fund"])
+        .args(["--no-audit", "--no-fund", "--loglevel=info", "--foreground-scripts", "--timing"])
         .arg(archive.path())
         .current_dir(stage.path());
-    run(npm, Duration::from_secs(600), "安装 CloudCLI").await?;
+    reporter.phase("dependencies");
+    run_install(npm, Duration::from_secs(600), reporter).await?;
+    reporter.phase("verifying");
     let entry = verify_package(stage.path(), &release.version)?;
     let probe_home = tempfile::tempdir_in(root).map_err(crate::error)?;
     validate_candidate(&node, probe_home.path(), &entry, &release.version).await?;
+    reporter.phase("activating");
     let active = Installed {
         version: release.version,
         directory: stage
@@ -590,7 +740,36 @@ pub async fn install(root: &Path, home: &Path, expected: &str) -> Result<Install
 }
 
 #[cfg(test)]
+async fn install(root: &Path, home: &Path, expected: &str) -> Result<Installed, String> {
+    let reporter = InstallReporter::default();
+    reporter.begin("test".into(), expected.into());
+    install_with_progress(root, home, expected, &reporter).await
+}
+
+#[cfg(test)]
 mod tests {
+    #[test]
+    fn progress_is_bounded_and_never_contains_subprocess_text() {
+        let reporter = super::InstallReporter::default();
+        reporter.begin("op1".into(), "1.37.12.1".into());
+        reporter.phase("downloading");
+        reporter.download(8, Some(10));
+        assert_eq!(reporter.snapshot().unwrap().total_bytes, Some(10));
+        reporter.download(11, Some(10));
+        assert_eq!(reporter.snapshot().unwrap().total_bytes, None);
+        reporter.phase("dependencies");
+        for _ in 0..100 {
+            reporter.observe(b"npm http fetch https://private:secret@registry/");
+            reporter.observe(b"npm info run private-script with secret token");
+        }
+        reporter.phase("failed");
+        let p = reporter.snapshot().unwrap();
+        assert!(!p.running);
+        assert_eq!(p.phase, "failed");
+        assert!(p.activity.len() <= 40);
+        assert!(!serde_json::to_string(&p).unwrap().contains("secret"));
+    }
+
     use super::*;
     use serde_json::json;
 
