@@ -104,7 +104,20 @@ h2 { font-size: 15px; line-height: 1.45; }
 .service-note { color: var(--muted); margin-top: 8px; font-size: 12px; }
 .detail:not(:empty) { margin-top: 8px; font-size: 12px; }
 #connections > .muted { padding-top: 12px; }
-#editor { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+#connection-dialog {
+  width: min(460px, calc(100% - 32px)); max-height: calc(100% - 32px);
+  margin: auto; padding: 22px; overflow: auto; color: var(--text);
+  border: 1px solid var(--line); border-radius: 15px; background: var(--bg);
+  box-shadow: 0 20px 55px #02061740;
+}
+#connection-dialog::backdrop { background: #02061780; }
+#connection-title { font-size: 20px; }
+#connection-title + p { margin: 5px 0 16px; }
+#editor .login-note { padding: 11px 12px; margin-top: 13px; border-radius: 8px; background: var(--subtle); }
+.login-note p { color: var(--muted); font-size: 12px; line-height: 1.55; margin-top: 4px; }
+#connection-feedback[data-error=true] { color: var(--danger); }
+.dialog-actions { margin-top: 16px; flex-wrap: wrap; }
+.dialog-actions > .row { margin-inline-start: auto; gap: 8px; }
 #editor label { display: block; font-weight: 550; margin-bottom: 10px; }
 #editor input {
   display: block; background: var(--subtle); border: 1px solid var(--line);

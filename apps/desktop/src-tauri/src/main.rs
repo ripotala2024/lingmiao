@@ -59,6 +59,12 @@ async fn health(webview: Webview, url: String) -> Result<Health, String> {
     probe(&normalize(&url)?).await
 }
 #[tauri::command]
+async fn check_connection(webview: Webview, url: String) -> Result<connection::ConnectionCheck, String> {
+    trusted(&webview)?;
+    connection::check(&normalize(&url)?).await
+}
+
+#[tauri::command]
 async fn connect(webview: Webview, app: AppHandle, url: String) -> Result<Health, String> {
     trusted(&webview)?;
     let state = app.state::<Host>();
@@ -322,7 +328,7 @@ async fn start_local(webview: Webview, app: AppHandle) -> Result<Local, String> 
 
 fn main() {
     tauri::Builder::default().manage(Host::default())
-        .invoke_handler(tauri::generate_handler![health, connect, panel, discover, start_local, cloudcli_status, open_node_download, cloudcli_latest, cloudcli_install])
+        .invoke_handler(tauri::generate_handler![health, check_connection, connect, panel, discover, start_local, cloudcli_status, open_node_download, cloudcli_latest, cloudcli_install])
         .setup(|app| {
             let window = tauri::window::WindowBuilder::new(app, "main")
                 .title("灵妙").inner_size(1200.0, 800.0).min_inner_size(650.0, 450.0);

@@ -15,6 +15,7 @@ function load() {
 const state=load();
 let active=null, editing=null, busy=false, poll=null, expanded=true, panelMode='connect';
 let cloudcli=null, candidate=null;
+const connectionDialog=$('connection-dialog');
 function save(){localStorage.setItem(KEY,JSON.stringify(state));}
 function notice(msg,err=false){$('notice').textContent=String(msg||'');$('notice').dataset.error=String(err);}
 function status(text,ok=false){$('status').textContent=text;$('dot').dataset.ok=String(ok);}
@@ -25,7 +26,9 @@ function appearance(){
   for(const theme of themes) theme.checked=theme.value===state.theme;
 }
 function normalize(raw){
-  const u=new URL(raw.trim());
+  let u;
+  try{u=new URL(raw.trim());}
+  catch{throw Error('请输入完整的 CloudCLI 服务地址，例如 https://cloudcli.example.com/');}
   if(!u.hostname||u.username||u.password||u.search||u.hash||['tauri.localhost','ipc.localhost','asset.localhost','app.localhost'].includes(u.hostname)||!(u.protocol==='https:'||u.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(u.hostname))) throw Error('远程需 HTTPS；本地 HTTP 仅允许回环地址；地址不得包含凭证、查询参数或片段');
   return u.href.replace(/\/+$/,'')+'/';
 }
@@ -49,11 +52,17 @@ function render(){
   for(const id of ['discover','start','test','new','reconnect','back','current','settings','cancel','checkRelease','installRelease','get-node','recheck-runtime'])$(id).disabled=busy;
   if(cloudcli && !cloudcli.installedVersion && !cloudcli.externalDetected && !cloudcli.running) $('start').disabled=true;
   if(cloudcli?.runtime.problem) $('installRelease').disabled=true;
-  $('editor').querySelector('button[type=submit]').disabled=busy;
+  for(const field of $('editor').elements) field.disabled=busy;
+  connectionDialog.setAttribute('aria-busy',String(busy && connectionDialog.open));
 }
 async function run(fn){
   if(busy)return;busy=true;render();
-  try{await fn();}catch(e){notice(e?.message||String(e),true);if(!active)status('未连接');}
+  try{await fn();}catch(e){
+    const message=e?.message||String(e);
+    if(connectionDialog.open) connectionFeedback(message,true);
+    else notice(message,true);
+    if(!active)status('未连接');
+  }
   finally{busy=false;render();}
 }
 async function showPanel(mode){
@@ -67,14 +76,21 @@ async function showPanel(mode){
   await refreshCloudcli();
 }
 async function closePanel(){if(!active)return;await invoke('panel',{open:false});expanded=false;$('panel').hidden=true;render();}
-async function connect(item){
+async function connect(item, saveConnection=false){
   const url=normalize(item.url);
   status('连接中');
   try{
-    const h=await invoke('connect',{url});
-    active={...item,url};state.last=active.id;save();
+    await invoke('connect',{url});
+    active={...item,url};
+    if(saveConnection){
+      const index=state.items.findIndex(saved=>saved.id===item.id);
+      if(index===-1)state.items.push(active);
+      else state.items[index]=active;
+    }
+    state.last=active.id;save();
     $('currentName').textContent=label(active);status('服务可达',true);
-    expanded=false;$('panel').hidden=true;$('editor').hidden=true;
+    expanded=false;$('panel').hidden=true;
+    if(connectionDialog.open)connectionDialog.close();
     notice('');startPoll();
   }catch(e){status(active?'旧工作区保留':'连接失败');if(!expanded)await showPanel(panelMode);throw e;}
 }
@@ -85,7 +101,28 @@ function startPoll(){
     catch{if(active===a&&!busy)status('连接异常 · 可重试');}
   },15000);
 }
-function edit(item){editing=item?.id??null;$('name').value=item?.name||'';$('url').value=item?.url||'';$('editor').hidden=false;$('name').focus();}
+function connectionFeedback(message='', error=false){
+  const feedback=$('connection-feedback');
+  feedback.textContent=message;
+  feedback.dataset.error=String(error);
+}
+function edit(item){
+  editing=item?.id??null;
+  $('connection-title').textContent=item?'编辑连接':'添加连接';
+  $('name').value=item?.name||'';
+  $('url').value=item?.url||'';
+  connectionFeedback();
+  connectionDialog.showModal();
+}
+async function checkConnection(url){
+  connectionFeedback('正在检查目标 CloudCLI……');
+  const result=await invoke('check_connection',{url});
+  const version=result.health.version?' · '+result.health.version:'';
+  connectionFeedback(result.needsSetup
+    ? '服务可达'+version+'。打开后请在目标机创建首个 CloudCLI 账号。'
+    : '服务可达'+version+'。打开后可用目标机上的 CloudCLI 账号登录。');
+}
+
 function showCloudcli(){
   if(!cloudcli)return;
   const {installedVersion,externalDetected,externalVersion,running,runtime}=cloudcli;
@@ -159,7 +196,7 @@ $('current').onclick=()=>run(()=>showPanel('connect'));
 $('settings').onclick=()=>run(()=>showPanel('settings'));
 $('back').onclick=()=>run(closePanel);
 document.addEventListener('keydown',event=>{
-  if(event.key==='Escape' && expanded && active && !busy){
+  if(event.key==='Escape' && !connectionDialog.open && expanded && active && !busy){
     event.preventDefault();
     run(closePanel);
   }
@@ -167,14 +204,22 @@ document.addEventListener('keydown',event=>{
 $('discover').onclick=()=>run(()=>local('discover'));
 $('start').onclick=()=>run(()=>local('start_local'));
 $('new').onclick=()=>edit(null);
-$('cancel').onclick=()=>{$('editor').hidden=true;editing=null;};
-$('test').onclick=()=>run(async()=>{const h=await invoke('health',{url:normalize($('url').value)});notice('健康检查通过 · '+(h.version||'版本未知')+'；登录权限由 CloudCLI 验证');});
+$('cancel').onclick=()=>connectionDialog.close();
+connectionDialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+connectionDialog.addEventListener('close',()=>{
+  editing=null;
+  $('editor').reset();
+  connectionFeedback();
+  if(expanded)$('new').focus();
+});
+$('url').oninput=()=>connectionFeedback();
+$('test').onclick=()=>run(()=>checkConnection(normalize($('url').value)));
 $('editor').onsubmit=e=>{e.preventDefault();run(async()=>{
-  const name=$('name').value.trim(),url=normalize($('url').value);if(!name)throw Error('请输入名称');
+  const name=$('name').value.trim(),url=normalize($('url').value);
+  if(!name)throw Error('请输入连接名称');
   const item={id:editing||crypto.randomUUID(),name,url};
-  // Only save after a real server health check.
-  await invoke('health',{url});
-  state.items=state.items.filter(x=>x.id!==item.id);state.items.push(item);save();await connect(item);
+  await checkConnection(url);
+  await connect(item,true);
 });};
 for(const theme of themes) theme.onchange=()=>{
   state.theme=theme.value;
