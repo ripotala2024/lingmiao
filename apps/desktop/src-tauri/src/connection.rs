@@ -127,6 +127,76 @@ pub async fn check(base: &Url) -> Result<ConnectionCheck, String> {
     })
 }
 
+#[derive(Deserialize, Serialize)]
+pub struct Credentials {
+    username: String,
+    password: String,
+}
+
+#[derive(Deserialize)]
+struct LoginResponse {
+    success: bool,
+    token: String,
+}
+
+pub async fn login(base: &Url, credentials: Credentials) -> Result<String, String> {
+    if credentials.username.trim().is_empty()
+        || credentials.password.is_empty()
+        || credentials.username.len() > 256
+        || credentials.password.len() > 4096
+    {
+        return Err("请输入有效的 CloudCLI 用户名和密码".into());
+    }
+    let endpoint = base.join("api/auth/login").map_err(|_| "登录地址无效")?;
+    let response = client(base)?
+        .post(endpoint)
+        .json(&credentials)
+        .send()
+        .await
+        .map_err(|_| "无法连接目标 CloudCLI 登录服务")?;
+    match response.status() {
+        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN => {
+            return Err("目标 CloudCLI 拒绝登录，请检查用户名、密码和服务端登录配置。".into());
+        }
+        reqwest::StatusCode::TOO_MANY_REQUESTS => return Err("登录尝试过多，请稍后重试。".into()),
+        status if !status.is_success() => {
+            return Err(format!("目标 CloudCLI 登录返回 HTTP {}。", status.as_u16()));
+        }
+        _ => {}
+    }
+    let login: LoginResponse = read_json(response).await?;
+    if !login.success || !session_token(&login.token) {
+        return Err("目标 CloudCLI 没有返回可用的登录会话。".into());
+    }
+    Ok(login.token)
+}
+
+fn session_token(token: &str) -> bool {
+    token.len() <= 8192
+        && token.split('.').count() == 3
+        && token.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+}
+
+pub fn session_script(base: &Url, token: &str, handoff: &str) -> String {
+    // WebKit runs this before CloudCLI reads its auth-token key. The session
+    // marker prevents an automatic login after a reload or an explicit logout.
+    let parameters = serde_json::json!({
+        "origin": base.origin().ascii_serialization(),
+        "path": base.path(),
+        "token": token,
+        "marker": format!("lingmiao-session:{handoff}"),
+    });
+    format!(
+        "({})({parameters});",
+        include_str!("session_handoff.js").trim()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,6 +291,74 @@ mod tests {
             match expected {
                 Ok(needs_setup) => assert_eq!(actual.ok().unwrap().needs_setup, needs_setup),
                 Err(message) => assert!(actual.err().unwrap().contains(message)),
+            }
+            server.join().unwrap();
+        }
+    }
+    #[test]
+    fn login_posts_credentials_to_target_and_returns_only_the_session() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        for (status, body, accept) in [
+            (
+                "200 OK",
+                r#"{"success":true,"token":"header.payload.signature"}"#,
+                true,
+            ),
+            (
+                "401 Unauthorized",
+                r#"{"error":"Invalid credentials"}"#,
+                false,
+            ),
+            ("200 OK", r#"{"success":true,"token":"invalid"}"#, false),
+        ] {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(4)))
+                    .unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert_eq!(line.trim_end(), "POST /cloud/api/auth/login HTTP/1.1");
+                let mut length = None;
+                loop {
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim_end().is_empty() {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = Some(value.trim().parse::<usize>().unwrap());
+                    }
+                }
+                let mut payload = vec![0; length.unwrap()];
+                reader.read_exact(&mut payload).unwrap();
+                let data: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+                assert_eq!(
+                    data,
+                    serde_json::json!({"username":"demo","password":"fixture-only"})
+                );
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            });
+            let base = normalize(&format!("http://{address}/cloud")).unwrap();
+            let result = tauri::async_runtime::block_on(login(
+                &base,
+                Credentials {
+                    username: "demo".into(),
+                    password: "fixture-only".into(),
+                },
+            ));
+            if accept {
+                assert_eq!(result.unwrap(), "header.payload.signature");
+            } else {
+                assert!(result.is_err());
             }
             server.join().unwrap();
         }

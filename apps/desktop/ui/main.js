@@ -76,11 +76,11 @@ async function showPanel(mode){
   await refreshCloudcli();
 }
 async function closePanel(){if(!active)return;await invoke('panel',{open:false});expanded=false;$('panel').hidden=true;render();}
-async function connect(item, saveConnection=false){
+async function connect(item, saveConnection=false, credentials=null){
   const url=normalize(item.url);
   status('连接中');
   try{
-    await invoke('connect',{url});
+    await invoke('connect',{url,credentials});
     active={...item,url};
     if(saveConnection){
       const index=state.items.findIndex(saved=>saved.id===item.id);
@@ -108,6 +108,7 @@ function connectionFeedback(message='', error=false){
 }
 function edit(item){
   editing=item?.id??null;
+  $('editor').reset();
   $('connection-title').textContent=item?'编辑连接':'添加连接';
   $('name').value=item?.name||'';
   $('url').value=item?.url||'';
@@ -120,7 +121,8 @@ async function checkConnection(url){
   const version=result.health.version?' · '+result.health.version:'';
   connectionFeedback(result.needsSetup
     ? '服务可达'+version+'。打开后请在目标机创建首个 CloudCLI 账号。'
-    : '服务可达'+version+'。打开后可用目标机上的 CloudCLI 账号登录。');
+    : '服务可达'+version+'。可使用目标机上的 CloudCLI 账号登录。');
+  return result;
 }
 
 function showCloudcli(){
@@ -217,9 +219,24 @@ $('test').onclick=()=>run(()=>checkConnection(normalize($('url').value)));
 $('editor').onsubmit=e=>{e.preventDefault();run(async()=>{
   const name=$('name').value.trim(),url=normalize($('url').value);
   if(!name)throw Error('请输入连接名称');
+  const existing=state.items.find(item=>item.id===editing);
+  const username=$('username').value.trim(),password=$('password').value;
+  if(Boolean(username)!==Boolean(password))throw Error('请同时填写用户名和密码');
+  const result=await checkConnection(url);
+  if(result.needsSetup && (username||password)){
+    throw Error('目标机还没有账号。请清空账号密码后连接，在 CloudCLI 中创建首个账号。');
+  }
+  if(!result.needsSetup && !username && (!existing || normalize(existing.url)!==url)){
+    throw Error('请填写目标机上的 CloudCLI 用户名和密码。');
+  }
   const item={id:editing||crypto.randomUUID(),name,url};
-  await checkConnection(url);
-  await connect(item,true);
+  const credentials=username?{username,password}:null;
+  if(credentials)connectionFeedback('正在登录目标 CloudCLI……');
+  try{
+    await connect(item,true,credentials);
+  }finally{
+    $('password').value='';
+  }
 });};
 for(const theme of themes) theme.onchange=()=>{
   state.theme=theme.value;

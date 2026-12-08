@@ -105,7 +105,7 @@ h2 { font-size: 15px; line-height: 1.45; }
 .detail:not(:empty) { margin-top: 8px; font-size: 12px; }
 #connections > .muted { padding-top: 12px; }
 #connection-dialog {
-  width: min(460px, calc(100% - 32px)); max-height: calc(100% - 32px);
+  width: min(490px, calc(100% - 32px)); max-height: calc(100% - 32px);
   margin: auto; padding: 22px; overflow: auto; color: var(--text);
   border: 1px solid var(--line); border-radius: 15px; background: var(--bg);
   box-shadow: 0 20px 55px #02061740;
@@ -113,8 +113,11 @@ h2 { font-size: 15px; line-height: 1.45; }
 #connection-dialog::backdrop { background: #02061780; }
 #connection-title { font-size: 20px; }
 #connection-title + p { margin: 5px 0 16px; }
-#editor .login-note { padding: 11px 12px; margin-top: 13px; border-radius: 8px; background: var(--subtle); }
-.login-note p { color: var(--muted); font-size: 12px; line-height: 1.55; margin-top: 4px; }
+.login-fields {
+  margin: 14px 0 0; padding: 10px 12px 0; min-inline-size: 0;
+  border: 1px solid var(--line); border-radius: 8px;
+}
+.login-fields legend { padding: 0 5px; font-weight: 650; }
 #connection-feedback[data-error=true] { color: var(--danger); }
 .dialog-actions { margin-top: 16px; flex-wrap: wrap; }
 .dialog-actions > .row { margin-inline-start: auto; gap: 8px; }

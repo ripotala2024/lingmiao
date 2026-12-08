@@ -65,23 +65,42 @@ async fn check_connection(webview: Webview, url: String) -> Result<connection::C
 }
 
 #[tauri::command]
-async fn connect(webview: Webview, app: AppHandle, url: String) -> Result<Health, String> {
+async fn connect(
+    webview: Webview,
+    app: AppHandle,
+    url: String,
+    credentials: Option<connection::Credentials>,
+) -> Result<Health, String> {
     trusted(&webview)?;
     let state = app.state::<Host>();
     let _gate = state.gate.lock().await;
     let target = normalize(&url)?;
     let result = probe(&target).await?;
+    let token = match credentials {
+        Some(credentials) => Some(connection::login(&target, credentials).await?),
+        None => None,
+    };
     let origin = target.origin();
     let window = app.get_window("main").ok_or("窗口不存在")?;
     let size = dimensions(&window).map_err(error)?;
     let id = format!("workspace-{}", state.next.fetch_add(1, Ordering::Relaxed));
     // Workspace receives no capabilities and is never given native command access.
-    // Full CloudCLI page: no embedded-workspace flag or injected business UI.
-    let builder = WebviewBuilder::new(&id, WebviewUrl::External(target))
+    // A login handoff is bound to the requested origin and installed before CloudCLI starts.
+    let script = if let Some(token) = token {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map_err(error)?.as_nanos();
+        Some(connection::session_script(&target, &token, &format!("{id}-{nonce}")))
+    } else {
+        None
+    };
+    let mut builder = WebviewBuilder::new(&id, WebviewUrl::External(target))
         .on_navigation(move |url| url.origin() == origin)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .disable_drag_drop_handler()
         .enable_clipboard_access();
+    if let Some(script) = script {
+        builder = builder.initialization_script(script);
+    }
     let view = window.add_child(builder, LogicalPosition::new(0.0, BAR),
         LogicalSize::new(size.width.max(1.0), (size.height-BAR).max(1.0))).map_err(error)?;
     let previous = {
