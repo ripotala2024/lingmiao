@@ -429,8 +429,8 @@ fn now_ms() -> u64 {
         .unwrap_or_default().as_millis().min(u64::MAX as u128) as u64
 }
 
-#[derive(Default)]
-pub struct InstallReporter(std::sync::Mutex<Option<InstallProgress>>);
+#[derive(Default, Clone)]
+pub struct InstallReporter(std::sync::Arc<std::sync::Mutex<Option<InstallProgress>>>);
 
 impl InstallReporter {
     pub fn snapshot(&self) -> Option<InstallProgress> {
@@ -508,24 +508,32 @@ async fn run_install(
     let process_group = child.id();
     let mut stdout = child.stdout.take().ok_or("无法读取 npm 标准输出")?;
     let mut stderr = child.stderr.take().ok_or("无法读取 npm 错误输出")?;
-    let drain = |mut reader: tokio::process::ChildStdout| async move {
+    let output_reporter = reporter.clone();
+    let error_reporter = reporter.clone();
+    let mut read_stdout = tokio::spawn(async move {
         let mut buffer = [0u8; 4096];
-        while let Ok(n) = reader.read(&mut buffer).await {
+        while let Ok(n) = stdout.read(&mut buffer).await {
             if n == 0 { break; }
-            reporter.observe(&buffer[..n]);
+            output_reporter.observe(&buffer[..n]);
         }
-    };
+    });
+    let mut read_stderr = tokio::spawn(async move {
+        let mut buffer = [0u8; 4096];
+        while let Ok(n) = stderr.read(&mut buffer).await {
+            if n == 0 { break; }
+            error_reporter.observe(&buffer[..n]);
+        }
+    });
     let result = tokio::time::timeout(timeout, async {
-        let read_err = async {
-            let mut buffer = [0u8; 4096];
-            while let Ok(n) = stderr.read(&mut buffer).await {
-                if n == 0 { break; }
-                reporter.observe(&buffer[..n]);
-            }
-        };
-        let (status, _, _) = tokio::join!(child.wait(), drain(stdout), read_err);
-        status
+        let status = child.wait().await?;
+        let _ = (&mut read_stdout).await;
+        let _ = (&mut read_stderr).await;
+        Ok::<_, std::io::Error>(status)
     }).await;
+    // If a child has retained the pipes, never let its readers outlive the
+    // operation or write to a later operation's progress snapshot.
+    read_stdout.abort();
+    read_stderr.abort();
     match result {
         Ok(Ok(status)) if status.success() => Ok(()),
         Ok(Ok(status)) => Err(format!("npm 安装失败（{status}），请检查网络、磁盘和安装权限后重试。")),
