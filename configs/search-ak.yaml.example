@@ -1,3 +1,0 @@
-# search-ak 配置（YAML 文本，加密时走文本模式不校验）
-provider: example
-apiKey: "<your-search-ak>"

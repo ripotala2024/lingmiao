@@ -1,9 +1,0 @@
-[
-  {
-    "name": "Claude",
-    "config": {
-      "env": { "ANTHROPIC_BASE_URL": "https://api.example.com" },
-      "model": "opus"
-    }
-  }
-]
