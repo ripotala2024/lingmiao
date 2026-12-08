@@ -36,7 +36,6 @@ button:focus-visible, input:focus-visible, .theme-option:has(input:focus-visible
 }
 .primary { color: #fff; background: var(--solid); border-color: var(--solid); }
 .primary:hover { background: #1e40af; }
-.danger { color: var(--danger); }
 .bar {
   height: 40px; position: sticky; top: 0; z-index: 1;
   background: var(--bg); border-bottom: 1px solid var(--line);
@@ -97,6 +96,7 @@ h2 { font-size: 15px; line-height: 1.45; }
 .version-grid > div { background: var(--subtle); border-radius: 8px; padding: 9px 12px; }
 .version-label { display: block; color: var(--muted); font-size: 11px; margin-bottom: 4px; }
 .version-grid p { font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.service-note { color: var(--muted); margin-top: 8px; font-size: 12px; }
 .detail:not(:empty) { margin-top: 8px; font-size: 12px; }
 #connections > .muted { padding-top: 12px; }
 #editor { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }

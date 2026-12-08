@@ -3,7 +3,7 @@ mod connection;
 mod release;
 use connection::{normalize, probe, is_loopback, Health};
 use serde::Serialize;
-use std::{path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::{Mutex, atomic::{AtomicU64, Ordering}}, time::Duration};
+use std::{path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Mutex, atomic::{AtomicU64, Ordering}}, time::Duration};
 use tauri::{AppHandle, Manager, LogicalPosition, LogicalSize, Webview, WebviewUrl, Window, WindowEvent};
 use tauri::webview::{WebviewBuilder, NewWindowResponse};
 use tauri::menu::{Menu, MenuItem};
@@ -19,7 +19,6 @@ struct Host {
     layout: Mutex<Layout>,
     gate: tokio::sync::Mutex<()>,
     install: tokio::sync::Mutex<()>,
-    owned: tokio::sync::Mutex<Option<Child>>,
     next: AtomicU64,
 }
 fn trusted(view: &Webview) -> Result<(), String> {
@@ -140,12 +139,11 @@ fn local_candidates(app: &AppHandle) -> Vec<Url> {
     result
 }
 #[derive(Serialize)]
-struct Local { url: String, health: Health, owned: bool }
-async fn discover_impl(app: &AppHandle, owned: bool) -> Option<Local> {
+struct Local { url: String, health: Health }
+async fn discover_impl(app: &AppHandle) -> Option<Local> {
     for url in local_candidates(app) {
         if let Ok(health) = probe(&url).await {
-            let owned = owned && url.as_str() == "http://127.0.0.1:3001/";
-            return Some(Local { url: url.to_string(), health, owned });
+            return Some(Local { url: url.to_string(), health });
         }
     }
     None
@@ -153,14 +151,7 @@ async fn discover_impl(app: &AppHandle, owned: bool) -> Option<Local> {
 #[tauri::command]
 async fn discover(webview: Webview, app: AppHandle) -> Result<Option<Local>, String> {
     trusted(&webview)?;
-    let state = app.state::<Host>();
-    let mut guard = state.owned.lock().await;
-    let own = match guard.as_mut() {
-        Some(c) => c.try_wait().map_err(error)?.is_none(),
-        None => false
-    };
-    if !own { *guard = None; }
-    discover_impl(&app, own).await.ok_or_else(|| "未发现本地 CloudCLI".to_string()).map(Some)
+    discover_impl(&app).await.map(Some).ok_or_else(|| "未发现本地 CloudCLI".into())
 }
 fn install_root(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_local_data_dir().map_err(error)?.join("cloudcli"))
@@ -212,7 +203,7 @@ async fn cloudcli_status(webview: Webview, app: AppHandle) -> Result<CloudcliSta
         external_detected,
         external_version,
         installed_version: installed.map(|active| active.version),
-        running: discover_impl(&app, false).await,
+        running: discover_impl(&app).await,
     })
 }
 
@@ -232,20 +223,52 @@ async fn cloudcli_install(webview: Webview, app: AppHandle, version: String) -> 
     Ok(release::install(&root, &home, &version).await?.version)
 }
 
+fn spawn_background(mut command: Command) -> std::io::Result<tokio::process::Child> {
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // The child must leave the app's session before executing CloudCLI.
+        // This hook runs between fork and exec, using only async-signal-safe calls.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x00000008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
+        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+
+    tokio::process::Command::from(command).spawn()
+}
+
 #[tauri::command]
 async fn start_local(webview: Webview, app: AppHandle) -> Result<Local, String> {
     trusted(&webview)?;
-    let state = app.state::<Host>();
-    let mut child = state.owned.lock().await;
-    let own = match child.as_mut() { Some(c) => c.try_wait().map_err(error)?.is_none(), None => false };
-    if !own { *child = None; }
-    if let Some(found) = discover_impl(&app, own).await { return Ok(found); }
-    if own { return Err("已有本应用启动的进程正在运行，请重试发现；不会重复启动".into()); }
-    // Never displace another service or mutate the user's CloudCLI configuration.
+    if let Some(found) = discover_impl(&app).await {
+        return Ok(found);
+    }
+    let root = install_root(&app)?;
+    std::fs::create_dir_all(&root).map_err(error)?;
+    let gate = std::fs::OpenOptions::new().create(true).truncate(false).write(true)
+        .open(root.join("start.lock")).map_err(error)?;
+    gate.try_lock().map_err(|_| "另一个窗口正在启动 CloudCLI，请稍后重新发现")?;
+    if let Some(found) = discover_impl(&app).await {
+        return Ok(found);
+    }
+
     let socket = std::net::TcpListener::bind(("127.0.0.1", 3001))
         .map_err(|_| "3001 端口已被占用，且不是已识别的 CloudCLI；请手动启动或连接".to_string())?;
     let home = app.path().home_dir().map_err(error)?;
-    let root = install_root(&app)?;
     let mut command = if std::env::var_os("CLOUDCLI_BIN").is_some() {
         external_launcher(&home)?.ok_or("未找到 CLOUDCLI_BIN")?
     } else if let Some(active) = release::installed(&root)? {
@@ -255,43 +278,28 @@ async fn start_local(webview: Webview, app: AppHandle) -> Result<Local, String> 
     } else {
         external_launcher(&home)?.ok_or("未检测到 CloudCLI，请先从灵妙 OSS 安装")?
     };
-    drop(socket);
     command.arg("start").env("HOST", "127.0.0.1").env("SERVER_PORT", "3001").env("PORT", "3001")
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    command.current_dir(home);
-    // Do not launch a shell or perform automatic npm installs.
-    *child = Some(command.spawn().map_err(|_| "无法启动 CloudCLI，请检查 Node.js 和安装状态".to_string())?);
+        .current_dir(home);
     let target = normalize("http://127.0.0.1:3001/")?;
+    drop(socket);
+    // Keep the handle only for the readiness check. Dropping it leaves CloudCLI running.
+    let mut child = spawn_background(command)
+        .map_err(|_| "无法启动 CloudCLI，请检查 Node.js 和安装状态".to_string())?;
     for _ in 0..30 {
-        if let Some(process) = child.as_mut() {
-            if process.try_wait().map_err(error)?.is_some() {
-                *child = None;
-                return Err("CloudCLI 启动进程退出，请在终端检查安装和运行环境".into());
-            }
+        if child.try_wait().map_err(error)?.is_some() {
+            return Err("CloudCLI 启动进程退出，请在终端检查安装和运行环境".into());
         }
         if let Ok(health) = probe(&target).await {
-            return Ok(Local { url: target.to_string(), health, owned: true });
+            return Ok(Local { url: target.to_string(), health });
         }
         tokio::time::sleep(Duration::from_millis(650)).await;
     }
-    Err("本地服务尚未就绪；保留启动进程，不自动终止，请稍后重新发现".into())
+    Err("CloudCLI 尚未就绪，服务会在后台继续启动，请稍后重新发现".into())
 }
-#[tauri::command]
-async fn stop_owned(webview: Webview, app: AppHandle) -> Result<(), String> {
-    trusted(&webview)?;
-    let state = app.state::<Host>();
-    let mut guard = state.owned.lock().await;
-    let Some(child) = guard.as_mut() else { return Err("不是本应用启动的进程，禁止停止".into()); };
-    if child.try_wait().map_err(error)?.is_none() {
-        child.kill().map_err(error)?;
-        child.wait().map_err(error)?;
-    }
-    *guard = None;
-    Ok(())
-}
+
 fn main() {
     tauri::Builder::default().manage(Host::default())
-        .invoke_handler(tauri::generate_handler![health, connect, panel, discover, start_local, stop_owned, cloudcli_status, cloudcli_latest, cloudcli_install])
+        .invoke_handler(tauri::generate_handler![health, connect, panel, discover, start_local, cloudcli_status, cloudcli_latest, cloudcli_install])
         .setup(|app| {
             let window = tauri::window::WindowBuilder::new(app, "main")
                 .title("灵妙").inner_size(1200.0, 800.0).min_inner_size(650.0, 450.0);
@@ -314,7 +322,7 @@ fn main() {
                 _ => {}
             });
             let show = MenuItem::with_id(app, "show", "显示灵妙", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "退出灵妙（保留服务）", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "退出灵妙", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
             let mut rgba = Vec::with_capacity(16*16*4);
             for y in 0..16 { for x in 0..16 {
@@ -330,4 +338,41 @@ fn main() {
                 }).build(app)?;
             Ok(())
         }).run(tauri::generate_context!()).expect("error running Lingmiao");
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn background_service_survives_launcher_exit() {
+        const PID_FILE: &str = "LINGMIAO_TEST_BACKGROUND_PID_FILE";
+        const TEST_NAME: &str = "tests::background_service_survives_launcher_exit";
+
+        if let Some(path) = std::env::var_os(PID_FILE) {
+            tauri::async_runtime::block_on(async {
+                let mut command = Command::new("/bin/sleep");
+                command.arg("20");
+                let child = spawn_background(command).unwrap();
+                std::fs::write(path, child.id().unwrap().to_string()).unwrap();
+            });
+            return;
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let pid_file = directory.path().join("service.pid");
+        let launcher = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST_NAME])
+            .env(PID_FILE, &pid_file)
+            .output()
+            .unwrap();
+        assert!(launcher.status.success(), "{:?}", launcher);
+        let pid: libc::pid_t = std::fs::read_to_string(pid_file).unwrap().parse().unwrap();
+        // The launcher has already exited. The only process signalled here is our test child.
+        assert!(pid > 0);
+        let session = unsafe { libc::getsid(pid) };
+        let stopped = unsafe { libc::kill(pid, libc::SIGTERM) };
+        assert_eq!(session, pid, "background service must have its own live session");
+        assert_eq!(stopped, 0, "background service must outlive its launcher");
+    }
 }

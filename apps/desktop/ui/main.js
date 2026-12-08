@@ -46,7 +46,7 @@ function render(){
   $('back').hidden=!active;
   $('current').setAttribute('aria-expanded',String(expanded && panelMode==='connect'));
   $('settings').setAttribute('aria-expanded',String(expanded && panelMode==='settings'));
-  for(const id of ['discover','start','stop','test','new','reconnect','back','current','settings','cancel','checkRelease','installRelease'])$(id).disabled=busy;
+  for(const id of ['discover','start','test','new','reconnect','back','current','settings','cancel','checkRelease','installRelease'])$(id).disabled=busy;
   if(cloudcli && !cloudcli.installedVersion && !cloudcli.externalDetected && !cloudcli.running) $('start').disabled=true;
   $('editor').querySelector('button[type=submit]').disabled=busy;
 }
@@ -135,8 +135,6 @@ $('installRelease').onclick=()=>run(async()=>{
 async function local(cmd){
   notice(cmd==='start_local'?'正在启动本机服务……':'正在查找本机实例……');
   const found=await invoke(cmd);if(!found)throw Error('未发现本机 CloudCLI');
-  $('localInfo').textContent=found.owned?'此服务由灵妙启动。':'';
-  $('stop').hidden=!found.owned;
   if(cloudcli){cloudcli.running=found;showCloudcli();}
   const item={id:'local',name:'本地 CloudCLI',url:normalize(found.url)};
   state.items=state.items.filter(x=>x.id!=='local');state.items.unshift(item);save();await connect(item);
@@ -152,7 +150,6 @@ document.addEventListener('keydown',event=>{
 });
 $('discover').onclick=()=>run(()=>local('discover'));
 $('start').onclick=()=>run(()=>local('start_local'));
-$('stop').onclick=()=>run(async()=>{if(!confirm('停止本应用启动的 CloudCLI 可能中断正在执行的任务，确定停止？'))return;await invoke('stop_owned');$('stop').hidden=true;$('localInfo').textContent='已停止本应用启动的进程';notice('服务已停止');await refreshCloudcli();if(active?.id==='local')status('已停止');});
 $('new').onclick=()=>edit(null);
 $('cancel').onclick=()=>{$('editor').hidden=true;editing=null;};
 $('test').onclick=()=>run(async()=>{const h=await invoke('health',{url:normalize($('url').value)});notice('健康检查通过 · '+(h.version||'版本未知')+'；登录权限由 CloudCLI 验证');});
