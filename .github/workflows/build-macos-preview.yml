@@ -52,7 +52,8 @@ jobs:
           executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
           test "$version" = "$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")"
-          lipo -verify_arch arm64 "$app/Contents/MacOS/$executable"
+          lipo "$app/Contents/MacOS/$executable" -verify_arch arm64
+          test "$(lipo -archs "$app/Contents/MacOS/$executable")" = arm64
           hdiutil verify "$dmg"
           mkdir -p preview-artifacts
           name="lingmiao_${version}_aarch64_${GITHUB_SHA:0:12}.dmg"
